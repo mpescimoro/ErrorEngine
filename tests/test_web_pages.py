@@ -190,6 +190,32 @@ def test_delete_query_with_email_history(app, client):
         event.remove(engine, 'connect', foreign_keys_on)
 
 
+def test_a_deleted_channel_leaves_the_rules(app, client):
+    """A later channel given the same number would be named by the rules otherwise."""
+    old, kept = helpers.make_channel('Old room'), helpers.make_channel('Kept room')
+    query = make_query('Orders', routing_enabled=True)
+    query.routing_default_channel_ids = f'{old.id},{kept.id}'
+    rule = RoutingRule(query_id=query.id, recipients='', channel_ids=f'{old.id},{kept.id}')
+    db.session.add(rule)
+    db.session.commit()
+    assert client.post(f'/channels/{old.id}/delete').status_code == 302
+    db.session.refresh(rule)
+    assert rule.get_channel_ids() == [kept.id] and query.get_default_channel_ids() == [kept.id]
+
+
+def test_default_channels_are_channels_of_the_query(app, client):
+    """Saved with the form; one taken off the query in the same save stops being a default one."""
+    a, b = helpers.make_channel('A room'), helpers.make_channel('B room')
+    query = make_query('Orders', routing_enabled=True)
+    query.notification_channels = [a, b]
+    db.session.commit()
+    html = client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
+    assert 'name="routing_default_channels"' in html and 'Default recipients and channels' in html
+    save_form(client, query, notification_channels=[str(a.id)], routing_default_channels=[str(a.id), str(b.id), 'x'])
+    db.session.refresh(query)
+    assert query.get_default_channel_ids() == [a.id]
+
+
 # --- Query form: a save keeps what the form does not change ---
 
 def save_form(client, query, **changes):
@@ -280,7 +306,7 @@ class TestQueryFormSave:
 def test_form_texts_say_what_happens(app, client):
     query = make_query('Orders')
     html = client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
-    assert 'every error goes to the default recipients, or to nobody' in html   # routing without rules
+    assert 'every error goes to the default recipients and channels, or to nobody' in html   # routing without rules
     assert 'never more often than the query runs' in html                       # reminders at the checks
     assert 'Changing them closes the open errors' in html                       # key fields edited
     assert 'Changing them' not in client.get('/queries/new').get_data(as_text=True)

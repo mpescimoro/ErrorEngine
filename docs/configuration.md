@@ -32,7 +32,7 @@ Settings live in `.env` in the project folder: copy `.env.example`, which has th
 | `DB_CONNECT_TIMEOUT_SECONDS` | `15` | Maximum wait to connect to a monitored database |
 | `DB_QUERY_TIMEOUT_SECONDS` | `300` | Maximum duration of a query |
 | `MAX_ROWS` | `10000` | Most rows a query, or an HTTP source, may return. Beyond, the check fails as when the source cannot be read: no error is created or resolved, and the log of the check and the alert of `MONITOR_FAILURE_THRESHOLD` give the reason. `0`: no limit |
-| `HTTP_TIMEOUT_SECONDS` | `30` | Maximum wait for HTTP sources, webhooks, Telegram and Teams |
+| `HTTP_TIMEOUT_SECONDS` | `30` | Maximum wait for HTTP sources, webhooks, Telegram, Teams and Slack |
 | `SCHEDULER_MAX_WORKERS` | `4` | Queries run in parallel |
 | `NOTIFY_ATTEMPTS` | `5` | Attempts to deliver a notification: the first, then after 1, 5, 15 and 60 minutes, and every 60 minutes beyond the fifth (with `10`, the last comes about 6 hours 20 minutes after the first). Then the error stays active and shows **Not delivered**; `1`: no retries. An email service or a channel that does not answer (a connection that fails, a timeout, a 5xx), or email settings that do not work (the sign-in, the certificate), do not use them up: the notification waits, one attempt an hour, and goes out when it can |
 | `MONITOR_FAILURE_THRESHOLD` | `3` | Alert after this many failed runs in a row (`0`: no alert). After a failure the query is tried again at the next round, then after 1, 2, 4, 8 minutes and so on, never less often than its interval and at least once an hour: with `3` the alert comes about 2 minutes after the first failure |
@@ -64,7 +64,7 @@ Scripts call the API with `Authorization: Bearer <ERRORENGINE_API_TOKEN>`, a ran
 
 ## Saved passwords and tokens
 
-The passwords of the connections and the secrets of the HTTP sources and of the channels (tokens, keys, headers, the addresses of webhooks and Teams) are saved in the database encrypted with `ERRORENGINE_ENCRYPTION_KEY`. The key is in `.env`, with the other secrets of the instance, such as `MAIL_PASSWORD` and `ERRORENGINE_API_TOKEN`: the database can then be kept apart from the instance, and a copy of it without the key does not reveal them. Generate the key once, with the Python of the virtual environment (on Windows `venv\Scripts\python.exe`), and save a copy of it apart, in a password manager: without it the saved passwords cannot be read.
+The passwords of the connections and the secrets of the HTTP sources and of the channels (tokens, keys, headers, the addresses of webhooks, Teams and Slack) are saved in the database encrypted with `ERRORENGINE_ENCRYPTION_KEY`. The key is in `.env`, with the other secrets of the instance, such as `MAIL_PASSWORD` and `ERRORENGINE_API_TOKEN`: the database can then be kept apart from the instance, and a copy of it without the key does not reveal them. Generate the key once, with the Python of the virtual environment (on Windows `venv\Scripts\python.exe`), and save a copy of it apart, in a password manager: without it the saved passwords cannot be read.
 
 ```bash
 venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -79,11 +79,11 @@ Without the key ErrorEngine does not start, and the log gives the command.
 - **Changing the key.** Put the new one first and the old one after it, separated by a comma (`ERRORENGINE_ENCRYPTION_KEY=new,old`), and start ErrorEngine: it encrypts everything again with the new one, and the log says when the old one can be removed. A backup of the database can be read only with the key of its time: keep an old key as long as the backups made with it.
 - **In the forms.** What is saved is not shown. A password, token or address left empty stays as it is, for the same server only: with another host, port or scheme in the address, the form asks to type it again. Authentication **None** removes the token of an HTTP source. The values of the saved headers are shown as `(saved)`: left so they stay, and a line removed removes its header. The URL of an HTTP source is shown: a key goes in **Token/Key**, sent in a header or in the query string (**API key in**), or in the headers, not in the URL. A secret typed as ErrorEngine saves it, encrypted (copied from a backup, say), is refused: saved so, it would be decrypted and sent to the server of the form, whatever server it was typed for.
 - **Redirects.** HTTP sources and webhooks do not follow them, as they would take the token and headers to another server: a redirect is an error that names the address to put in the URL.
-- **Addresses not called.** HTTP sources, webhooks and Teams do not call link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the other metadata services of cloud servers (`100.100.100.200`, `fd00:ec2::254`): there the metadata service gives the credentials of the machine, which a source would show. The check covers the names that lead there too. This computer (`localhost`) and the private networks stay allowed.
+- **Addresses not called.** HTTP sources, webhooks, Teams and Slack do not call link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the other metadata services of cloud servers (`100.100.100.200`, `fd00:ec2::254`): there the metadata service gives the credentials of the machine, which a source would show. The check covers the names that lead there too. This computer (`localhost`) and the private networks stay allowed.
 
 ## Email
 
-ErrorEngine sends email through an SMTP server or through Microsoft 365. With neither configured, email is off: notifications go only to the channels (Teams, Telegram, webhook). **Settings** shows how emails go out, and **Send test email** tries it.
+ErrorEngine sends email through an SMTP server or through Microsoft 365. With neither configured, email is off: notifications go only to the channels (Teams, Slack, Telegram, webhook). **Settings** shows how emails go out, and **Send test email** tries it.
 
 ### SMTP server
 
@@ -148,7 +148,7 @@ Use read-only database users: ErrorEngine runs the query you write. Without **Al
   Then sign in: in the log, `Login: admin from …` must show the address of your computer, not the one of the proxy.
 
   To have browsers use HTTPS only (HSTS), the proxy adds it, with nginx `add_header Strict-Transport-Security "max-age=31536000" always;`. HSTS covers the host name on every port: add it only if nothing else on that name is served with `http://`, or the browsers that opened ErrorEngine refuse those sites until `max-age` runs out. To go back, the proxy sends `max-age=0` over HTTPS for a while.
-- **Outgoing proxy:** HTTP sources, webhooks, Teams, Telegram and Microsoft 365 go through the proxy in `HTTPS_PROXY` (`HTTP_PROXY` for `http://` addresses), in `.env` or in the environment; `NO_PROXY` lists the hosts to reach directly, such as the servers of the internal network. Email by SMTP and the databases do not use it.
+- **Outgoing proxy:** HTTP sources, webhooks, Teams, Slack, Telegram and Microsoft 365 go through the proxy in `HTTPS_PROXY` (`HTTP_PROXY` for `http://` addresses), in `.env` or in the environment; `NO_PROXY` lists the hosts to reach directly, such as the servers of the internal network. Email by SMTP and the databases do not use it.
 - **External monitoring:** `GET /api/health` answers 200 (`healthy`; `degraded` when some queries cannot read their source; `busy` when a query has waited more than a minute for a free thread, and the log says which queries hold them: check those, or raise `SCHEDULER_MAX_WORKERS`) or 503 when the internal database or the scheduler is not working.
 
 ## Notification channels
@@ -160,6 +160,7 @@ Use read-only database users: ErrorEngine runs the query you write. Without **Al
 | Webhook | URL, POST or PUT, optional headers (JSON) |
 | Telegram | Bot token and chat ID |
 | Teams | URL of a Workflows webhook: in Teams open Workflows, template "Send webhook alerts to a channel", choose team and channel, save and copy the URL. Office 365 connectors stopped working in May 2026: replace their URLs |
+| Slack | URL of an Incoming Webhook: create a Slack app, turn on Incoming Webhooks, **Add New Webhook to Workspace**, choose the channel and copy the URL. The values of the errors arrive as plain text, so a `*` or a `<...>` in them does not format or mention |
 
 A webhook receives JSON:
 

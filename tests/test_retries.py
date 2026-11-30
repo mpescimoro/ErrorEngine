@@ -234,6 +234,29 @@ class TestDeliveries:
         run_check(query)   # the channel answers again
         assert not error.notify_pending and error.get_notified_channels() == [hook.id]
 
+    def test_with_routing_only_the_channels_of_its_rules_wait(self, app):
+        """The PED error is for the PED room: the IT room, in no rule, is not missing and is not retried."""
+        ped, it = make_channel('PED room'), make_channel('IT room')
+        query = helpers.make_query(email_recipients='', channels=[ped, it], routing_enabled=True,
+                                   routing_no_match_action='skip',
+                                   rules=[('', [('TEAM', 'PED')], {'channel_ids': str(ped.id)})])
+        sent = []
+
+        def answer(channel, *args, **kwargs):
+            sent.append(channel.name)
+            return {'success': False, 'message': 'HTTP 503 Service Unavailable'}
+        with patch('notification_service.notification_service.send_to_channel', side_effect=answer):
+            run(query)
+        assert sent == ['PED room']
+        ped_error, it_error = records(query)[1], records(query)[2]
+        assert ped_error.notify_pending and 'PED room' in ped_error.last_notify_error
+        assert not it_error.notify_pending and it_error.get_notified_channels() == []
+        ped_error.notify_retry_at = None
+        db.session.commit()
+        with patch('notification_service.notification_service.send_to_channel', return_value={'success': True}):
+            run(query)
+        assert not ped_error.notify_pending and ped_error.get_notified_channels() == [ped.id]
+
     def test_one_attempt_means_no_retries_even_with_the_service_down(self, app):
         app.config['NOTIFY_ATTEMPTS'] = 1
         query = make_query(email_recipients='ops@x.it')

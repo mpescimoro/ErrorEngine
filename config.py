@@ -215,6 +215,9 @@ class TestingConfig(Config):
     LOGIN_DISABLED = True
     # The CSRF check too (tests/test_csrf.py turns it back on)
     CSRF_DISABLED = True
+    # Run now and Test without a thread of their own: the in-memory database is one connection (tests/test_jobs.py
+    # turns the thread back on, on a database file)
+    JOBS_INLINE = True
 
     MAIL_SERVER = 'localhost'
     MAIL_PORT = 25

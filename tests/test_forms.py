@@ -235,6 +235,9 @@ class TestChannelForm:
         assert 'Telegram: bot token and chat ID are both required' in html and 'value="-1001"' in html
         html = client.post('/channels/new', data={'name': 'Teams', 'channel_type': 'teams'}).get_data(as_text=True)
         assert 'Teams: the webhook URL, which starts with https://' in html
+        html = client.post('/channels/new', data={'name': 'Slack', 'channel_type': 'slack',
+                                                  'slack_webhook_url': 'hooks.slack.com/x'}).get_data(as_text=True)
+        assert 'Slack: the webhook URL, which starts with https://' in html
         assert NotificationChannel.query.count() == 0
 
     def test_an_edit_that_cannot_be_saved_changes_nothing(self, client):

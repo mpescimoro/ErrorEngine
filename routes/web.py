@@ -7,7 +7,7 @@ from datetime import time
 from sqlalchemy import inspect
 from db_drivers import get_available_drivers, DRIVER_LABELS
 from models import (db, MonitoredQuery, ErrorRecord, QueryLog, EmailLog,
-                    DatabaseConnection, NotificationChannel, CHANNEL_SECRETS, SOURCE_CLEAR)
+                    DatabaseConnection, NotificationChannel, RoutingRule, SOURCE_CLEAR)
 from encryption import PREFIX, decrypt
 from routing_service import get_operators_list
 from utils import local_day_start_utc, server_log_info
@@ -293,6 +293,11 @@ def query_from_form(query, form) -> list:
     channel_ids = [int(i) for i in form.getlist('notification_channels') if i.isdigit()]
     query.notification_channels = NotificationChannel.query.filter(
         NotificationChannel.id.in_(channel_ids)).all() if channel_ids else []
+    if 'routing_default_recipients' in form:
+        # Only channels of the query: one taken off the query stops being a default one too
+        own = {channel.id for channel in query.notification_channels}
+        query.routing_default_channel_ids = ','.join(
+            i for i in dict.fromkeys(form.getlist('routing_default_channels')) if i.isdigit() and int(i) in own)
     query.tags = form.get('tags', '')
 
     keyword, connection = statement_that_writes(query)
@@ -782,7 +787,8 @@ def connection_delete(conn_id):
 CHANNEL_TYPES = {
     'webhook': 'Generic webhook',
     'telegram': 'Telegram',
-    'teams': 'Microsoft Teams'
+    'teams': 'Microsoft Teams',
+    'slack': 'Slack'
 }
 
 @main_bp.route('/channels')
@@ -833,11 +839,11 @@ def channel_from_form(channel, form) -> list:
             problems.append('Telegram: bot token and chat ID are both required')
         if encrypted_text(form.get('telegram_bot_token', '').strip()):
             problems.append(f'Bot token: {ENCRYPTED_TYPED}')
-    elif channel.channel_type == 'teams':
-        typed = form.get('teams_webhook_url', '').strip()
+    elif channel.channel_type in ('teams', 'slack'):
+        typed = form.get(f'{channel.channel_type}_webhook_url', '').strip()
         config = {'webhook_url': typed or kept.get('webhook_url', '')}
         if not config['webhook_url'] or (typed and not typed.startswith(('http://', 'https://'))):
-            problems.append('Teams: the webhook URL, which starts with https://')
+            problems.append(f'{channel.channel_type.capitalize()}: the webhook URL, which starts with https://')
     else:
         config = {}
         problems.append('Type: one of those in the list')
@@ -845,8 +851,9 @@ def channel_from_form(channel, form) -> list:
     return problems
 
 
-# The field of the form of each secret of a channel that has one
-SECRET_INPUTS = {'url': 'webhook_url', 'bot_token': 'telegram_bot_token', 'webhook_url': 'teams_webhook_url'}
+# The field of the form of each secret of a channel that has one, by type and setting
+SECRET_INPUTS = {('webhook', 'url'): 'webhook_url', ('telegram', 'bot_token'): 'telegram_bot_token',
+                 ('teams', 'webhook_url'): 'teams_webhook_url', ('slack', 'webhook_url'): 'slack_webhook_url'}
 
 
 def render_channel_form(channel, form=None):
@@ -862,9 +869,9 @@ def render_channel_form(channel, form=None):
         saved_type, text = db.session.query(NotificationChannel.channel_type,
                                             NotificationChannel.config).filter_by(id=channel.id).one()
         saved = json.loads(text) if text else {}
-    hints = {field: secret_hint(form is not None and bool(form.get(SECRET_INPUTS[field], '').strip()),
-                                saved_type == kind and bool(saved.get(field)))
-             for kind, fields in CHANNEL_SECRETS.items() for field in fields if field in SECRET_INPUTS}
+    hints = {name: secret_hint(form is not None and bool(form.get(name, '').strip()),
+                               saved_type == kind and bool(saved.get(field)))
+             for (kind, field), name in SECRET_INPUTS.items()}
     if form is not None:
         headers = form.get('webhook_headers', '')
     else:
@@ -914,6 +921,11 @@ def channel_delete(channel_id):
         flash(f'Cannot delete: the channel is used by {len(channel.queries)} queries.', 'danger')
         return redirect(url_for('main.channels_list'))
     
+    # A rule or a query naming it would name a later channel given the same number
+    for rule in RoutingRule.query.filter(RoutingRule.channel_ids.contains(str(channel.id))):
+        rule.channel_ids = ','.join(str(i) for i in rule.get_channel_ids() if i != channel.id)
+    for query in MonitoredQuery.query.filter(MonitoredQuery.routing_default_channel_ids.contains(str(channel.id))):
+        query.routing_default_channel_ids = ','.join(str(i) for i in query.get_default_channel_ids() if i != channel.id)
     db.session.delete(channel)
     db.session.commit()
     flash('Channel deleted.', 'success')

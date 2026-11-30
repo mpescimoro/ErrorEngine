@@ -103,9 +103,13 @@ def validate_routing_rule(data: dict) -> Tuple[bool, str]:
     is_valid, error, _ = validate_email_list(recipients)
     if not is_valid:
         return False, f"Rule recipients: {error}"
+    channel_ids = data.get('channel_ids', [])
+    if not isinstance(channel_ids, list) or not all(isinstance(i, int) and not isinstance(i, bool)
+                                                    for i in channel_ids):
+        return False, "Rule channels: a list of channel ids, as numbers"
     
-    if not recipients.strip():
-        return False, "The rule needs at least one recipient"
+    if not recipients.strip() and not channel_ids:
+        return False, "The rule needs at least one recipient or channel"
     
     logic = data.get('condition_logic', 'AND')
     if logic not in ('AND', 'OR'):

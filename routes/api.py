@@ -14,7 +14,8 @@ from encryption import UnreadableSecret
 from monitor_service import monitor_service
 from notification_service import notification_service
 from cleanup_service import cleanup_service
-from routing_service import apply_routing_rules, get_routing_summary
+import jobs
+from routing_service import apply_routing_rules, get_routing_summary, route_each
 from data_sources import test_query_source
 from validators import (validate_email, validate_email_list, validate_routing_rule, sanitize_string,
                         write_statement_keyword)
@@ -45,20 +46,48 @@ def api_queries_list():
     } for q in queries])
 
 
+def started(job_id: str):
+    """The answer to a Run now or a Test: the job, whose result GET /api/jobs/<job> gives."""
+    return jsonify({'job': job_id, 'status': 'running'}), 202
+
+
+def run_saved_query(query_id: int) -> dict:
+    query = db.session.get(MonitoredQuery, query_id)
+    if query is None:
+        return {'status': 'error', 'error_message': 'The query was deleted'}
+    return monitor_service.check_query(query, force=True)
+
+
+def test_saved_query(query_id: int) -> dict:
+    query = db.session.get(MonitoredQuery, query_id)
+    if query is None:
+        return {'success': False, 'message': 'The query was deleted'}
+    return test_query_source(query)
+
+
 @api_bp.route('/queries/<int:query_id>/run', methods=['POST'])
 def api_run_query(query_id):
-    """Runs a query right away (ignores the time window)."""
-    query = db.get_or_404(MonitoredQuery, query_id)
-    result = monitor_service.check_query(query, force=True)
-    return jsonify(result)
+    """Runs a query right away (ignores the time window), in the background."""
+    db.get_or_404(MonitoredQuery, query_id)
+    return started(jobs.start(run_saved_query, query_id, key=('run', query_id)))
 
 
 @api_bp.route('/queries/<int:query_id>/test', methods=['POST'])
 def api_test_query(query_id):
-    """Tests a query without saving the results."""
-    query = db.get_or_404(MonitoredQuery, query_id)
-    result = test_query_source(query)
-    return jsonify(result)
+    """Tests a query without saving the results, in the background."""
+    db.get_or_404(MonitoredQuery, query_id)
+    return started(jobs.start(test_saved_query, query_id, key=('test', query_id)))
+
+
+@api_bp.route('/jobs/<job_id>', methods=['GET'])
+def api_job(job_id):
+    """The result of a Run now or a Test: running, done with its result, or failed."""
+    found = jobs.result(job_id)
+    if found is None:
+        minutes = jobs.KEEP_SECONDS // 60
+        return jsonify({'status': 'unknown',
+                        'message': f'No such job: unknown, or finished more than {minutes} minutes ago'}), 404
+    return jsonify(found)
 
 
 @api_bp.route('/queries/<int:query_id>/toggle', methods=['POST'])
@@ -100,6 +129,7 @@ def api_get_routing_rules(query_id):
             'name': rule.name,
             'condition_logic': rule.condition_logic,
             'recipients': rule.recipients,
+            'channel_ids': rule.get_channel_ids(),
             'priority': rule.priority,
             'stop_on_match': rule.stop_on_match,
             'is_active': rule.is_active,
@@ -117,6 +147,8 @@ def api_get_routing_rules(query_id):
         'routing_default_recipients': query.routing_default_recipients,
         'routing_aggregation': query.routing_aggregation,
         'routing_no_match_action': query.routing_no_match_action,
+        # The channels a rule can name
+        'channels': [{'id': c.id, 'name': c.name, 'is_active': c.is_active} for c in query.notification_channels],
         'rules': rules
     })
 
@@ -126,13 +158,25 @@ def condition_value(value) -> str:
     return '' if value is None else str(value)
 
 
+def rule_channel_ids(query: MonitoredQuery, data: dict) -> tuple:
+    """The channels named by the rule, as saved, and what is wrong with them: only those of the query."""
+    ids = list(dict.fromkeys(data.get('channel_ids') or []))
+    own = {channel.id for channel in query.notification_channels}
+    others = [str(channel_id) for channel_id in ids if channel_id not in own]
+    if others:
+        return None, f"Rule channels: not channels of the query: {', '.join(others)}"
+    return ','.join(map(str, ids)), None
+
+
 @api_bp.route('/queries/<int:query_id>/routing/rules', methods=['POST'])
 def api_create_routing_rule(query_id):
-    db.get_or_404(MonitoredQuery, query_id)
+    query = db.get_or_404(MonitoredQuery, query_id)
     data = request.get_json()
     
     is_valid, error = validate_routing_rule(data)
-    if not is_valid:
+    if is_valid:
+        channel_ids, error = rule_channel_ids(query, data)
+    if error:
         return jsonify({'success': False, 'message': error}), 400
     
     try:
@@ -141,6 +185,7 @@ def api_create_routing_rule(query_id):
             name=sanitize_string(data.get('name', ''), 100),
             condition_logic=data.get('condition_logic', 'AND'),
             recipients=data.get('recipients', ''),
+            channel_ids=channel_ids,
             priority=int(data.get('priority', 0)),
             stop_on_match=bool(data.get('stop_on_match', False)),
             is_active=bool(data.get('is_active', True))
@@ -175,13 +220,17 @@ def api_update_routing_rule(query_id, rule_id):
     data = request.get_json()
     
     is_valid, error = validate_routing_rule(data)
-    if not is_valid:
+    if is_valid and 'channel_ids' in data:
+        channel_ids, error = rule_channel_ids(rule.monitored_query, data)
+    if error:
         return jsonify({'success': False, 'message': error}), 400
     
     try:
         rule.name = sanitize_string(data.get('name', rule.name), 100)
         rule.condition_logic = data.get('condition_logic', rule.condition_logic)
         rule.recipients = data.get('recipients', rule.recipients)
+        if 'channel_ids' in data:
+            rule.channel_ids = channel_ids
         rule.priority = int(data.get('priority', rule.priority))
         rule.stop_on_match = bool(data.get('stop_on_match', rule.stop_on_match))
         rule.is_active = bool(data.get('is_active', rule.is_active))
@@ -256,7 +305,9 @@ def api_test_routing(query_id):
     return jsonify({
         'success': True,
         'summary': summary,
-        'routing_result': formatted_result
+        'routing_result': formatted_result,
+        # For each error: the rules it matches, its recipients and its channels
+        'errors': route_each(query, test_errors)
     })
 
 
@@ -434,12 +485,19 @@ def api_connection_test_query(conn_id):
     if keyword and data.get('confirm_write') is not True:
         return jsonify({'valid': False, 'confirm': keyword,
                         'error': f'The query contains {keyword}, which can change data: confirm it to test it'})
+    return started(jobs.start(test_sql, conn_id, sql, key=('sql', conn_id, sql)))
 
+
+def test_sql(conn_id: int, sql: str) -> dict:
+    """The statement of the query form on its connection: the columns and the first rows."""
+    conn = db.session.get(DatabaseConnection, conn_id)
+    if conn is None:
+        return {'valid': False, 'error': 'The connection was deleted'}
     try:
         columns, rows = conn.execute_query(sql)
     except Exception as e:
-        return jsonify({'valid': False, 'error': redact_secrets(str(e))})
-    return jsonify({'valid': True, 'columns': columns, 'row_count': len(rows), 'sample_rows': rows[:5], 'error': None})
+        return {'valid': False, 'error': redact_secrets(str(e))}
+    return {'valid': True, 'columns': columns, 'row_count': len(rows), 'sample_rows': rows[:5], 'error': None}
 
 
 # --- Notification channels ---

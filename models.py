@@ -16,7 +16,8 @@ SOURCE_CLEAR = ('url', 'method', 'auth_type', 'api_key_name', 'api_key_in', 'res
 # Those of a channel:
 CHANNEL_CLEAR = ('method', 'chat_id')
 # The fields of each type of channel that let anyone send to it: never sent back to the browser by its form
-CHANNEL_SECRETS = {'webhook': ('url', 'headers'), 'telegram': ('bot_token',), 'teams': ('webhook_url',)}
+CHANNEL_SECRETS = {'webhook': ('url', 'headers'), 'telegram': ('bot_token',), 'teams': ('webhook_url',),
+                   'slack': ('webhook_url',)}
 
 
 class MonitoredQuery(db.Model):
@@ -70,11 +71,12 @@ class MonitoredQuery(db.Model):
     # === CONDITIONAL ROUTING ===
     routing_enabled = db.Column(db.Boolean, default=False)
     routing_default_recipients = db.Column(db.Text)  # Fallback when no rule matches
+    routing_default_channel_ids = db.Column(db.Text, default='')  # and its channels of the query, by id
     routing_aggregation = db.Column(db.String(20), default='per_recipient')
     # 'per_recipient' = one email per recipient with all of their errors
     # 'per_error' = one email per error
     routing_no_match_action = db.Column(db.String(20), default='send_default')
-    # 'send_default' = send to default_recipients
+    # 'send_default' = send to the default recipients and channels
     # 'skip' = do not send
     
     # === TIMESTAMPS ===
@@ -123,6 +125,9 @@ class MonitoredQuery(db.Model):
         if not self.routing_default_recipients:
             return []
         return [r.strip() for r in self.routing_default_recipients.split(',') if r.strip()]
+
+    def get_default_channel_ids(self) -> list:
+        return [int(i) for i in (self.routing_default_channel_ids or '').split(',') if i.strip().isdigit()]
     
     def get_key_fields_list(self):
         return [f.strip() for f in self.key_fields.split(',') if f.strip()]
@@ -440,13 +445,13 @@ query_notification_channels = db.Table('query_notification_channels',
 
 class NotificationChannel(db.Model):
     """
-    Configurable notification channel (Webhook, Telegram, Teams).
+    Configurable notification channel (Webhook, Telegram, Teams, Slack).
     """
     __tablename__ = 'notification_channels'
     
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
-    channel_type = db.Column(db.String(20), nullable=False)  # webhook, telegram, teams
+    channel_type = db.Column(db.String(20), nullable=False)  # webhook, telegram, teams, slack
     
     # Type-specific JSON configuration
     config = db.Column(db.Text, nullable=False, default='{}')
@@ -495,6 +500,8 @@ class RoutingRule(db.Model):
     
     # Action: recipients on match (comma-separated)
     recipients = db.Column(db.Text, nullable=False)
+    # and the channels of the query, by id (comma-separated)
+    channel_ids = db.Column(db.Text, default='')
     
     # Priority (evaluation order, lower = first)
     priority = db.Column(db.Integer, default=0)
@@ -512,6 +519,9 @@ class RoutingRule(db.Model):
         if not self.recipients:
             return []
         return [r.strip() for r in self.recipients.split(',') if r.strip()]
+
+    def get_channel_ids(self) -> list:
+        return [int(i) for i in (self.channel_ids or '').split(',') if i.strip().isdigit()]
     
     def __repr__(self):
         return f'<RoutingRule {self.id} "{self.name or "unnamed"}">'
@@ -845,6 +855,8 @@ NEW_COLUMNS = [
     ('error_records', 'assigned_to'),
     ('error_records', 'state_changed_at'),
     ('error_records', 'held_until'),
+    ('routing_rules', 'channel_ids'),
+    ('monitored_queries', 'routing_default_channel_ids'),
 ]
 
 

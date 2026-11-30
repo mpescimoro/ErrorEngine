@@ -171,6 +171,17 @@ def evaluate_rule(error: dict, rule: RoutingRule) -> bool:
         return all(results)
 
 
+def matching_rules(rules: list, error: dict) -> list:
+    """The rules, in priority order, that the error matches: up to the first one with Stop on match."""
+    matched = []
+    for rule in rules:
+        if evaluate_rule(error, rule):
+            matched.append(rule)
+            if rule.stop_on_match:
+                break
+    return matched
+
+
 def apply_routing_rules(query: MonitoredQuery, errors: list) -> dict:
     """
     Groups the errors by recipient, applying the rules.
@@ -186,27 +197,14 @@ def apply_routing_rules(query: MonitoredQuery, errors: list) -> dict:
     # Routing enabled: evaluate the rules for each error
     recipient_errors = defaultdict(list)
     unmatched_errors = []
-    sorted_rules = sorted(query.routing_rules, key=lambda r: r.priority)
+    rules = sorted(query.routing_rules, key=lambda r: r.priority)
     
     for error in errors:
-        matched_recipients = set()
-        should_stop = False
-        
-        for rule in sorted_rules:
-            if should_stop:
-                break
-                
-            if evaluate_rule(error, rule):
-                for recipient in rule.get_recipients_list():
-                    matched_recipients.add(recipient)
-                
-                if rule.stop_on_match:
-                    should_stop = True
-        
-        if matched_recipients:
-            for recipient in matched_recipients:
-                recipient_errors[recipient].append(error)
-        else:
+        matched = matching_rules(rules, error)
+        # A rule with channels only sends no email: the error has matched a rule all the same
+        for recipient in dict.fromkeys(r for rule in matched for r in rule.get_recipients_list()):
+            recipient_errors[recipient].append(error)
+        if not matched:
             unmatched_errors.append(error)
     
     # Errors without a match
@@ -215,9 +213,8 @@ def apply_routing_rules(query: MonitoredQuery, errors: list) -> dict:
             default_recipients = query.get_default_routing_recipients()
             for recipient in default_recipients:
                 recipient_errors[recipient].extend(unmatched_errors)
-        # else: 'skip' - do nothing, the errors are dropped (but logged)
-        
-        if unmatched_errors and query.routing_no_match_action == 'skip':
+        else:
+            # 'skip': not sent, but logged
             logger.warning(
                 f"Query {query.name}: {len(unmatched_errors)} errors without a routing match (skipped)"
             )
@@ -225,44 +222,66 @@ def apply_routing_rules(query: MonitoredQuery, errors: list) -> dict:
     return dict(recipient_errors)
 
 
+def channels_for(query: MonitoredQuery, errors: list) -> list:
+    """
+    For each error, in order, the ids of the active channels of the query that receive it. Routing off, every
+    channel receives every error; on, a channel receives the errors of the rules that name it, and a default
+    channel those that match no rule, as the default recipients.
+    """
+    active = [channel.id for channel in query.notification_channels if channel.is_active]
+    if not query.routing_enabled:
+        return [list(active) for _ in errors]
+    rules = sorted(query.routing_rules, key=lambda r: r.priority)
+    defaults = set(query.get_default_channel_ids()) if query.routing_no_match_action == 'send_default' else set()
+    routed = []
+    for error in errors:
+        matched = matching_rules(rules, error)
+        named = {channel_id for rule in matched for channel_id in rule.get_channel_ids()} if matched else defaults
+        routed.append([channel_id for channel_id in active if channel_id in named])
+    return routed
+
+
+def route_each(query: MonitoredQuery, errors: list) -> list:
+    """
+    Where each error goes, for the rule tester: [{'error': the error, 'rules': names of the rules it matches,
+    'recipients': [...], 'channels': names of the channels}]. Routing off: no rules, the query's own.
+    """
+    by_recipient = apply_routing_rules(query, errors)
+    channel_names = {channel.id: channel.name for channel in query.notification_channels}
+    rules = sorted(query.routing_rules, key=lambda r: r.priority) if query.routing_enabled else []
+    routes = []
+    for error, channel_ids in zip(errors, channels_for(query, errors)):
+        matched = matching_rules(rules, error)
+        recipients = [r for key, routed in by_recipient.items() if any(e is error for e in routed)
+                      for r in (key if isinstance(key, tuple) else (key,))]
+        routes.append({
+            'error': error,
+            'rules': [rule.name or f'Rule {position}' for position, rule in enumerate(rules, 1) if rule in matched],
+            'recipients': list(dict.fromkeys(recipients)),
+            'channels': [channel_names[channel_id] for channel_id in channel_ids],
+        })
+    return routes
+
+
 def get_routing_summary(query: MonitoredQuery, errors: list) -> dict:
     """
-    Builds a routing summary for debugging/logging.
-    
-    Returns:
-        dict: {
-            'total_errors': int,
-            'routing_enabled': bool,
-            'recipients': {recipient: count},
-            'unmatched': int
-        }
+    How many errors each recipient gets: {'total_errors', 'routing_enabled', 'recipients': {recipient: count},
+    'unmatched': errors that reach no recipient and no channel (0 with routing off)}.
     """
-    routing_result = apply_routing_rules(query, errors)
-    
     summary = {
         'total_errors': len(errors),
         'routing_enabled': query.routing_enabled,
         'recipients': {},
         'unmatched': 0
     }
-    
-    if not query.routing_enabled:
-        recipients = query.get_recipients_list()
-        for r in recipients:
-            summary['recipients'][r] = len(errors)
-    else:
-        for recipient, recipient_errors in routing_result.items():
-            if isinstance(recipient, tuple):
-                for r in recipient:
-                    summary['recipients'][r] = len(recipient_errors)
-            else:
-                summary['recipients'][recipient] = len(recipient_errors)
-        matched_errors = set()
-        for errs in routing_result.values():
-            for e in errs:
-                matched_errors.add(id(e))
-        summary['unmatched'] = len(errors) - len(matched_errors)
-    
+    by_recipient = apply_routing_rules(query, errors)
+    for recipient, recipient_errors in by_recipient.items():
+        for r in (recipient if isinstance(recipient, tuple) else (recipient,)):
+            summary['recipients'][r] = len(recipient_errors)
+    if query.routing_enabled:
+        reached = {id(error) for routed in by_recipient.values() for error in routed}
+        summary['unmatched'] = sum(1 for error, channel_ids in zip(errors, channels_for(query, errors))
+                                   if id(error) not in reached and not channel_ids)
     return summary
 
 

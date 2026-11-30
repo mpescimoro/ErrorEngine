@@ -85,6 +85,18 @@ const api = {
     
     get(url) { return this.request(url, 'GET'); },
     post(url, data) { return this.request(url, 'POST', data); },
+
+    // Run now and Test answer with a job: its result is asked for until it is there
+    async job(url, data) {
+        const started = await this.post(url, data);
+        if (!started.job) return started;   // refused, or a confirmation to ask for, before starting
+        for (let wait = 400; ; wait = Math.min(wait * 2, 3000)) {
+            await new Promise(resolve => setTimeout(resolve, wait));
+            const job = await this.get(`/api/jobs/${started.job}`);
+            if (job.status === 'done') return job.result;
+            if (job.status === 'failed') throw new Error(job.message);
+        }
+    },
     put(url, data) { return this.request(url, 'PUT', data); },
     delete(url) { return this.request(url, 'DELETE'); }
 };
@@ -407,7 +419,7 @@ const queryManager = {
         toast.info('Running...');
         
         try {
-            const result = await api.post(`/api/queries/${queryId}/run`);
+            const result = await api.job(`/api/queries/${queryId}/run`);
             
             if (result.status === 'success') {
                 toast.success(`Done: ${result.rows_returned} rows, ${result.new_errors} new errors`);
@@ -518,6 +530,7 @@ const notificationPause = {
 
 const routingManager = {
     rules: [],
+    channels: [],
     operators: [],
     queryId: null,
     
@@ -533,7 +546,14 @@ const routingManager = {
         try {
             const data = await api.get(`/api/queries/${this.queryId}/routing/rules`);
             this.rules = data.rules || [];
+            this.channels = data.channels || [];
             this.render();
+            this.renderTester();
+            // What makes a channel idle can change in the form too, before it is saved
+            ['routing_enabled', 'routing_no_match_action'].forEach(id =>
+                document.getElementById(id)?.addEventListener('change', () => this.checkChannels()));
+            document.querySelectorAll('input[name="routing_default_channels"]').forEach(box =>
+                box.addEventListener('change', () => this.checkChannels()));
             
             const fieldsData = await api.get(`/api/queries/${this.queryId}/fields`);
             window.availableFields = (fieldsData.fields || []).map(f => f.name);
@@ -547,6 +567,7 @@ const routingManager = {
         const emptyState = document.getElementById('noRulesMessage');
         
         if (!container) return;
+        this.checkChannels();
         
         if (this.rules.length === 0) {
             container.innerHTML = '';
@@ -565,7 +586,7 @@ const routingManager = {
                         ${rule.stop_on_match ? '<span class="badge badge-warning">STOP</span>' : ''}
                         ${!rule.is_active ? '<span class="badge badge-secondary">Paused</span>' : ''}
                     </div>
-                    <div class="routing-rule-recipients">→ ${escapeHtml(rule.recipients)}</div>
+                    <div class="routing-rule-recipients">→ ${escapeHtml(this.destinations(rule))}</div>
                 </div>
                 <div class="actions">
                     <button type="button" class="btn btn-ghost btn-sm btn-icon" 
@@ -583,6 +604,32 @@ const routingManager = {
         `).join('');
     },
     
+    // An active channel of the query in no active rule and not a default one gets no errors, only the alerts of
+    // a query that cannot read its source: it looks as if it worked
+    checkChannels() {
+        const box = document.getElementById('routingIdleChannels');
+        if (!box) return;
+        const defaults = document.getElementById('routing_no_match_action')?.value === 'send_default'
+            ? [...document.querySelectorAll('input[name="routing_default_channels"]:checked')].map(b => Number(b.value))
+            : [];
+        const named = new Set([...this.rules.filter(r => r.is_active).flatMap(r => r.channel_ids || []), ...defaults]);
+        const idle = this.channels.filter(c => c.is_active && !named.has(c.id)).map(c => c.name);
+        box.innerHTML = document.getElementById('routing_enabled')?.checked && idle.length ? `
+            <div class="alert alert-warning mt-md" role="alert">
+                <i class="alert-icon bi bi-exclamation-triangle-fill"></i>
+                <div class="alert-content">
+                    No errors reach ${escapeHtml(idle.join(', '))}, only the alerts of a query that cannot read its
+                    source: name ${idle.length > 1 ? 'them' : 'it'} in a rule or among the default channels.
+                </div>
+            </div>` : '';
+    },
+
+    // Recipients and the names of the channels of the query the rule names
+    destinations(rule) {
+        const names = this.channels.filter(c => (rule.channel_ids || []).includes(c.id)).map(c => c.name);
+        return [rule.recipients, ...names].filter(Boolean).join(', ');
+    },
+
     openModal(rule = null) {
         const isEdit = !!rule;
         
@@ -590,6 +637,14 @@ const routingManager = {
         document.getElementById('ruleId').value = rule?.id || '';
         document.getElementById('ruleName').value = rule?.name || '';
         document.getElementById('ruleRecipients').value = rule?.recipients || '';
+        const named = rule?.channel_ids || [];
+        document.getElementById('ruleChannels').innerHTML = this.channels.length ? this.channels.map(c => `
+            <label class="form-check">
+                <input type="checkbox" class="form-check-input rule-channel" value="${c.id}"
+                       ${named.includes(c.id) ? 'checked' : ''}>
+                <span class="form-check-label">${escapeHtml(c.name)}${c.is_active ? '' : ' (inactive)'}</span>
+            </label>
+        `).join('') : '<span class="text-muted">The query has no channels</span>';
         document.getElementById('ruleConditionLogic').value = rule?.condition_logic || 'AND';
         document.getElementById('rulePriority').value = rule?.priority || 0;
         document.getElementById('ruleStopOnMatch').checked = rule?.stop_on_match || false;
@@ -667,9 +722,10 @@ const routingManager = {
     async save() {
         const ruleId = document.getElementById('ruleId').value;
         const recipients = document.getElementById('ruleRecipients').value.trim();
+        const channelIds = [...document.querySelectorAll('.rule-channel:checked')].map(box => Number(box.value));
         
-        if (!recipients) {
-            toast.warning('Enter at least one recipient');
+        if (!recipients && !channelIds.length) {
+            toast.warning('Enter at least one recipient, or choose a channel');
             document.getElementById('ruleRecipients').focus();
             return;
         }
@@ -690,6 +746,7 @@ const routingManager = {
         const ruleData = {
             name: document.getElementById('ruleName').value.trim(),
             recipients,
+            channel_ids: channelIds,
             condition_logic: document.getElementById('ruleConditionLogic').value,
             priority: parseInt(document.getElementById('rulePriority').value) || 0,
             stop_on_match: document.getElementById('ruleStopOnMatch').checked,
@@ -717,6 +774,56 @@ const routingManager = {
         }
     },
     
+    // A value to type for each field of the conditions
+    renderTester() {
+        const box = document.getElementById('routingTestFields');
+        if (!box) return;
+        const fields = [...new Set(this.rules.flatMap(r => r.conditions.map(c => c.field_name)))];
+        box.innerHTML = fields.map(field => `
+            <div class="form-group mb-0">
+                <label class="form-label font-mono">${escapeHtml(field)}</label>
+                <input type="text" class="form-control routing-test-value" data-field="${escapeHtml(field)}">
+            </div>
+        `).join('');
+        document.getElementById('routingTestTyped').classList.toggle('hidden', fields.length === 0);
+    },
+
+    testTyped() {
+        const error = {};
+        document.querySelectorAll('.routing-test-value').forEach(input => { error[input.dataset.field] = input.value; });
+        this.test({ errors: [error] });
+    },
+
+    // Without a body, the active errors of the query
+    async test(body) {
+        const box = document.getElementById('routingTestResults');
+        box.innerHTML = '<div class="spinner"></div>';
+        try {
+            const result = await api.post(`/api/queries/${this.queryId}/routing/test`, body);
+            if (!result.errors) {
+                box.innerHTML = `<p class="text-muted mb-0">${escapeHtml(result.message || 'No errors to test')}</p>`;
+                return;
+            }
+            const list = items => items.length ? escapeHtml(items.join(', ')) : '<span class="text-muted">none</span>';
+            box.innerHTML = `
+                <div class="table-container"><table class="table">
+                    <thead><tr><th>Error</th><th>Rules</th><th>Recipients</th><th>Channels</th></tr></thead>
+                    <tbody>${result.errors.map(route => `
+                        <tr>
+                            <td class="font-mono">${escapeHtml(Object.entries(route.error).slice(0, 3)
+                                .map(([field, value]) => `${field}: ${value}`).join(' | '))}</td>
+                            <td>${list(route.rules)}</td>
+                            <td>${list(route.recipients)}</td>
+                            <td>${list(route.channels)}</td>
+                        </tr>`).join('')}
+                    </tbody>
+                </table></div>`;
+        } catch (error) {
+            box.innerHTML = '';
+            toast.error(`Error: ${error.message}`);
+        }
+    },
+
     edit(ruleId) {
         const rule = this.rules.find(r => r.id === ruleId);
         if (rule) {
@@ -820,13 +927,13 @@ async function testSqlQuery() {
 
     try {
         const url = `/api/connections/${connId}/test-query`;
-        let result = await api.post(url, { sql });
+        let result = await api.job(url, { sql });
         // The test runs the statement for real: one that can change data, the server asks to confirm first
         if (result.confirm) {
             container.classList.add('hidden');
             if (!(await sqlSafety.confirm(result.confirm))) return;
             container.classList.remove('hidden');
-            result = await api.post(url, { sql, confirm_write: true });
+            result = await api.job(url, { sql, confirm_write: true });
         }
 
         if (result.valid) {

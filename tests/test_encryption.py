@@ -406,7 +406,7 @@ class TestQueryForm:
 def channel_form(channel_type, **changes):
     form = {'name': 'Edited', 'channel_type': channel_type, 'is_active': 'on', 'webhook_url': '',
             'webhook_method': 'PUT', 'webhook_headers': '', 'telegram_bot_token': '', 'telegram_chat_id': '-1001',
-            'teams_webhook_url': ''}
+            'teams_webhook_url': '', 'slack_webhook_url': ''}
     form.update(changes)
     return form
 
@@ -457,6 +457,21 @@ class TestChannelForm:
         db.session.expire_all()
         assert hook.get_config() == {'url': 'https://hooks.example.com/another-path', 'method': 'PUT',
                                      'headers': {'Authorization': SECRETS[4]}}
+
+    def test_slack_keeps_its_address_like_teams(self, client, channels):
+        """Saved encrypted, never shown, kept when left empty; the Teams one is not the Slack one."""
+        slack = NotificationChannel(name='Slack', channel_type='slack')
+        slack.set_config({'webhook_url': 'https://hooks.slack.example/services/secret-8'})
+        db.session.add(slack)
+        db.session.commit()
+        assert 'secret-8' not in raw_database()
+        html = client.get(f'/channels/{slack.id}/edit').get_data(as_text=True)
+        assert 'secret-8' not in html and html.count('(saved: leave empty to keep it)') == 1
+        client.post(f'/channels/{slack.id}/edit', data=channel_form('slack'))
+        db.session.expire_all()
+        assert slack.get_config() == {'webhook_url': 'https://hooks.slack.example/services/secret-8'}
+        html = client.post(f'/channels/{slack.id}/edit', data=channel_form('teams')).get_data(as_text=True)
+        assert 'Teams: the webhook URL, which starts with https://' in html
 
     def test_another_type_needs_its_own(self, client, channels):
         hook = channels[0]

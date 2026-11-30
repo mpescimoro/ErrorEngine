@@ -75,7 +75,7 @@
         <div class="card-body">
             <div class="form-group">
                 <label class="form-label">URL <span class="required">*</span>
-                    {% if hints.url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
+                    {% if hints.webhook_url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.webhook_url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
                 <input type="url" class="form-control" id="webhook_url" name="webhook_url"
                        placeholder="https://example.com/webhook">
             </div>
@@ -104,7 +104,7 @@
         <div class="card-body">
             <div class="form-group">
                 <label class="form-label">Bot Token <span class="required">*</span>
-                    {% if hints.bot_token == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.bot_token == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
+                    {% if hints.telegram_bot_token == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.telegram_bot_token == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
                 <input type="text" class="form-control font-mono" id="telegram_bot_token" name="telegram_bot_token"
                        autocomplete="off" placeholder="123456789:ABCdefGHI...">
                 <small class="form-text text-muted">From <a href="https://t.me/BotFather" target="_blank">@BotFather</a></small>
@@ -128,10 +128,27 @@
         <div class="card-body">
             <div class="form-group mb-0">
                 <label class="form-label">Webhook URL <span class="required">*</span>
-                    {% if hints.webhook_url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.webhook_url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
+                    {% if hints.teams_webhook_url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.teams_webhook_url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
                 <input type="url" class="form-control font-mono" id="teams_webhook_url" name="teams_webhook_url"
                        placeholder="https://....logic.azure.com/workflows/...">
                 <small class="form-text text-muted">Workflows in Teams → "Send webhook alerts to a channel" → webhook URL. The old Office 365 connector URLs no longer work.</small>
+            </div>
+        </div>
+    </div>
+
+    <!-- Slack Config -->
+    <div class="card mt-lg hidden" id="config-slack">
+        <div class="card-header">
+            <i class="bi bi-slack"></i>
+            Slack configuration
+        </div>
+        <div class="card-body">
+            <div class="form-group mb-0">
+                <label class="form-label">Webhook URL <span class="required">*</span>
+                    {% if hints.slack_webhook_url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.slack_webhook_url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
+                <input type="url" class="form-control font-mono" id="slack_webhook_url" name="slack_webhook_url"
+                       placeholder="https://hooks.slack.com/services/...">
+                <small class="form-text text-muted">A Slack app with Incoming Webhooks turned on → Add New Webhook to Workspace → the channel → webhook URL.</small>
             </div>
         </div>
     </div>
@@ -153,6 +170,7 @@ function toggleConfig() {
     document.getElementById('config-webhook').classList.add('hidden');
     document.getElementById('config-telegram').classList.add('hidden');
     document.getElementById('config-teams').classList.add('hidden');
+    document.getElementById('config-slack').classList.add('hidden');
     if (type) {
         document.getElementById('config-' + type)?.classList.remove('hidden');
     }

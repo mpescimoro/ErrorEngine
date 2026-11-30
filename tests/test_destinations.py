@@ -84,7 +84,7 @@ class TestCallers:
         with patch('notification_service.requests.request') as request, \
                 patch('notification_service.requests.post') as post:
             results = [notification_service._post_json('http://169.254.169.254/hook', {'a': 1}, {}),
-                       notification_service._post_teams('http://[fe80::1]/teams', {'a': 1})]
+                       notification_service._post_card('http://[fe80::1]/teams', {'a': 1})]
         for result in results:
             # A refusal: retrying does not help
             assert result['success'] is False and result['permanent'] is True and REFUSED in result['message']

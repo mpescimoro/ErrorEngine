@@ -29,7 +29,7 @@ from config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
 from models import db, MonitoredQuery, DatabaseConnection, NotificationChannel, QueryLog
 from utils import redact_secrets, RedactSecretsFilter
 from validators import write_statement_keyword
-from tests.helpers import make_query
+from tests.helpers import job_result, make_query
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -151,14 +151,15 @@ class TestTestQuery:
         conn, path = connection
         conn.allow_writes = True
         db.session.commit()
-        test = client.post(f'/api/connections/{conn.id}/test-query',
-                           json={'sql': 'INSERT INTO orders VALUES (7) RETURNING id', 'confirm_write': True}).get_json()
+        test = job_result(client, client.post(f'/api/connections/{conn.id}/test-query',
+                                              json={'sql': 'INSERT INTO orders VALUES (7) RETURNING id',
+                                                    'confirm_write': True}))
         assert test['valid'] is True and test['sample_rows'] == [{'id': 7}]
         query = MonitoredQuery(name='Archive', sql_query='INSERT INTO orders VALUES (8)', key_fields='ID',
                                db_connection_id=conn.id)
         db.session.add(query)
         db.session.commit()
-        assert client.post(f'/api/queries/{query.id}/run').get_json()['status'] == 'success'
+        assert job_result(client, client.post(f'/api/queries/{query.id}/run'))['status'] == 'success'
         with closing(sqlite3.connect(path)) as c:
             assert c.execute('SELECT id FROM orders ORDER BY id').fetchall() == [(7,), (8,)]
 
@@ -169,15 +170,16 @@ class TestTestQuery:
                                db_connection_id=conn.id)
         db.session.add(query)
         db.session.commit()
-        run = client.post(f'/api/queries/{query.id}/run').get_json()
+        run = job_result(client, client.post(f'/api/queries/{query.id}/run'))
         assert run['status'] == 'error' and 'does not allow it' in run['error_message']
-        test = client.post(f'/api/queries/{query.id}/test').get_json()
+        test = job_result(client, client.post(f'/api/queries/{query.id}/test'))
         assert test['success'] is False and 'does not allow it' in test['message']
         assert self.tables(path) == ['orders']
 
     def test_select_still_works(self, app, client, connection):
         conn, _ = connection
-        result = client.post(f'/api/connections/{conn.id}/test-query', json={'sql': 'SELECT * FROM orders'}).get_json()
+        result = job_result(client, client.post(f'/api/connections/{conn.id}/test-query',
+                                                json={'sql': 'SELECT * FROM orders'}))
         assert result['valid'] is True
 
     def test_keyword_check_reads_the_whole_statement(self):

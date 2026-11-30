@@ -438,7 +438,7 @@
                     <div class="text-muted">
                         <i class="bi bi-info-circle"></i>
                         No active channels.
-                        <a href="{{ url_for('main.channels_list') }}">Set up channels</a> for Webhook, Telegram or Teams.
+                        <a href="{{ url_for('main.channels_list') }}">Set up channels</a> for Webhook, Telegram, Teams or Slack.
                     </div>
                     {% endif %}
                 </div>
@@ -477,12 +477,28 @@
                                    data-email-list>
                             <div class="form-text">Used when no rule matches</div>
                         </div>
+
+                        <div class="form-group mb-0" style="grid-column: 1 / -1;">
+                            <span class="form-label">Default channels</span>
+                            <div class="flex flex-wrap gap-md">
+                                {% for channel in query.notification_channels %}
+                                <label class="form-check">
+                                    <input type="checkbox" class="form-check-input" name="routing_default_channels"
+                                           value="{{ channel.id }}" {{ 'checked' if channel.id in query.get_default_channel_ids() }}>
+                                    <span class="form-check-label">{{ channel.name }}{{ '' if channel.is_active else ' (inactive)' }}</span>
+                                </label>
+                                {% else %}
+                                <span class="text-muted">The query has no channels</span>
+                                {% endfor %}
+                            </div>
+                            <div class="form-text">Used when no rule matches, as the default recipients: the channels of the query, as saved</div>
+                        </div>
                         
                         <div class="form-group mb-0">
                             <label for="routing_no_match_action" class="form-label">When no rule matches</label>
                             <select class="form-control form-select" id="routing_no_match_action" name="routing_no_match_action">
                                 <option value="send_default" {{ 'selected' if query.routing_no_match_action == 'send_default' }}>
-                                    Default recipients
+                                    Default recipients and channels
                                 </option>
                                 <option value="skip" {{ 'selected' if query.routing_no_match_action == 'skip' }}>
                                     Don't send
@@ -518,8 +534,26 @@
                         <div class="empty-state-icon" style="font-size: 2rem;">
                             <i class="bi bi-signpost"></i>
                         </div>
-                        <p class="text-muted mb-0">No rules yet: with routing on, every error goes to the default recipients, or to nobody if you choose so above.</p>
+                        <p class="text-muted mb-0">No rules yet: with routing on, every error goes to the default recipients and channels, or to nobody if you choose so above.</p>
                     </div>
+                    <div id="routingIdleChannels"></div>
+
+                    <div class="flex justify-between items-center mt-lg mb-sm">
+                        <h4 class="mb-0">Test the rules</h4>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="routingManager.test()">
+                            <i class="bi bi-list-check"></i>
+                            Active errors
+                        </button>
+                    </div>
+                    <div id="routingTestTyped" class="hidden">
+                        <div id="routingTestFields" class="grid grid-cols-3 gap-md"></div>
+                        <button type="button" class="btn btn-secondary btn-sm mt-sm" onclick="routingManager.testTyped()">
+                            <i class="bi bi-play"></i>
+                            Test these values
+                        </button>
+                    </div>
+                    <div class="form-text">Where an error goes, with the rules and the routing settings as saved: values typed for the fields of the conditions, or the active errors of the query.</div>
+                    <div id="routingTestResults" class="mt-md"></div>
                 </div>
             </div>
             {% else %}
@@ -536,7 +570,7 @@
                         <i class="alert-icon bi bi-info-circle-fill"></i>
                         <div class="alert-content">
                             <div class="alert-title">Available after creation</div>
-                            Conditional routing sends emails to different recipients depending on the error data.
+                            Conditional routing sends each error to different recipients and channels depending on its data.
                             You can set it up after saving the query, under <strong>Edit</strong>.
                         </div>
                     </div>
@@ -780,14 +814,18 @@
             </div>
             
             <div class="form-group">
-                <label for="ruleRecipients" class="form-label">
-                    Recipients <span class="required">*</span>
-                </label>
+                <label for="ruleRecipients" class="form-label">Recipients</label>
                 <input type="text" 
                        class="form-control" 
                        id="ruleRecipients" 
                        placeholder="email1@company.com, email2@company.com"
                        data-email-list>
+            </div>
+
+            <div class="form-group">
+                <span class="form-label">Channels</span>
+                <div id="ruleChannels" class="flex flex-wrap gap-md"></div>
+                <div class="form-text">The channels of the query, as saved. A rule sends to recipients, channels or both.</div>
             </div>
             
             <div class="grid grid-cols-3 gap-md">

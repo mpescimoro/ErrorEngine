@@ -12,7 +12,7 @@ from collections import defaultdict
 from models import db, MonitoredQuery, ErrorRecord, QueryLog
 from notification_pause import paused_until
 from data_sources import execute_query_source
-from routing_service import apply_routing_rules
+from routing_service import apply_routing_rules, channels_for
 from email_service import email_service
 
 logger = logging.getLogger(__name__)
@@ -267,8 +267,8 @@ class MonitorService:
         
         Email: one per recipient (or one per error and recipient with
         'per_error' aggregation); with routing off, one to all recipients.
-        Channels (Webhook, Telegram, Teams): a single delivery with all the errors,
-        even when the query has no email recipients. error_ids: the ids of the errors, in order.
+        Channels: one delivery for the channels that receive the same errors, every error to every channel
+        with routing off, even when the query has no email recipients. error_ids: the ids of the errors, in order.
 
         Returns (emails sent, channels reached, {position of the error: recipients reached}).
         """
@@ -276,8 +276,9 @@ class MonitorService:
             return 0, 0, {}
         
         routing_result = apply_routing_rules(query, errors)
+        routed = channels_for(query, errors)
         
-        if not routing_result and not query.notification_channels:
+        if not routing_result and not any(routed):
             logger.warning(f"Query {query.name}: no recipients for {len(errors)} errors")
         
         emails_sent = 0
@@ -323,22 +324,24 @@ class MonitorService:
                         self._track_delivery(delivered, position, [error],
                                              email_result.get('recipients', recipients_list))
         
-        # Send to the notification channels (Webhook, Telegram, Teams): only once
-        channels_sent = 0
-        if query.notification_channels:
+        # The channels that receive the same errors, together: with routing off, all of them at once
+        channels_sent = channels_total = 0
+        together = defaultdict(list)
+        for channel_id in dict.fromkeys(channel_id for ids in routed for channel_id in ids):
+            together[tuple(i for i, ids in enumerate(routed) if channel_id in ids)].append(channel_id)
+        for idxs, channel_ids in together.items():
             try:
                 from notification_service import notification_service
                 channels_result = notification_service.send_to_all_channels(
-                    query, errors, reminder=email_type == 'reminder', error_ids=error_ids
+                    query, [errors[i] for i in idxs], channel_ids=channel_ids, reminder=email_type == 'reminder',
+                    error_ids=[error_ids[i] for i in idxs] if error_ids else None
                 )
-                channels_sent = channels_result['success']
-                if channels_result['total']:
-                    logger.info(
-                        f"Query {query.name}: notification sent to "
-                        f"{channels_sent}/{channels_result['total']} channels"
-                    )
+                channels_sent += channels_result['success']
+                channels_total += channels_result['total']
             except Exception as e:
                 logger.error(f"Notification channels error: {e}")
+        if channels_total:
+            logger.info(f"Query {query.name}: notification sent to {channels_sent}/{channels_total} channels")
         
         sort_key = self._recipients_sort_key(query)
         notified_to = {i: sorted(dict.fromkeys(r), key=sort_key) for i, r in delivered.items()}
@@ -464,9 +467,10 @@ class MonitorService:
         missing = [[r for r in intended[i] if r.lower() not in received[i]] for i in range(len(errors))]
 
         channels = [c for c in query.notification_channels if c.is_active]
+        routed = channels_for(query, errors)
         missing_channels = [
-            [c.id for c in channels
-             if c.id not in record.get_notified_channels() and c.id not in given_up[i]['channels']]
+            [channel_id for channel_id in routed[i]
+             if channel_id not in record.get_notified_channels() and channel_id not in given_up[i]['channels']]
             for i, record in enumerate(records)
         ]
 
@@ -561,7 +565,7 @@ class MonitorService:
             got = {r.lower() for r in record.get_notified_to() + given['recipients']}
             got_channels = set(record.get_notified_channels()) | set(given['channels'])
             missing_now = [r for r in intended[i] if r.lower() not in got]
-            missing_channels_now = [c for c in channels if c.id not in got_channels]
+            missing_channels_now = [c for c in channels if c.id in routed[i] and c.id not in got_channels]
             still_missing = missing_now + [c.name for c in missing_channels_now]
             reasons = '; '.join(failures.get(i) or [])
 
@@ -603,7 +607,7 @@ class MonitorService:
             pending=pending, given_up=given_up,
             refused=[names.get(c, str(c)) for i in refused_channels for c in refused_channels[i]],
             reasons=[reason for i in sorted(failures) for reason in failures[i]],
-            nobody=not any(intended) and not channels, email_off=email_off,
+            nobody=not any(intended) and not any(routed), email_off=email_off,
         )
         return emails_sent, channels_sent
 

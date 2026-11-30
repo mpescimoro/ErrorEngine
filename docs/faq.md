@@ -20,7 +20,7 @@ Yes: create one connection per database and choose it in each query.
 
 ### Do I need an email server?
 
-No. Leave `MAIL_SERVER` empty in `.env` and choose notification channels (Teams, Telegram, webhook) in the queries. Email also works with any SMTP server, an internal relay or Microsoft 365, see [Email](configuration.md#email).
+No. Leave `MAIL_SERVER` empty in `.env` and choose notification channels (Teams, Slack, Telegram, webhook) in the queries. Email also works with any SMTP server, an internal relay or Microsoft 365, see [Email](configuration.md#email).
 
 ### What if a query cannot read its data?
 

@@ -4,9 +4,7 @@ Planned work, in order. Released versions are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Next
 
-- [ ] Routing rules for channels too; the rule tester in the query form (the API has it already)
-- [ ] Slack integration
-- [ ] Run now and Test do not hold a server thread
+The work before the public launch, below.
 
 ## Before public launch
 

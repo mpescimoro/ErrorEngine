@@ -32,3 +32,22 @@ def make_channel(name, channel_type='webhook'):
     db.session.add(channel)
     db.session.commit()
     return channel
+
+
+def job_result(client, response, seconds=10):
+    """
+    What a Run now or a Test gives: they answer with a job, asked for until it is done, as the page does.
+    An answer without a job (refused, or a confirmation asked) is given as it is.
+    """
+    import time
+    answer = response.get_json()
+    if response.status_code != 202:
+        return answer
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/jobs/{answer['job']}").get_json()
+        if job['status'] == 'done':
+            return job['result']
+        assert job['status'] == 'running', job
+        time.sleep(0.02)
+    raise AssertionError(f'job not done in {seconds} s')

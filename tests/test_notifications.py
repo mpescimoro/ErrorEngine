@@ -204,12 +204,25 @@ class TestChannels:
 
     def test_channel_sent_once_with_several_recipients(self, app, channel, send_email, send_channels):
         from monitor_service import monitor_service
-        query = make_query(channels=[channel], **ROUTING_HELPDESK)
+        query = make_query(channels=[channel], email_recipients='a@x.it, b@x.it')
 
         emails, channels, _ = monitor_service._send_notifications(query, ERRORS, ['ID'])
-        assert (emails, channels) == (4, 1)
+        assert (emails, channels) == (1, 1)
         assert send_channels.call_count == 1
         assert send_channels.call_args.args[1] == ERRORS
+
+    def test_with_routing_a_channel_gets_the_errors_of_its_rules(self, app, channel, send_email, send_channels):
+        """In no rule it gets nothing; named by the PED rule, the PED errors."""
+        from monitor_service import monitor_service
+        query = make_query(channels=[channel], **ROUTING_HELPDESK)
+        assert monitor_service._send_notifications(query, ERRORS, ['ID'])[:2] == (4, 0)
+        assert send_channels.call_count == 0
+
+        query.routing_rules[0].channel_ids = str(channel.id)
+        emails, channels, _ = monitor_service._send_notifications(query, ERRORS, ['ID'], error_ids=[11, 12, 13])
+        assert (emails, channels) == (4, 1)
+        assert send_channels.call_args.args[1] == [ERRORS[0], ERRORS[2]]
+        assert send_channels.call_args.kwargs['error_ids'] == [11, 13]
 
     def test_channel_only_without_email_recipients(self, app, channel, send_email, send_channels):
         from monitor_service import monitor_service
@@ -237,7 +250,7 @@ class TestChannels:
         from notification_service import notification_service
         with patch('notification_service.requests.post') as post:
             post.return_value.status_code = 202
-            assert notification_service._post_teams('https://example.invalid/workflow', {})['success'] is True
+            assert notification_service._post_card('https://example.invalid/workflow', {})['success'] is True
 
     def test_telegram_converts_html_characters(self, app):
         from notification_service import notification_service
@@ -277,11 +290,12 @@ CHANNEL_CONFIGS = {
     'webhook': {'url': 'https://example.invalid/hook'},
     'telegram': {'bot_token': 'T', 'chat_id': '1'},
     'teams': {'webhook_url': 'https://example.invalid/workflow'},
+    'slack': {'webhook_url': 'https://hooks.slack.example/services/T/B/X'},
 }
 
 
 def received_by(channel_type, query, errors=ERRORS[:2], **kwargs):
-    """What the channel receives: the webhook JSON, the Telegram text or the Teams card."""
+    """What the channel receives: the webhook JSON, the Telegram text, the Teams card or the Slack message."""
     from notification_service import notification_service
     channel = NotificationChannel(name=channel_type, channel_type=channel_type,
                                   config=json.dumps(CHANNEL_CONFIGS[channel_type]))
@@ -301,7 +315,7 @@ def received_by(channel_type, query, errors=ERRORS[:2], **kwargs):
 
 
 class TestChannelMessages:
-    """Webhooks, Telegram and Teams tell reminders from new errors; webhooks carry the error ids."""
+    """Webhooks, Telegram, Teams and Slack tell reminders from new errors; webhooks carry the error ids."""
 
     def test_webhook(self, app):
         query = make_query()
@@ -337,6 +351,50 @@ class TestChannelMessages:
         assert [f['name'] for f in new['facts']][:2] == ['New errors', 'Time']
         # Values of the source as text: [text](address) is not a link
         assert new['markdown'] is False and reminder['markdown'] is False
+
+    def test_slack(self, app):
+        """Plain text: a value with * or <...> does not format, mention or link."""
+        query = make_query(name='Orders <!channel>')
+        errors = [{'ID': 1, 'NOTE': '*bold* <https://x.example|click>'}, *[{'ID': i} for i in range(2, 8)]]
+        new = received_by('slack', query, errors)
+        reminder = received_by('slack', query, errors, reminder=True)
+        assert new['text'] == 'ErrorEngine: 7 new errors in Orders &lt;!channel&gt;'
+        assert reminder['blocks'][0]['text']['text'] == 'ErrorEngine: reminder'
+        assert all(block['text']['type'] == 'plain_text' and block['text']['emoji'] is False
+                   for message in (new, reminder) for block in message['blocks'])
+        lines = new['blocks'][1]['text']['text'].splitlines()
+        assert lines[:2] == ['Query: Orders <!channel>', 'New errors: 7']
+        assert lines[4] == '• ID: 1 | NOTE: *bold* <https://x.example|click>' and lines[-1] == '...and 2 more'
+
+    def test_slack_says_why_it_refused(self, app):
+        from notification_service import notification_service
+        with patch('notification_service.requests.post') as post:
+            post.return_value.status_code, post.return_value.reason = 404, 'Not Found'
+            post.return_value.text = 'no_service'
+            result = notification_service._post_card('https://hooks.slack.example/services/T/B/X', {})
+        assert result == {'success': False, 'permanent': True, 'message': 'HTTP 404 Not Found: no_service'}
+
+    def test_teams_and_slack_do_not_follow_redirects(self, app):
+        """Followed, a redirect would take the errors to a server the address check has not seen."""
+        from notification_service import notification_service
+        with patch('notification_service.requests.post') as post:
+            post.return_value.status_code, post.return_value.headers = 307, {'Location': 'http://169.254.169.254/x'}
+            result = notification_service._post_card('https://hooks.slack.example/services/T/B/X', {})
+        assert post.call_args.kwargs['allow_redirects'] is False
+        assert result['permanent'] and 'redirects to http://169.254.169.254/x' in result['message']
+
+    def test_slack_failing_query_alert(self, app):
+        from notification_service import notification_service
+        query = make_query()
+        query.notification_channels.append(NotificationChannel(
+            name='Slack', channel_type='slack', config=json.dumps(CHANNEL_CONFIGS['slack'])))
+        db.session.commit()
+        with patch('notification_service.requests.post') as post:
+            post.return_value.status_code = 200
+            sent = notification_service.send_system_message(query, 'monitor_failed', 'Failing', ['Last error: <x>'])
+        message = json.loads(post.call_args.kwargs['data'])
+        assert sent == {'total': 1, 'success': 1}
+        assert message['text'] == 'Failing' and message['blocks'][1]['text']['text'] == 'Last error: <x>'
 
     def test_teams_failing_query_alert_is_text(self, app):
         from notification_service import notification_service

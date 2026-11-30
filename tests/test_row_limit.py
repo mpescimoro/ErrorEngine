@@ -10,6 +10,7 @@ import pytest
 
 from models import db, DatabaseConnection, ErrorRecord
 from tests import helpers
+from tests.helpers import job_result
 
 
 def source(tmp_path, count, name='source.db'):
@@ -147,7 +148,8 @@ class TestChecks:
                                         is_active=True)
         db.session.add(connection)
         db.session.commit()
-        data = client.post(f'/api/connections/{connection.id}/test-query', json={'sql': 'SELECT * FROM t'}).get_json()
+        data = job_result(client, client.post(f'/api/connections/{connection.id}/test-query',
+                                              json={'sql': 'SELECT * FROM t'}))
         assert data['valid'] is False and 'more than 20 rows' in data['error']
 
     def test_http_source_past_the_limit(self, app):

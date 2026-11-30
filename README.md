@@ -16,9 +16,9 @@ You write a query that returns the problems: ErrorEngine runs it on a schedule a
 ## Features
 
 - **Databases and APIs** — Oracle, PostgreSQL, MySQL/MariaDB, SQL Server, SQLite, IBM i (AS/400), HTTP/JSON sources
-- **Notifications** — Email (any SMTP server or Microsoft 365), webhook, Telegram, Microsoft Teams; reminders while an error stays open; a pause for planned work
+- **Notifications** — Email (any SMTP server or Microsoft 365), webhook, Telegram, Microsoft Teams, Slack; reminders while an error stays open; a pause for planned work
 - **Triage** — Assign an error to who is on it, or ignore it
-- **Conditional routing** — Different recipients depending on the content of each error
+- **Conditional routing** — Different recipients and channels depending on the content of each error
 - **Scheduling** — Intervals, time windows, days of the week
 - **Reliable delivery** — Failed notifications are retried; an alert when a query cannot read its source; health check for external monitors
 - **Self-hosted** — Single-user login, works without Internet access, your data stays on your server
@@ -64,7 +64,7 @@ The start scripts run `serve.py`, the production server. Windows service, log fi
 |---|---|
 | [Getting started](docs/getting-started.md) | Your first monitor, step by step |
 | [Configuration](docs/configuration.md) | Settings, sign-in, drivers, production server, backup |
-| [Routing rules](docs/routing-rules.md) | Different recipients depending on the error, 15 operators |
+| [Routing rules](docs/routing-rules.md) | Different recipients and channels depending on the error, 15 operators |
 | [API](docs/api-reference.md) | REST endpoints for scripts and external monitors |
 | [Email templates](docs/templates.md) | Custom notification emails |
 | [IBM i driver](docs/ibmi-driver.md) | AS/400 through JT400 |

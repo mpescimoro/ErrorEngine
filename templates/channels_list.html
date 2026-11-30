@@ -53,6 +53,10 @@
                         <span class="badge" style="background: #6264a7; color: white;">
                             <i class="bi bi-microsoft-teams"></i> Teams
                         </span>
+                        {% elif channel.channel_type == 'slack' %}
+                        <span class="badge" style="background: #4a154b; color: white;">
+                            <i class="bi bi-slack"></i> Slack
+                        </span>
                         {% endif %}
                     </td>
                     <td>
@@ -146,7 +150,7 @@
         </div>
     </div>
     <div class="card-body">
-        <div class="grid grid-cols-3 gap-lg">
+        <div class="grid grid-cols-4 gap-lg">
             <!-- Webhook -->
             <div style="padding: var(--space-lg); background: var(--color-bg); border-radius: var(--radius-lg); border: 1px solid var(--color-border-light);">
                 <div style="display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-md);">
@@ -226,6 +230,40 @@
                            target="_blank" 
                            style="color: #6264a7; text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem;">
                             <i class="bi bi-box-arrow-up-right"></i> Microsoft guide
+                        </a>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Slack -->
+            <div style="padding: var(--space-lg); background: var(--color-bg); border-radius: var(--radius-lg); border: 1px solid var(--color-border-light);">
+                <div style="display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-md);">
+                    <div style="width: 40px; height: 40px; border-radius: var(--radius-md); background: #f4ede4; display: flex; align-items: center; justify-content: center;">
+                        <i class="bi bi-slack" style="font-size: 1.25rem; color: #4a154b;"></i>
+                    </div>
+                    <div>
+                        <div style="font-weight: 600;">Slack</div>
+                        <div class="text-muted" style="font-size: 0.75rem;">Incoming Webhooks</div>
+                    </div>
+                </div>
+                <p class="text-muted" style="font-size: 0.8125rem; margin-bottom: var(--space-md); line-height: 1.5;">
+                    Messages in a Slack channel through an Incoming Webhook. The values of the errors arrive as plain text.
+                </p>
+                <div style="font-size: 0.75rem; color: var(--color-text-light); line-height: 1.7;">
+                    <div style="margin-bottom: 0.375rem;">
+                        <strong>1.</strong> Create a Slack app and turn on Incoming Webhooks
+                    </div>
+                    <div style="margin-bottom: 0.375rem;">
+                        <strong>2.</strong> Add New Webhook to Workspace, choose the channel
+                    </div>
+                    <div style="margin-bottom: 0.375rem;">
+                        <strong>3.</strong> Copy the webhook URL
+                    </div>
+                    <div>
+                        <a href="https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks"
+                           target="_blank"
+                           style="color: #4a154b; text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem;">
+                            <i class="bi bi-box-arrow-up-right"></i> Slack guide
                         </a>
                     </div>
                 </div>

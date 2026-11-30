@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from models import db, DatabaseConnection
+from tests.helpers import job_result
 
 
 class WithoutClose:
@@ -50,7 +51,8 @@ class TestConnectionClosing:
         db.session.commit()
         driver = FakeDriver()
         with patch.object(DatabaseConnection, 'get_driver', return_value=driver):
-            data = client.post(f'/api/connections/{connection.id}/test-query', json={'sql': 'SELECT 1'}).get_json()
+            data = job_result(client, client.post(f'/api/connections/{connection.id}/test-query',
+                                                  json={'sql': 'SELECT 1'}))
         assert data['valid'] is True and len(driver.closed) == 1
 
 

@@ -1,5 +1,5 @@
 """
-Notification Service - Sends notifications to Webhook, Telegram, Teams.
+Notification Service - Sends notifications to Webhook, Telegram, Teams, Slack.
 """
 import json
 import logging
@@ -40,6 +40,8 @@ class NotificationService:
                 result = self._send_telegram(config, query, errors, reminder)
             elif channel.channel_type == 'teams':
                 result = self._send_teams(config, query, errors, reminder)
+            elif channel.channel_type == 'slack':
+                result = self._send_slack(config, query, errors, reminder)
             else:
                 return {'success': False, 'message': f'Unsupported type: {channel.channel_type}'}
             if result['success']:
@@ -228,21 +230,70 @@ class NotificationService:
                 "markdown": False
             }]
         }
-        return self._post_teams(webhook_url, card)
+        return self._post_card(webhook_url, card)
 
-    def _post_teams(self, webhook_url: str, card: dict) -> dict:
-        """Sends a card to the Teams webhook."""
+    def _send_slack(self, config: dict, query, errors: list, reminder: bool = False) -> dict:
+        """Sends to Slack through an Incoming Webhook."""
+        webhook_url = config.get('webhook_url')
+        if not webhook_url:
+            return {'success': False, 'message': 'Webhook URL missing'}
+        lines = [
+            f"Query: {query.name}",
+            f"{'Errors still active' if reminder else 'New errors'}: {len(errors)}",
+            f"Time: {format_local_now('%d/%m/%Y %H:%M')}",
+        ]
+        if errors:
+            lines.append("")
+            for error in errors[:5]:
+                preview = " | ".join([f"{k}: {v}" for k, v in list(error.items())[:2]])
+                lines.append(f"• {preview[:77] + '...' if len(preview) > 80 else preview}")
+            if len(errors) > 5:
+                lines.append(f"...and {len(errors) - 5} more")
+        title = "ErrorEngine: reminder" if reminder else "ErrorEngine"
+        summary = f"{len(errors)} {'errors still active' if reminder else 'new errors'} in {query.name}"
+        return self._post_card(webhook_url, self._slack_message(title, lines, summary))
+
+    @staticmethod
+    def _slack_message(title: str, lines: list, summary: str = None) -> dict:
+        """
+        A Slack message in plain text, so that a value with * or <...> in it does not format, mention or link.
+        The notification shows the title, and the summary after it.
+        """
+        def markup_off(text: str) -> str:
+            # In the notification text Slack reads &, < and > as markup: <!channel> would call everyone
+            return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        return {
+            'text': markup_off(f"{title}: {summary}" if summary else title),
+            'blocks': [
+                {'type': 'header', 'text': {'type': 'plain_text', 'text': title[:150], 'emoji': False}},
+                {'type': 'section', 'text': {'type': 'plain_text', 'text': '\n'.join(lines)[:3000], 'emoji': False}},
+            ],
+        }
+
+    def _post_card(self, webhook_url: str, card: dict) -> dict:
+        """Sends a message to the webhook of Teams or Slack."""
         refusal = forbidden_destination(webhook_url)
         if refusal:
             return {'success': False, 'permanent': True, 'message': refusal}
         try:
             body = json.dumps(card, default=str, ensure_ascii=False).encode('utf-8')
+            # Followed, a redirect would take the errors to a server the address check has not seen
             response = requests.post(webhook_url, data=body, timeout=self.timeout,
-                                     headers={'Content-Type': 'application/json'})
+                                     headers={'Content-Type': 'application/json'}, allow_redirects=False)
             # Workflows webhooks answer 202 Accepted: any 2xx means delivered
             if 200 <= response.status_code < 300:
                 return {'success': True, 'message': 'Sent'}
-            return self._http_failure(response.status_code, response.reason)
+            if response.status_code in REDIRECTS:
+                target = redact_secrets(urljoin(webhook_url, response.headers.get('Location', '')), [webhook_url])
+                return {'success': False, 'permanent': True,
+                        'message': f"HTTP {response.status_code}: the webhook redirects to {target}. Put that "
+                                   "address in the channel: redirects are not followed"}
+            result = self._http_failure(response.status_code, response.reason)
+            # Slack says why in a word, as no_service for a webhook removed
+            said = response.text.strip() if isinstance(response.text, str) else ''
+            if said and len(said) <= 100 and '\n' not in said:
+                result['message'] += f": {redact_secrets(said, [webhook_url])}"
+            return result
         except requests.RequestException as e:
             return {'success': False, 'message': redact_secrets(str(e), [webhook_url])}
 
@@ -290,7 +341,12 @@ class NotificationService:
                             "summary": title,
                             "sections": [{"activityTitle": title, "text": "\n\n".join(lines), "markdown": False}]
                         }
-                        result = self._post_teams(config['webhook_url'], card)
+                        result = self._post_card(config['webhook_url'], card)
+                elif channel.channel_type == 'slack':
+                    if not config.get('webhook_url'):
+                        result = {'success': False, 'message': 'Webhook URL missing'}
+                    else:
+                        result = self._post_card(config['webhook_url'], self._slack_message(title, lines))
                 else:
                     result = {'success': False, 'message': f'Unsupported type: {channel.channel_type}'}
             except Exception as e:

@@ -5,9 +5,10 @@ from datetime import timedelta
 
 import pytest
 
-from models import db, ErrorRecord, MonitoredQuery, DatabaseConnection
+from models import db, ErrorRecord, MonitoredQuery, DatabaseConnection, NotificationChannel
 from utils import get_utc_now
 from version import __version__
+from tests.helpers import job_result
 
 
 class TestQueries:
@@ -83,6 +84,27 @@ class TestRoutingRules:
         response = client.post(f'/api/queries/{sample_query.id}/routing/rules', json={**self.RULE, **changes})
         assert response.status_code == 400 and response.get_json()['success'] is False
         assert says in response.get_json()['message']
+
+    def test_channels_of_the_query_only(self, client, sample_query):
+        """A rule can send to channels only; a channel that is not the query's is refused."""
+        mine = NotificationChannel(name='Mine', channel_type='teams', config='{}')
+        other = NotificationChannel(name='Other', channel_type='teams', config='{}')
+        db.session.add_all([mine, other])
+        sample_query.notification_channels.append(mine)
+        db.session.commit()
+        url = f'/api/queries/{sample_query.id}/routing/rules'
+        response = client.post(url, json={**self.RULE, 'recipients': '', 'channel_ids': [other.id]})
+        assert response.status_code == 400 and 'not channels of the query' in response.get_json()['message']
+        for channel_ids, says in (([], 'at least one recipient or channel'), (['1'], 'a list of channel ids')):
+            response = client.post(url, json={**self.RULE, 'recipients': '', 'channel_ids': channel_ids})
+            assert response.status_code == 400 and says in response.get_json()['message']
+        rule_id = client.post(url, json={**self.RULE, 'recipients': '', 'channel_ids': [mine.id]}).get_json()['rule_id']
+        listed = client.get(url).get_json()
+        assert listed['rules'][0]['channel_ids'] == [mine.id]
+        assert listed['channels'] == [{'id': mine.id, 'name': 'Mine', 'is_active': True}]
+        # Edited without channel_ids, the rule keeps them
+        assert client.put(f'{url}/{rule_id}', json={**self.RULE, 'priority': 3}).status_code == 200
+        assert client.get(url).get_json()['rules'][0]['channel_ids'] == [mine.id]
 
     def test_numbers_are_kept_as_the_page_sends_them(self, client, sample_query):
         url = f'/api/queries/{sample_query.id}/routing/rules'
@@ -160,7 +182,7 @@ class TestTestEndpoints:
         query.db_connection_id = sample_connection.id
         query.sql_query = "SELECT 1 AS ID, 'late' AS STATUS"
         db.session.commit()
-        data = client.post(f'/api/queries/{query.id}/test').get_json()
+        data = job_result(client, client.post(f'/api/queries/{query.id}/test'))
         assert data['success'] is True
         assert data['details'] == {'columns': ['ID', 'STATUS'], 'row_count': 1,
                                    'sample_rows': [{'ID': 1, 'STATUS': 'late'}]}
@@ -173,6 +195,10 @@ class TestTestEndpoints:
         assert summary['recipients'] == {'critical@example.com': 1, 'warning@example.com': 1,
                                          'default@example.com': 1}
         assert summary['total_errors'] == 3 and summary['unmatched'] == 0   # no match: the default recipients
+        routes = client.post(url, json={'errors': sent}).get_json()['errors']
+        assert [(route['error'], route['rules'], route['recipients']) for route in routes] == [
+            (sent[0], ['Critical errors'], ['critical@example.com']), (sent[1], ['Warning'], ['warning@example.com']),
+            (sent[2], [], ['default@example.com'])]
         # Without a body: the active errors of the query
         assert client.post(url).get_json()['message'] == 'No errors to test'
         db.session.add(ErrorRecord(query_id=sample_query_with_routing.id, error_hash='h1',

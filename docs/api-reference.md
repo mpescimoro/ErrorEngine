@@ -13,9 +13,10 @@ With the browser session, the requests that change something also need the CSRF 
 | GET | `/api/health` | Server status: 200 when working (`busy` when a query has waited more than a minute for a free thread), 503 when the internal database or the scheduler is down. Without login only the status; with login or token also version, counts and `notifications_paused_until`, the end of a pause of the notifications (null when not paused) |
 | GET | `/api/queries` | List queries |
 | GET | `/api/queries/{id}/status` | Status of a query |
-| POST | `/api/queries/{id}/run` | Run a query now |
-| POST | `/api/queries/{id}/test` | Read the source of a query without recording errors or sending notifications: columns, row count and the first 5 rows |
-| POST | `/api/queries/{id}/routing/test` | Recipients the routing rules choose for the active errors of the query (up to 10), or for the ones in the body: `{"errors": [{"FIELD": "value"}]}` |
+| POST | `/api/queries/{id}/run` | Run a query now, in the background: answers at once with `{"job": "..."}`, and `/api/jobs/{id}` gives the result. While it runs, another run of the same query gets the same job |
+| POST | `/api/queries/{id}/test` | Read the source of a query without recording errors or sending notifications, in the background as `run`: columns, row count and the first 5 rows |
+| GET | `/api/jobs/{id}` | The result of a `run` or a `test`, by its `job`: `{"status": "running"}`, then `{"status": "done", "result": {...}}`, or `{"status": "failed", "message": "..."}`. Kept 10 minutes after it ends, then 404 |
+| POST | `/api/queries/{id}/routing/test` | Recipients the routing rules choose for the active errors of the query (up to 10), or for the ones in the body: `{"errors": [{"FIELD": "value"}]}`; `errors` in the answer gives, for each, the rules it matches, its recipients and its channels |
 | GET | `/api/errors` | Active errors, the ignored ones apart (`?query_id=` for one query; `?state=assigned` or `?state=ignored` for those in that state) |
 | POST | `/api/errors/{id}/resolve` | Mark an error as resolved; one already resolved keeps its time |
 | POST | `/api/errors/{id}/state` | Put an active error in a state: `{"state": "assigned", "assigned_to": "name"}` (someone is on it), `{"state": "ignored"}` (out of the lists and counts), `{"state": null}` (back to an open error). Both states stop the reminders |
@@ -38,10 +39,14 @@ TOKEN=your-api-token
 # Active errors
 curl -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/errors
 
-# Run query 1 now
-curl -X POST -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/queries/1/run
+# Run query 1 now: the answer is a job, whose result comes when the check ends
+JOB=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/queries/1/run \
+      | python3 -c 'import json, sys; print(json.load(sys.stdin)["job"])')
+until curl -s -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/jobs/$JOB \
+      | python3 -c 'import json, sys; job = json.load(sys.stdin); sys.exit(1) if job["status"] == "running" else print(job)'
+do sleep 2; done
 
-# What the source of query 1 returns now
+# What the source of query 1 returns now: a job too, read the same way
 curl -X POST -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/queries/1/test
 
 # Who the routing rules of query 1 notify for a critical error

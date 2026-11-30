@@ -5,9 +5,9 @@ import itertools
 
 import pytest
 
-from models import RoutingCondition
-from routing_service import (OPERATORS, apply_routing_rules, evaluate_condition, get_field_value, get_operators_list,
-                             get_routing_summary)
+from models import NotificationChannel, RoutingCondition, db
+from routing_service import (OPERATORS, apply_routing_rules, channels_for, evaluate_condition, get_field_value,
+                             get_operators_list, get_routing_summary, route_each)
 from tests.helpers import make_query
 
 CRITICAL = [('SEVERITY', 'CRITICAL')]
@@ -109,6 +109,56 @@ class TestRules:
     def test_routing_off_sends_every_error_to_every_recipient(self, app):
         query = make_query(name='Classic', email_recipients='a@x.it, b@x.it')
         assert apply_routing_rules(query, self.ERRORS) == {('a@x.it', 'b@x.it'): self.ERRORS}
+
+
+class TestChannels:
+    """A channel receives the errors of the rules that name it; routing off, every error."""
+
+    ERRORS = [{'ID': '1', 'TEAM': 'PED'}, {'ID': '2', 'TEAM': 'IT'}]
+
+    @pytest.fixture
+    def channels(self, app):
+        made = [NotificationChannel(name=name, channel_type='teams', config='{}', is_active=active)
+                for name, active in (('PED room', True), ('IT room', True), ('Off', False))]
+        db.session.add_all(made)
+        db.session.commit()
+        return made
+
+    def test_routing_off_every_active_channel(self, app, channels):
+        query = make_query(name='Classic', channels=channels)
+        assert channels_for(query, self.ERRORS) == [[channels[0].id, channels[1].id]] * 2
+
+    def test_routing_on_the_channels_of_the_rules(self, app, channels):
+        ped, it, off = channels
+        query = make_query(name='Routed', channels=channels, routing_enabled=True, routing_no_match_action='skip',
+                           rules=[('ped@x.it', [('TEAM', 'PED')], {'channel_ids': f'{ped.id},{off.id}'}),
+                                  ('', [('TEAM', 'IT')], {'channel_ids': str(it.id)})])
+        assert channels_for(query, self.ERRORS) == [[ped.id], [it.id]]
+        # The IT error matched a rule with a channel only: no email, and not one for the default recipients
+        assert apply_routing_rules(query, self.ERRORS) == {'ped@x.it': [self.ERRORS[0]]}
+        assert [(route['rules'], route['recipients'], route['channels']) for route in route_each(query, self.ERRORS)] \
+            == [(['Rule 0'], ['ped@x.it'], ['PED room']), (['Rule 1'], [], ['IT room'])]
+
+    def test_default_channels_get_the_errors_of_no_rule(self, app, channels):
+        """As the default recipients, which a channel-only rule does not take away; with Don't send, nothing."""
+        ped, it, off = channels
+        query = make_query(name='Routed', channels=channels, routing_enabled=True,
+                           routing_default_recipients='help@x.it', routing_default_channel_ids=f'{it.id},{off.id}',
+                           rules=[('', [('TEAM', 'PED')], {'channel_ids': str(ped.id)})])
+        assert channels_for(query, self.ERRORS) == [[ped.id], [it.id]]
+        assert apply_routing_rules(query, self.ERRORS) == {'help@x.it': [self.ERRORS[1]]}
+        assert route_each(query, self.ERRORS)[1]['channels'] == ['IT room']
+        query.routing_no_match_action = 'skip'
+        assert channels_for(query, self.ERRORS) == [[ped.id], []]
+        assert get_routing_summary(query, self.ERRORS)['unmatched'] == 1
+
+    def test_a_channel_in_no_rule_receives_nothing(self, app, channels):
+        query = make_query(name='Routed', channels=channels, routing_enabled=True,
+                           routing_default_recipients='help@x.it', rules=[('ped@x.it', [('TEAM', 'PED')])])
+        assert channels_for(query, self.ERRORS) == [[], []]
+        assert route_each(query, self.ERRORS)[1] == {'error': self.ERRORS[1], 'rules': [], 'recipients': ['help@x.it'],
+                                                    'channels': []}
+        assert get_routing_summary(query, self.ERRORS)['unmatched'] == 0
 
 
 def test_the_summary(app):
