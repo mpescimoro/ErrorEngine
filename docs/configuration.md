@@ -172,6 +172,8 @@ A webhook receives JSON:
 | `error_ids` | For errors: the id of each of those rows, in the same order. An error keeps its id in reminders and retries, and [`POST /api/errors/{id}/resolve`](api-reference.md) takes it; one that is resolved and comes back gets a new id |
 | `title`, `message` | For `monitor_` events |
 
+The values of the rows are the same from every database: numbers as numbers in one form (`12.000` is `12`, `1.500` is `1.5`; one that would lose digits, as a long DECIMAL, as text), dates and times in ISO 8601 (`2026-11-27T10:00:00`), the rest as text.
+
 Routing rules apply to email only: channels receive every error.
 
 ## Maintenance

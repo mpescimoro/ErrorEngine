@@ -29,13 +29,8 @@ class OracleDriver(DatabaseDriver):
             columns = [desc[0] for desc in cursor.description]
             rows = []
             for row in cursor:
-                row_dict = {}
-                for i, col in enumerate(columns):
-                    value = row[i]
-                    if isinstance(value, oracledb.LOB):
-                        value = value.read()
-                    row_dict[col] = self._safe_value(value)
-                rows.append(row_dict)
+                rows.append(self._row(columns, [value.read() if isinstance(value, oracledb.LOB) else value
+                                                for value in row]))
                 # Row by row, as each LOB is read before the next fetch: past MAX_ROWS the rest is not read
                 self._check_row_count(len(rows))
             return columns, rows

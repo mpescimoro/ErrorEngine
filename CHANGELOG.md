@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Check before upgrading.** A program that reads the webhooks or the API gets numbers as numbers and dates in ISO 8601, where it got text. A query without a time window and with **First run at** after midnight starts at that time every day, where it ran all day.
+
+**Changed**
+- Every database driver gives the values in the same form: numbers as numbers, one form whatever the column type (`12.000` and `12.0` are `12`, `1.500` is `1.5`; one that a float or JavaScript would change, as a long DECIMAL, as text), dates and times in ISO 8601 (`2026-11-27T10:00:00`, from JT400 too, which gave `2026-11-27 10:00:00.0`). Until now the drivers gave every value as text, JT400 apart: the same number had another identity in another column type or with another driver, and the webhook JSON had `"12"` from PostgreSQL and `12` from JT400. Webhooks, emails, CSV files, pages and API answers show the new forms; a routing rule that compares a decimal or a date as text may need the new one (`12` instead of `12.000`). The open errors saved before keep their identity: the first check finds them by the text they had, and nothing is notified again
+- Saving other key fields keeps the open errors of the query: their identity follows the new key fields, from their saved data, and nothing is notified again; errors that become one are merged into the oldest, and the page says how many. Until now every open error was resolved and its row notified again as new. An error whose row lacks a new key field, as when the SQL changes too, is left to the next check
+- **First run at** is the first check of every day, from the opening of the time window or from midnight, and nothing runs before it. A weekday window 08:00-18:00 every hour with First run at 09:00 started at 09:00 on Monday, after a day off, and at 08:00 on the other days: now at 09:00 every day. Without a window, every hour with First run at 09:00 ran all day, First run at setting only the minutes: now from 09:00 to 23:00. One before the start of the window, as 00:00 with a window from 08:00, sets only the minutes, as before. One after the end of the window is refused, as the query would never run; a query saved like that runs in its window, at the minutes of First run at, until its form is saved again
+- The interval of a query divides the day (5, 10, 15, 20, 30 or 45 minutes, 1, 2, 3, 4, 6, 8, 12 or 24 hours...), so that every day has the same times: every 7 hours gave 00, 07, 14, 21 and then 3 hours to midnight. A query saved with another interval keeps its times until its form is saved again: First run at does not cut its day
+
+**Fixed**
+- After a day off a query waited for its First run at: with one after the end of a weekday window, as 20:00 with a window 08:00-18:00, it skipped the whole Monday at any interval (every 15 minutes: 164 checks a week instead of 205). Now Monday is like the other weekdays
+- PostgreSQL binary values (bytea) were the text of a memory address, another one at every read: as a key field every check found new errors and resolved the old ones. Now `<binary>`, as from the other drivers, and a key field with binary data makes the check fail, saying which: binary values are not read, so they cannot tell errors apart. Turn it into text in the query, as hexadecimal
+
 ## 2.6.0
 
 **Added**

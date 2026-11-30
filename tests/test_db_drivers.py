@@ -150,7 +150,7 @@ class TestWrites:
         for writes, id_ in ((False, 1), (True, 2)):
             with closing(driver.open(None, None, str(path), None, None)) as connection:
                 assert driver.run(connection, f'INSERT INTO t VALUES ({id_}) RETURNING id', writes) == \
-                    (['id'], [{'id': str(id_)}])
+                    (['id'], [{'id': id_}])
         with closing(sqlite3.connect(path)) as c:
             assert c.execute('SELECT id FROM t').fetchall() == [(2,)]
 

@@ -12,7 +12,7 @@ By default an error is resolved at the first check that does not return its row,
 
 ### Is it real-time?
 
-No, it checks on a schedule: from every minute to every 24 hours. The schedule follows `TIMEZONE`: when the clock changes, a query checked every hour or more often keeps its rhythm, and longer intervals keep their times of day, so a daily query at 08:00 stays at 08:00.
+No, it checks on a schedule: from every minute to every 24 hours, with an interval that divides the day, so that every day has the same times, from **First run at**, the first check of the day: without a time window the checks run from it to midnight. One before the start of the window sets only the minutes; one after its end is refused, as the query would never run. The schedule follows `TIMEZONE`: when the clock changes, a query checked every hour or more often keeps its rhythm, and longer intervals keep their times of day, so a daily query at 08:00 stays at 08:00.
 
 ### Can I monitor several databases?
 

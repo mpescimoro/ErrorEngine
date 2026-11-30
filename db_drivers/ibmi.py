@@ -8,7 +8,8 @@ Why all this mess? See docs/ibmi-driver.md
 import os
 import logging
 import threading
-from .base import DatabaseDriver
+from .base import DatabaseDriver, old_text
+from datetime import datetime
 from decimal import Decimal
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,13 @@ def _attach_as_daemon():
     from java.lang import Thread
     if not Thread.isAttached():
         Thread.attachAsDaemon()
+
+
+def _is_timestamp(val) -> bool:
+    """A java.sql.Timestamp, or JT400's own class built on it (for more digits than nanoseconds)."""
+    java_class = val.getClass()
+    parent = java_class.getSuperclass()
+    return 'java.sql.Timestamp' in (java_class.getName(), parent.getName() if parent is not None else None)
 
 
 class IBMiDriver(DatabaseDriver):
@@ -117,11 +125,12 @@ class IBMiDriver(DatabaseDriver):
 
                 rows = []
                 while rs.next():
-                    row = {}
-                    for i, col in enumerate(columns):
-                        val = rs.getObject(i + 1)
-                        row[col] = self._java_to_python(val)
-                    rows.append(row)
+                    java = [rs.getObject(i + 1) for i in range(col_count)]
+                    values = [self._java_to_python(val) for val in java]
+                    # In the identity of the errors saved while every value was text a timestamp had Java's text
+                    texts = [str(val) if isinstance(value, datetime) else old_text(value)
+                             for val, value in zip(java, values)]
+                    rows.append(self._row(columns, values, texts))
                     self._check_row_count(len(rows))
             finally:
                 rs.close()
@@ -157,6 +166,9 @@ class IBMiDriver(DatabaseDriver):
             return Decimal(str(stripped))
         elif class_name == 'java.lang.Boolean':
             return bool(val)
+        elif _is_timestamp(val):
+            # Microseconds at most, as the other drivers read them
+            return datetime.fromisoformat(str(val)[:26])
 
         return str(val)
 

@@ -50,3 +50,5 @@ A rule can be paused by unticking **Rule active**. **Stop on match** skips the r
 | `is_empty` | is empty or missing |
 | `is_not_empty` | has a value |
 | `regex` | matches the regular expression |
+
+The field is compared as text, as every database gives it: a number in one form (`12.000` is `12`, `1.500` is `1.5`), a date in ISO 8601 (`2026-11-27T10:00:00`). The number operators read the value as a number.

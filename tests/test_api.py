@@ -163,7 +163,7 @@ class TestTestEndpoints:
         data = client.post(f'/api/queries/{query.id}/test').get_json()
         assert data['success'] is True
         assert data['details'] == {'columns': ['ID', 'STATUS'], 'row_count': 1,
-                                   'sample_rows': [{'ID': '1', 'STATUS': 'late'}]}
+                                   'sample_rows': [{'ID': 1, 'STATUS': 'late'}]}
         assert ErrorRecord.query.count() == 0
 
     def test_routing_test_with_the_errors_sent_or_the_active_ones(self, client, sample_query_with_routing):

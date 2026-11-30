@@ -66,7 +66,7 @@ class TestTimeouts:
                 driver.execute_query(connection, endless)
             assert time.monotonic() - start < 10
             # The connection stays usable
-            assert driver.execute_query(connection, 'SELECT 1 AS X') == (['X'], [{'X': '1'}])
+            assert driver.execute_query(connection, 'SELECT 1 AS X') == (['X'], [{'X': 1}])
 
     def test_real_sqlite_query_with_timeout(self, app, tmp_path):
         source = tmp_path / 'erp.db'

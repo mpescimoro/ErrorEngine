@@ -7,12 +7,13 @@ Planned work, in order. Released versions are in [CHANGELOG.md](CHANGELOG.md).
 - [ ] Routing rules for channels too; the rule tester in the query form (the API has it already)
 - [ ] Slack integration
 - [ ] Run now and Test do not hold a server thread
-- [ ] Regular check times across days: today every 7 hours gives gaps of 7, 7, 7 and 3 hours, and a weekday window from 8 with **First run at** 9 starts at 9 on Monday and at 8 on the other days
-- [ ] Error identity, with a migration of the stored hashes: the same number recognized in whatever form a driver returns it, key fields edited without notifying the open errors again; the same value types from every driver, numbers as numbers and dates in ISO 8601 (the webhook JSON changes)
 
 ## Before public launch
 
-- [ ] Setup in the browser at the first start: the password and the encryption key generated and written to `.env`, without commands; an example monitor on a bundled SQLite database
+- [ ] Setup in one step: at the first start the start script creates `.env`, generates the encryption key and asks for the password, without commands to copy; **Your first monitor** in Getting started to match
+- [ ] A README that says how ErrorEngine works in a few steps (source, query, rows that become errors, their identity from the key fields, notifications, reminders, resolution) and its parts, a line each; no diagrams
+- [ ] Cleanup: dead code, comments longer than they need to be, redundant or abandoned tests, and the longest functions made shorter (`check_query` and `_notify_pending` are about 200 lines each)
+- [ ] Layout for who contributes: the code in a folder of its own, grouped by role (sources, notifications, pages), and in the root only what starts ErrorEngine; ROADMAP in `docs/`, SECURITY and CONTRIBUTING in `.github/`, and in CONTRIBUTING a line for each folder and module
 - [ ] Database drivers installed when a connection needs them, without a restart (SQLite stays built in); IBM i also needs Java on the machine
 - [ ] Docker image
 - [ ] Every dependency pinned to a version, the indirect ones too, so that two installations are the same
@@ -36,4 +37,4 @@ Planned work, in order. Released versions are in [CHANGELOG.md](CHANGELOG.md).
 ## Development
 
 - Tests of the pages in a real browser; the drivers tested against real databases (PostgreSQL, MySQL, SQL Server) in CI
-- Project guidelines and policies: security reporting (SECURITY.md), contributing (CONTRIBUTE.md) and feature requests (REQUESTS.md).
+- Project guidelines and policies: security reporting (SECURITY.md), contributing (CONTRIBUTING.md) and feature requests (REQUESTS.md).

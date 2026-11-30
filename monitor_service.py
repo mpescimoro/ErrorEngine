@@ -116,6 +116,7 @@ class MonitorService:
                     resolved_at=None
                 ).all()
             }
+            self._carry_old_identities(current_errors, existing_errors, key_fields)
             
             # New, missing (resolved, or waiting to be) and continuing errors
             new_error_hashes = set(current_errors.keys()) - set(existing_errors.keys())
@@ -344,10 +345,27 @@ class MonitorService:
         return emails_sent, channels_sent, notified_to
     
     @staticmethod
+    def _carry_old_identities(current_errors: dict, existing_errors: dict, key_fields: list):
+        """
+        An open error saved while the drivers gave every value as text has the identity of that text: 12.000
+        where the row now reads 12. The row finds it by that identity, and the error takes the new one, instead
+        of being resolved and notified again as new. Both dictionaries are by hash; existing_errors is updated.
+        """
+        for error_hash, row in current_errors.items():
+            legacy = getattr(row, 'legacy', None)
+            if not legacy or error_hash in existing_errors:
+                continue
+            old_hash = ErrorRecord.calculate_hash({**row, **legacy}, key_fields)
+            if old_hash in existing_errors and old_hash not in current_errors:
+                error = existing_errors.pop(old_hash)
+                error.error_hash = error_hash
+                existing_errors[error_hash] = error
+
+    @staticmethod
     def _check_key_fields(key_fields: list, columns: list, rows: list):
         """
-        Key fields missing from the results, or none at all, would give every row the same
-        identity and merge them into one error: a configuration error, reported as a failed run.
+        Key fields missing from the results or with binary data, or none at all, would give every row the
+        same identity and merge them into one error: a configuration error, reported as a failed run.
         """
         if not key_fields:
             raise ValueError("No key fields: name the columns that tell one error from another")
@@ -360,6 +378,11 @@ class MonitorService:
         if missing:
             raise ValueError(f"Key fields not in the results: {', '.join(missing)} "
                              f"(columns: {', '.join(columns)})")
+        binary_columns = {name.upper() for row in rows for name in getattr(row, 'binary', ())}
+        binary = [field for field in key_fields if field.upper() in binary_columns]
+        if binary:
+            raise ValueError(f"Key fields with binary data, which cannot tell one error from another: "
+                             f"{', '.join(binary)}. Choose other columns, or turn them into text in the query")
 
     @staticmethod
     def _track_delivery(delivered: dict, position: dict, sent_errors: list, recipients: list):

@@ -254,10 +254,12 @@ def query_from_form(query, form) -> list:
     interval = form_number(form.get('check_interval_value', '15'), 1)
     if interval and form.get('check_interval_unit') == 'hours':
         interval *= 60
-    if interval and interval <= 1440:
+    # One that divides the day: every day has the same times, from First run at
+    if interval and interval <= 1440 and 1440 % interval == 0:
         query.check_interval_minutes = interval
     else:
-        problems.append('Interval: a whole number, from 1 minute to 24 hours')
+        problems.append('Interval: one that divides the day, as 5, 10, 15, 20, 30 or 45 minutes, '
+                        'or 1, 2, 3, 4, 6, 8, 12 or 24 hours')
     query.schedule_start_time = form_time(form, 'schedule_start_time', 'From', problems)
     query.schedule_end_time = form_time(form, 'schedule_end_time', 'To', problems)
     days = form.get('schedule_days', '')
@@ -266,6 +268,10 @@ def query_from_form(query, form) -> list:
     else:
         problems.append('Days: numbers from 1 (Monday) to 7 (Sunday)')
     query.schedule_reference_time = form_time(form, 'schedule_reference_time', 'First run at', problems)
+    first, start, end = query.schedule_reference_time, query.schedule_start_time, query.schedule_end_time
+    # After the end of a window that does not cross midnight, no day would ever reach its first check
+    if first and end and not (start and start > end) and first > end:
+        problems.append('First run at: within the time window or before it, as after To the query would never run')
 
     query.reminder_enabled = form.get('reminder_enabled') == 'on'
     every = form_number(form.get('reminder_interval_minutes', '60'), 1)
@@ -522,6 +528,7 @@ def query_edit(query_id):
     query = db.get_or_404(MonitoredQuery, query_id)
     if request.method == 'GET':
         return render_query_form(query)
+    key_fields = [field.upper() for field in query.get_key_fields_list()]
     # Nothing reaches the database before the commit: with problems, the page shows what was typed,
     # then it is dropped
     with db.session.no_autoflush:
@@ -533,8 +540,14 @@ def query_edit(query_id):
             db.session.rollback()
             return page
     try:
+        merged = 0
+        if [field.upper() for field in query.get_key_fields_list()] != key_fields:
+            merged = ErrorRecord.carry_open_errors(query)
         db.session.commit()
         flash('Query updated!', 'success')
+        if merged:
+            flash(f"With the new key fields {merged} open {'error is' if merged == 1 else 'errors are'} the same "
+                  f"as an older one: resolved", 'info')
         warn_about_the_subject(query)
         return redirect(url_for('main.query_detail', query_id=query.id))
     except Exception as e:

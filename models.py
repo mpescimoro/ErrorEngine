@@ -202,6 +202,32 @@ class MonitoredQuery(db.Model):
 
         return window_day.isoweekday() in self.get_schedule_days_list()
 
+    def _in_window(self, moment: time) -> bool:
+        """Whether a time of the day falls inside the time window, the days aside."""
+        start, end = self.schedule_start_time, self.schedule_end_time
+        if start and end and start > end:
+            return moment >= start or moment <= end
+        return (not start or moment >= start) and (not end or moment <= end)
+
+    def _before_first_run(self, moment) -> bool:
+        """
+        Whether a local time comes before First run at in its day, from the opening of the window (or midnight):
+        nothing runs then, so every day starts there. A First run at outside the window sets only the rhythm, and
+        so does one after midnight in a window past it: 00:00, the default, does not cut 22:00-06:00 at midnight.
+        """
+        from utils import local_to_utc
+        # An interval that does not divide the day shifts its times from day to day: First run at sets the rhythm
+        if 1440 % self.check_interval_minutes:
+            return False
+        first = self.schedule_reference_time or time(0, 0)
+        opening = self.schedule_start_time or time(0, 0)
+        if not self._in_window(first) or first < opening:
+            return False
+        if not opening <= moment.time().replace(second=0, microsecond=0) < first:
+            return False
+        # In real time: the second round of the hour that comes twice is after a First run at in the first one
+        return local_to_utc(moment) < local_to_utc(datetime.combine(moment.date(), first))
+
     def get_next_scheduled_time(self, now=None):
         """
         The current slot and the next one, from reference_time + interval, as local times.
@@ -269,10 +295,13 @@ class MonitoredQuery(db.Model):
         if self.failure_retry_at is not None and self.failure_retry_at > local_to_utc(target_slot):
             target_slot = self._utc_to_local(self.failure_retry_at)
 
-        # Move forward until the slot falls inside the active days and the time window
+        # Move forward until the slot falls inside the active days and the time window, from First run at
         for _ in range(1000):  # at most 1000 iterations, for safety
             if self._window_contains(target_slot):
-                return target_slot
+                if not self._before_first_run(target_slot):
+                    return target_slot
+                target_slot = datetime.combine(target_slot.date(), self.schedule_reference_time)
+                continue
             start = self.schedule_start_time
             if start and target_slot.time() < start:
                 # The window opens later today (overnight windows too: e.g. at 12:00 for 22:00-06:00)
@@ -302,13 +331,10 @@ class MonitoredQuery(db.Model):
         if not self.is_in_schedule(now):
             return False, "Outside schedule window"
         
-        # After an inactive day the first run is at reference_time, not at 00:00
-        # (a slot left over from the inactive day would precede "now")
-        ref_time = self.schedule_reference_time or time(0, 0)
-        prev_day = now.date() - timedelta(days=1)
-        prev_day_inactive = prev_day.isoweekday() not in self.get_schedule_days_list()
-        if prev_day_inactive and now.time() < ref_time:
-            return False, f"Waiting for first run at {ref_time.strftime('%H:%M')}"
+        # Every day the first run is at First run at: a slot left over from the day before does not run earlier
+        if self._before_first_run(now):
+            first = self.schedule_reference_time or time(0, 0)
+            return False, f"Waiting for first run at {first.strftime('%H:%M')}"
         
         # After failed runs the next one waits (MonitorService._mark_failure): no thread for a failing source
         # at every round. Compared in UTC, as in the hour that comes twice local times do not tell which came first
@@ -662,6 +688,37 @@ class ErrorRecord(db.Model):
         hash_string = json.dumps(key_values, ensure_ascii=False, separators=(',', ':'))
         return hashlib.sha256(hash_string.encode()).hexdigest()
     
+    @classmethod
+    def carry_open_errors(cls, query) -> int:
+        """
+        The open errors of a query whose key fields changed take the identity of the new ones, from their
+        saved data, which is their row as the last check read it: nothing is notified again. Errors that
+        become one keep the oldest, the others are resolved; returns how many. An error whose row lacks a new
+        key field, as when the SQL changed too, keeps its identity: the next check decides, as for a new query.
+        """
+        key_fields = query.get_key_fields_list()
+        fields = {field.upper() for field in key_fields}
+        errors = cls.query.filter_by(query_id=query.id, resolved_at=None).order_by(cls.id).all()
+        # Those that keep their identity first: one of the others that takes it is a copy of them
+        kept = {e.error_hash: e for e in errors if not fields <= {name.upper() for name in e.get_error_data()}}
+        staying, merged = {e.id for e in kept.values()}, 0
+        for error in errors:
+            if error.id in staying:
+                continue
+            identity = cls.calculate_hash(error.get_error_data(), key_fields)
+            if identity in kept:
+                error.resolved_at, error.notify_pending = get_utc_now(), False
+                merged += 1
+            else:
+                kept[identity] = error
+        # In two steps, as an error may take the identity another one has yet: one active error per identity
+        for error in kept.values():
+            error.error_hash = f'~{error.id}'
+        db.session.flush()
+        for identity, error in kept.items():
+            error.error_hash = identity
+        return merged
+
     @classmethod
     def listed(cls):
         """The errors of the lists and counts: all but the ignored ones, which have a view of their own."""

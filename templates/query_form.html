@@ -574,7 +574,7 @@
                                        value="{{ query.schedule_end_time.strftime('%H:%M') if query and query.schedule_end_time else '' }}">
                             </div>
                         </div>
-                        <div class="form-text">Leave empty to always run</div>
+                        <div class="form-text">Leave empty to run from First run at to midnight</div>
                     </div>
                     
 					<div class="form-group">
@@ -585,7 +585,7 @@
 							   name="schedule_reference_time"
 							   value="{{ query.schedule_reference_time.strftime('%H:%M') if query and query.schedule_reference_time else '00:00' }}">
 						<div class="form-text">
-							Runs start from this time. E.g. 00:05 with a 15 min interval → 00:05, 00:20, 00:35...
+							The first check of each day, then one every interval: 00:05 every 15 minutes → 00:05, 00:20, 00:35… Before From, the start of the time window, it sets only the minutes.
 						</div>
 					</div>
 					

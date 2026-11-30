@@ -153,7 +153,7 @@ class TestTestQuery:
         db.session.commit()
         test = client.post(f'/api/connections/{conn.id}/test-query',
                            json={'sql': 'INSERT INTO orders VALUES (7) RETURNING id', 'confirm_write': True}).get_json()
-        assert test['valid'] is True and test['sample_rows'] == [{'id': '7'}]
+        assert test['valid'] is True and test['sample_rows'] == [{'id': 7}]
         query = MonitoredQuery(name='Archive', sql_query='INSERT INTO orders VALUES (8)', key_fields='ID',
                                db_connection_id=conn.id)
         db.session.add(query)

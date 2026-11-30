@@ -47,9 +47,12 @@ class TestQueryForm:
     @pytest.mark.parametrize('changes, says', [
         ({'name': '  '}, 'Name: required'),
         ({'key_fields': ' , ,'}, 'Key fields: at least one column name'),
-        ({'check_interval_value': '0'}, 'Interval: a whole number, from 1 minute to 24 hours'),
-        ({'check_interval_value': '25', 'check_interval_unit': 'hours'}, 'Interval: a whole number'),
-        ({'check_interval_value': 'often'}, 'Interval: a whole number'),
+        ({'check_interval_value': '0'}, 'Interval: one that divides the day, as 5, 10, 15, 20, 30 or 45 minutes'),
+        ({'check_interval_value': '25', 'check_interval_unit': 'hours'}, 'Interval: one that divides the day'),
+        ({'check_interval_value': 'often'}, 'Interval: one that divides the day'),
+        # 7 hours would leave 3 at the end of each day, 25 minutes 15
+        ({'check_interval_value': '7', 'check_interval_unit': 'hours'}, 'Interval: one that divides the day'),
+        ({'check_interval_value': '25'}, 'Interval: one that divides the day'),
         ({'schedule_days': '1,x'}, 'Days: numbers from 1 (Monday) to 7 (Sunday)'),
         ({'schedule_days': '0,8'}, 'Days: numbers from 1 (Monday) to 7 (Sunday)'),
         ({'reminder_interval_minutes': 'hourly'}, 'Reminders: whole numbers from 1'),
@@ -65,6 +68,10 @@ class TestQueryForm:
         ({'schedule_start_time': '8.30'}, 'From: hours and minutes, such as 08:30'),
         ({'schedule_end_time': '25:00'}, 'To: hours and minutes'),
         ({'schedule_reference_time': 'noon'}, 'First run at: hours and minutes'),
+        # Every day would end before its first check
+        ({'schedule_start_time': '08:00', 'schedule_end_time': '18:00', 'schedule_reference_time': '19:00'},
+         'First run at: within the time window or before it, as after To the query would never run'),
+        ({'schedule_end_time': '18:00', 'schedule_reference_time': '18:30'}, 'First run at: within the time window'),
         ({'routing_aggregation': 'whatever'}, 'routing_aggregation: not one of the choices of the form'),
         ({'routing_no_match_action': 'explode'}, 'routing_no_match_action: not one of the choices of the form'),
         ({'source_type': 'ftp'}, 'source_type: not one of the choices of the form'),
@@ -76,6 +83,14 @@ class TestQueryForm:
         assert response.status_code == 200 and says in html
         assert 'Typed description' in html and 'SELECT id AS ID FROM orders' in html and 'New query' in html
         assert MonitoredQuery.query.count() == 0
+
+    def test_first_run_at_up_to_the_end_of_the_window(self, client, source):
+        """At the end of the window one check a day; in a window past midnight, before it opens, the minutes."""
+        for name, start, end, first in (('Once', '08:00', '18:00', '18:00'), ('Night', '22:00', '06:00', '12:00')):
+            form = query_form(source, name=name, schedule_start_time=start, schedule_end_time=end,
+                              schedule_reference_time=first)
+            assert client.post('/queries/new', data=form).status_code == 302
+        assert MonitoredQuery.query.count() == 2
 
     def test_an_edit_that_cannot_be_saved_changes_nothing(self, client, source):
         client.post('/queries/new', data=query_form(source))

@@ -1,6 +1,9 @@
 """Base class for all database drivers."""
 from abc import ABC, abstractmethod
+from datetime import date, datetime, time
+from decimal import Decimal
 import logging
+import math
 import threading
 
 from utils import redact_secrets
@@ -9,6 +12,56 @@ logger = logging.getLogger(__name__)
 
 # Margin beyond the driver's connection timeout before giving up on the attempt
 CONNECT_GRACE_SECONDS = 5
+# Past this a whole number loses digits in JavaScript, which many readers of the webhooks use: it stays text
+JS_SAFE_INTEGER = 2 ** 53 - 1
+
+
+def plain_value(value):
+    """
+    A value as every driver gives it: a number in one form whatever the column type (12.000 and 12.0 are 12,
+    1.500 is 1.5), dates and times in ISO 8601 (2026-11-27T10:00:00), text otherwise. A number that a float or
+    JavaScript would change, as a long DECIMAL, stays text; binary data is not read.
+    """
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        value = int(value)
+    elif isinstance(value, Decimal) and value.is_finite():
+        if value == value.to_integral_value():
+            value = int(value)
+        elif Decimal(repr(float(value))) == value:
+            return float(value)
+        else:
+            # Every digit: normalize() would round past 28 of them
+            return format(value, 'f').rstrip('0').rstrip('.')
+    if isinstance(value, int):
+        return value if abs(value) <= JS_SAFE_INTEGER else str(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return '<binary>'
+    return str(value)
+
+
+def old_text(value):
+    """
+    The text of a value in the identity of the errors saved while the drivers gave every value as text: the
+    checks find those errors again with it (MonitorService.check_query).
+    """
+    if value is None:
+        return None
+    return '<binary>' if isinstance(value, (bytes, bytearray)) else str(value)
+
+
+class Row(dict):
+    """
+    A row of a database, column: plain value. legacy, when a value reads differently than in the identity of
+    the errors saved while every value was text: column: that text. binary: the columns with binary data.
+    """
+    legacy = None
+    binary = ()
 
 
 def call_with_deadline(fn, seconds: float, what: str = 'Operation', on_late_result=None):
@@ -161,10 +214,14 @@ class DatabaseDriver(ABC):
         if self.max_rows and count > self.max_rows:
             raise TooManyRows(self.max_rows)
 
-    def _safe_value(self, value):
-        """Converts a value to a JSON-safe type."""
-        if value is None:
-            return None
-        if isinstance(value, (bytes, bytearray)):
-            return '<binary>'
-        return str(value)
+    def _row(self, columns: list, values, texts=None) -> Row:
+        """A row of plain values from what the database library gives; texts: their old text, when not str."""
+        row = Row()
+        for column, value, text in zip(columns, values, texts or map(old_text, values)):
+            row[column] = plain = plain_value(value)
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                row.binary += (column,)
+            if text is not None and str(plain) != text:
+                row.legacy = row.legacy or {}
+                row.legacy[column] = text
+        return row

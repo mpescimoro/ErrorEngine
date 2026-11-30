@@ -27,8 +27,12 @@ def add_logs(query, count):
 
 
 def shown(html, prefix):
-    """The numbers of the rows on the page, in their order."""
-    return list(dict.fromkeys(int(n) for n in re.findall(rf'{prefix}-(\d+)', html)))
+    """
+    The numbers of the rows on the page, in their order: in the table only, as the CSRF token in the head of the
+    page is random text that can hold E-7 too (once in about a hundred runs).
+    """
+    table = html.split('<tbody', 1)[-1].split('</tbody>', 1)[0]
+    return list(dict.fromkeys(int(n) for n in re.findall(rf'\b{prefix}-(\d+)\b', table)))
 
 
 class TestErrors:

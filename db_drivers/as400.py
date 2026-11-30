@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 import site
+from decimal import Decimal, InvalidOperation
 
 # Adds clidriver/bin to the DLL path before importing ibm_db
 # pip install ibm_db downloads the clidriver into site-packages
@@ -16,9 +17,17 @@ if sys.platform == 'win32':
             break
 
 import ibm_db
-from .base import DatabaseDriver
+from .base import DatabaseDriver, old_text
 
 logger = logging.getLogger(__name__)
+
+
+def _number(value):
+    """A DECIMAL, NUMERIC or DECFLOAT, which ibm_db gives as text, as a number; text it cannot read stays text."""
+    try:
+        return Decimal(value) if isinstance(value, str) else value
+    except InvalidOperation:
+        return value
 
 
 class AS400Driver(DatabaseDriver):
@@ -67,13 +76,17 @@ class AS400Driver(DatabaseDriver):
             ibm_db.free_stmt(stmt)
             return [], []   # nothing to read, as after an INSERT where writes are allowed: fetching would fail
         columns = [ibm_db.field_name(stmt, i) for i in range(num_fields)]
+        # As the other drivers give them: 12.000 is 12 here too
+        numbers = [ibm_db.field_type(stmt, i) in ('decimal', 'real') for i in range(num_fields)]
 
         rows = []
         try:
             row = ibm_db.fetch_assoc(stmt)
             while row:
-                row_dict = {col: self._safe_value(row.get(col)) for col in columns}
-                rows.append(row_dict)
+                values = [row.get(col) for col in columns]
+                rows.append(self._row(columns, [_number(value) if number else value
+                                                for value, number in zip(values, numbers)],
+                                      [old_text(value) for value in values]))
                 self._check_row_count(len(rows))
                 row = ibm_db.fetch_assoc(stmt)
         finally:

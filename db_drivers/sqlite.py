@@ -44,8 +44,7 @@ class SQLiteDriver(DatabaseDriver):
             columns = [desc[0] for desc in cursor.description]
             rows = []
             for row in self._fetch_rows(cursor):
-                row_dict = {col: self._safe_value(row[i]) for i, col in enumerate(columns)}
-                rows.append(row_dict)
+                rows.append(self._row(columns, row))
             return columns, rows
         except sqlite3.OperationalError as e:
             if deadline and time.monotonic() > deadline and 'interrupted' in str(e):
