@@ -22,14 +22,12 @@
         <div class="flex items-center gap-sm flex-wrap">
             <span class="text-muted mr-sm"><i class="bi bi-tags"></i> Filter:</span>
             <a href="{{ url_for('main.queries_list') }}" 
-               class="badge {{ 'badge-primary' if not current_tag else 'badge-secondary' }}"
-               style="cursor: pointer;">
+               class="badge {{ 'badge-primary' if not current_tag else 'badge-secondary' }}">
                 All
             </a>
             {% for tag in all_tags %}
             <a href="{{ url_for('main.queries_list', tag=tag) }}" 
-               class="badge {{ 'badge-primary' if current_tag == tag else 'badge-secondary' }}"
-               style="cursor: pointer;">
+               class="badge {{ 'badge-primary' if current_tag == tag else 'badge-secondary' }}">
                 {{ tag }}
             </a>
             {% endfor %}
@@ -46,7 +44,7 @@
             <div class="flex flex-wrap justify-between items-start gap-lg">
                 <div class="flex-1">
                     <div class="flex flex-wrap items-center gap-md mb-sm">
-                        <a href="{{ url_for('main.query_detail', query_id=query.id) }}" class="query-name" style="font-size: 1.125rem;">
+                        <a href="{{ url_for('main.query_detail', query_id=query.id) }}" class="query-name text-lg">
                             {{ query.name }}
                         </a>
                         
@@ -98,7 +96,7 @@
                     <p class="text-muted mb-md">{{ query.description }}</p>
                     {% endif %}
                     
-                    <div class="flex flex-wrap items-center gap-lg text-muted" style="font-size: 0.875rem;">
+                    <div class="flex flex-wrap items-center gap-lg text-muted text-md">
                         <span>
                             <i class="bi bi-clock"></i>
 							Every {% if query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 %}{{ query.check_interval_minutes // 60 }} h{% else %}{{ query.check_interval_minutes }} min{% endif %}
@@ -131,15 +129,15 @@
                     {% set error_count = error_counts.get(query.id, 0) %}
                     {% if error_count > 0 %}
                     <div class="text-center">
-                        <div class="stat-value text-danger" style="font-size: 1.5rem;">{{ error_count }}</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">active errors</div>
+                        <div class="stat-value text-danger text-2xl">{{ error_count }}</div>
+                        <div class="text-muted text-xs">active errors</div>
                     </div>
                     {% endif %}
                     
                     <div class="actions">
                         <button type="button" 
                                 class="btn btn-ghost btn-icon" 
-                                onclick="queryManager.run({{ query.id }})"
+                                data-action="query-run" data-query-id="{{ query.id }}"
                                 title="Run now"
                                 aria-label="Run query {{ query.name }}">
                             <i class="bi bi-play-fill"></i>
@@ -151,7 +149,7 @@
                             <i class="bi bi-pencil"></i>
                         </a>
                         <form method="POST" action="{{ url_for('main.query_delete', query_id=query.id) }}" 
-                              style="display: inline;"
+                              class="inline"
                               data-confirm="Delete query {{ query.name }}? This cannot be undone.">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" 

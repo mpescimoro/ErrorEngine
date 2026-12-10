@@ -72,10 +72,10 @@
                         {% endif %}
                     </td>
                     <td class="text-right">
-                        <div class="actions" style="justify-content: flex-end;">
+                        <div class="actions justify-end">
                             <button type="button" 
                                     class="btn btn-ghost btn-sm btn-icon"
-                                    onclick="testConnection({{ conn.id }})"
+                                    data-action="connection-test" data-connection-id="{{ conn.id }}"
                                     title="Test connection">
                                 <i class="bi bi-plug"></i>
                             </button>
@@ -85,7 +85,7 @@
                                 <i class="bi bi-pencil"></i>
                             </a>
                             <form method="POST" action="{{ url_for('main.connection_delete', conn_id=conn.id) }}" 
-                                  style="display: inline;"
+                                  class="inline"
                                   data-confirm="Delete connection {{ conn.name }}?">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" 
@@ -123,19 +123,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
-async function testConnection(connId) {
-    toast.info('Testing connection...');
-    try {
-        const result = await api.post(`/api/connections/${connId}/test`);
-        if (result.status === 'ok') {
-            toast.success('Connection successful!');
-        } else {
-            toast.error(`Error: ${result.message}`);
-        }
-    } catch (error) {
-        toast.error(`Error: ${error.message}`);
-    }
-}
-</script>
+<script src="{{ url_for('static', filename='js/pages/connections_list.js') }}"></script>
 {% endblock %}

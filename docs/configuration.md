@@ -156,6 +156,8 @@ With **Allow statements that change data**, each save of the query asks to confi
   Then sign in: in the log, `Login: admin from …` must show the address of your computer, not the one of the proxy.
 
   To have browsers use HTTPS only (HSTS), the proxy adds it, with nginx `add_header Strict-Transport-Security "max-age=31536000" always;`. HSTS covers the host name on every port: add it only if nothing else on that name is served with `http://`, or the browsers that opened ErrorEngine refuse those sites until `max-age` runs out. To go back, the proxy sends `max-age=0` over HTTPS for a while.
+
+  ErrorEngine sends its own Content-Security-Policy: the pages load only its files, and no script or style written in them. A proxy that adds scripts or styles to the pages, or a stricter policy of its own, breaks them.
 - **Outgoing proxy:** HTTP sources, webhooks, Teams, Slack, Telegram and Microsoft 365 go through the proxy in `HTTPS_PROXY` (`HTTP_PROXY` for `http://` addresses), in `.env` or in the environment; `NO_PROXY` lists the hosts to reach directly, such as the servers of the internal network. Email by SMTP and the databases do not use it.
 - **External monitoring:** `GET /api/health` answers 200 (`healthy`; `degraded` when some queries cannot read their source; `busy` when a query has waited more than a minute for a free thread, and the log says which queries hold them: check those, or raise `SCHEDULER_MAX_WORKERS`) or 503 when the internal database or the scheduler is not working.
 

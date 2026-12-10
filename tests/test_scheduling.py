@@ -4,10 +4,13 @@ Time windows: within a day, past midnight, the last slot of the window, the days
 import logging
 import re
 from datetime import datetime, time as dtime, timedelta
+from pathlib import Path
 
 import pytest
 
 from tests.helpers import make_query
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestTimeWindows:
@@ -69,7 +72,9 @@ class TestTimeWindows:
     def test_form_warns_when_no_day_is_selected(self, app, client):
         q = make_query(schedule_days='')
         html = client.get(f'/queries/{q.id}/edit').get_data(as_text=True)
-        assert 'id="noDaysModal"' in html and 'scheduleCheck.noDays()' in html
+        assert 'id="noDaysModal"' in html and 'js/pages/query_form.js' in html
+        page_js = (ROOT / 'static' / 'js' / 'pages' / 'query_form.js').read_text(encoding='utf-8')
+        assert 'scheduleCheck.noDays()' in page_js
         # An empty value saved earlier shows every day, so it is not taken for "no days"
         assert re.search(r'name="schedule_days" id="schedule_days"\s+value="1,2,3,4,5,6,7"', html)
 

@@ -74,7 +74,8 @@ class Guide:
     title: str
     subtitle: str
     about: str
-    # HTML: the steps, numbered, or with a tick what the type offers
+    # HTML: the steps, numbered, or with a tick what the type offers; no style attribute (the CSP refuses it),
+    # its links take the color of the type
     points: tuple
     numbered: bool = True
     # (text, address) of the guide of the service
@@ -90,7 +91,7 @@ class ChannelType:
     label = ''         # in the list of types of the form
     short_name = ''    # on the badge, and in the title of its settings
     icon = ''          # a Bootstrap icon
-    color = ''
+    color = ''         # a CSS color, as tint: the pages have them from the sheet /channel-types.css
     tint = ''          # behind its icon in the guide
     fields = ()
     guide = None

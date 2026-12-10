@@ -22,7 +22,7 @@
     {% if queries or state_counts.assigned or state_counts.ignored or selected_state %}
     <form method="GET" class="flex flex-wrap items-center gap-sm">
         {% if state_counts.assigned or state_counts.ignored or selected_state %}
-        <select name="state" class="form-control form-select" onchange="this.form.submit()" style="width: auto;"
+        <select name="state" class="form-control form-select w-auto" data-change="submit-form"
                 aria-label="Filter by state">
             <option value="">Active ({{ state_counts[''] }})</option>
             <option value="assigned" {{ 'selected' if selected_state == 'assigned' }}>Assigned ({{ state_counts.assigned }})</option>
@@ -30,7 +30,7 @@
         </select>
         {% endif %}
         {% if queries %}
-        <select name="query_id" class="form-control form-select" onchange="this.form.submit()" style="width: auto;"
+        <select name="query_id" class="form-control form-select w-auto" data-change="submit-form"
                 aria-label="Filter by query">
             <option value="">All queries ({{ total_errors }})</option>
             {% for q in queries %}
@@ -39,7 +39,7 @@
         </select>
         {% endif %}
         {% if queries and selected_state != 'ignored' and (delivery_counts.pending or delivery_counts.failed or selected_delivery) %}
-        <select name="delivery" class="form-control form-select" onchange="this.form.submit()" style="width: auto;"
+        <select name="delivery" class="form-control form-select w-auto" data-change="submit-form"
                 aria-label="Filter by notification">
             <option value="">All notifications</option>
             <option value="pending" {{ 'selected' if selected_delivery == 'pending' }}>Delivery pending ({{ delivery_counts.pending }})</option>
@@ -77,7 +77,7 @@
                         </a>
                     </td>
                     <td>
-                        <div style="max-width: 400px;">
+                        <div class="max-w-400">
                             <!-- Preview of the first fields -->
                             {% for key, value in items_list[:max_show] %}
                             <div class="truncate" title="{{ key }}: {{ value }}">
@@ -90,7 +90,7 @@
                             {% if items_list|length > max_show %}
                             <button type="button" 
                                     class="expandable-trigger"
-                                    onclick="errorExpander.toggle(this, {{ error.id }})"
+                                    data-action="error-expand" data-error-id="{{ error.id }}"
                                     aria-expanded="false"
                                     aria-controls="error-details-{{ error.id }}">
                                 <i class="bi bi-chevron-down"></i>
@@ -113,7 +113,7 @@
                         <!-- Who received the notification by email: first addresses, the others expandable -->
                         {% set recipients = error.get_notified_to() %}
                         {% if recipients %}
-                        <div style="max-width: 240px;">
+                        <div class="max-w-240">
                             {% for address in recipients[:max_show] %}
                             <div class="truncate" title="{{ address }}">{{ address }}</div>
                             {% endfor %}
@@ -122,7 +122,7 @@
                             {% set hidden = recipients|length - max_show %}
                             <button type="button"
                                     class="expandable-trigger"
-                                    onclick="errorExpander.toggle(this, 'r{{ error.id }}')"
+                                    data-action="error-expand" data-error-id="r{{ error.id }}"
                                     aria-expanded="false"
                                     aria-controls="error-details-r{{ error.id }}">
                                 <i class="bi bi-chevron-down"></i>

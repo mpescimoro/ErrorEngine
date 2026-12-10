@@ -10,23 +10,23 @@
 {# Resolve, and under it the other actions, small: the rows of the list stay short #}
 {% macro error_actions(error, style='btn-secondary') %}
 <div class="error-actions">
-    <button type="button" class="btn btn-sm {{ style }}" onclick="errorManager.resolve({{ error.id }})"
+    <button type="button" class="btn btn-sm {{ style }}" data-action="error-resolve" data-error-id="{{ error.id }}"
             title="Mark as resolved" aria-label="Resolve error">
         <i class="bi bi-check-lg"></i> Resolve
     </button>
     <div class="error-more">
         {% if error.state == 'ignored' %}
-        <button type="button" onclick="errorManager.setState({{ error.id }}, null)"
+        <button type="button" data-action="error-reopen" data-error-id="{{ error.id }}"
                 title="Back among the active errors, with its notifications and reminders">Stop ignoring</button>
         {% else %}
         <button type="button" data-assigned-to="{{ error.assigned_to or '' }}"
-                onclick="errorManager.assign({{ error.id }}, this.dataset.assignedTo)"
+                data-action="error-assign" data-error-id="{{ error.id }}"
                 title="Who is on it: no more reminders">{{ 'Reassign' if error.state == 'assigned' else 'Assign' }}</button>
         {% if error.state == 'assigned' %}
-        <button type="button" onclick="errorManager.setState({{ error.id }}, null)"
+        <button type="button" data-action="error-reopen" data-error-id="{{ error.id }}"
                 title="Nobody on it: the reminders start again">Unassign</button>
         {% endif %}
-        <button type="button" onclick="errorManager.ignore({{ error.id }})"
+        <button type="button" data-action="error-ignore" data-error-id="{{ error.id }}"
                 title="Out of the list, with no notifications or reminders, until it is resolved">Ignore</button>
         {% endif %}
     </div>

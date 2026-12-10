@@ -15,6 +15,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# The pages run and show only the files of the app: no script or style written in the HTML, no data: images, no
+# plugins, no <base>, forms sent to the app only, no frames of the pages in other sites
+CONTENT_SECURITY_POLICY = ("default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; "
+                           "form-action 'self'; frame-ancestors 'none'")
+
 
 def create_app(config_name=None):
     """Creates and configures the application."""
@@ -97,13 +102,17 @@ def _response_rules(app):
     # with nosniff the browser would then refuse the scripts and the styles
     mimetypes.add_type('text/javascript', '.js')
     mimetypes.add_type('text/css', '.css')
+    mimetypes.add_type('image/svg+xml', '.svg')
 
     @app.after_request
     def security_headers(response):
-        """No frames of other pages (clickjacking), no guessing file types, no page address to other sites."""
+        """
+        Only the files of the app in the pages (no script or style written in them), no frames of them in other
+        pages (clickjacking), no guessing file types, no page address to other sites.
+        """
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
         response.headers.setdefault('X-Frame-Options', 'DENY')
-        response.headers.setdefault('Content-Security-Policy', "frame-ancestors 'none'")
+        response.headers.setdefault('Content-Security-Policy', CONTENT_SECURITY_POLICY)
         response.headers.setdefault('Referrer-Policy', 'same-origin')
         # No HSTS: it covers every port of the host name, and only the reverse proxy knows what else runs there
         return response

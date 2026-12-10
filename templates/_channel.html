@@ -1,13 +1,15 @@
-{# The icon, the color and the short name of each type of channel, as the type declares them (channels/) #}
+{# The icon, the color and the short name of each type of channel, as the type declares them (channels/): the
+   class kind-<type> gives the color, from the sheet /channel-types.css #}
 
-{% macro channel_icon(channel_type, size=None) -%}
+{# size: a class of the size, as text-xl #}
+{% macro channel_icon(channel_type, size='') -%}
 {%- set kind = channel_types[channel_type] -%}
-<i class="bi {{ kind.icon }}" style="color: {{ kind.color }};{% if size %} font-size: {{ size }};{% endif %}"></i>
+<i class="bi {{ kind.icon }} kind-icon kind-{{ kind.name }}{% if size %} {{ size }}{% endif %}"></i>
 {%- endmacro %}
 
 {% macro channel_badge(channel_type) -%}
 {%- set kind = channel_types[channel_type] -%}
-<span class="badge" style="background: {{ kind.color }}; color: white;"><i class="bi {{ kind.icon }}"></i> {{ kind.short_name }}</span>
+<span class="badge kind-badge kind-{{ kind.name }}"><i class="bi {{ kind.icon }}"></i> {{ kind.short_name }}</span>
 {%- endmacro %}
 
 {# The types named in a sentence: Webhook, Telegram, Teams or Slack #}

@@ -12,38 +12,38 @@
 </div>
 
 <!-- Hero / About Section -->
-<div class="card mb-xl" style="overflow: hidden;">
-    <div style="background: linear-gradient(135deg, var(--color-bg-sidebar) 0%, #1e3a5f 100%); padding: var(--space-2xl) var(--space-xl); color: white; display: flex; align-items: center; gap: var(--space-xl);">
+<div class="card mb-xl overflow-hidden">
+    <div class="about">
         <!-- Logo Area -->
-        <div style="flex-shrink: 0;">
-            <div style="width: 88px; height: 88px;">
-                <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="ErrorEngine" style="height: inherit;">
+        <div class="shrink-0">
+            <div class="about-logo">
+                <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="ErrorEngine" class="h-inherit">
             </div>
         </div>
         <!-- Info -->
-        <div style="flex: 1;">
-            <h2 style="margin: 0 0 0.25rem 0; font-size: 1.75rem; font-weight: 700; color: white;">ErrorEngine</h2>
-            <p style="margin: 0 0 0.75rem 0; opacity: 0.7; font-size: 0.9375rem;">
+        <div class="about-info">
+            <h2 class="about-name">ErrorEngine</h2>
+            <p class="about-text">
                 A self-hosted error monitoring system.
             </p>
-            <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
-                <span style="background: rgba(255,255,255,0.15); padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.8125rem; font-weight: 500;">
+            <div class="about-tags">
+                <span class="about-tag about-version">
                     v{{ version }}
                 </span>
                 <a href="https://github.com/mpescimoro/ErrorEngine" target="_blank" 
-                   style="background: rgba(255,255,255,0.15); padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.8125rem; color: white; text-decoration: none; display: inline-flex; align-items: center; gap: 0.375rem; transition: background 0.2s;">
+                   class="about-tag about-link">
                     <i class="bi bi-github"></i> GitHub
                 </a>
-                <span style="background: rgba(255,255,255,0.15); padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.8125rem;">
+                <span class="about-tag">
                     MIT License
                 </span>
             </div>
         </div>
         <!-- Author -->
-        <div style="flex-shrink: 0; text-align: right;">
-            <div style="font-size: 0.75rem; opacity: 0.5; margin-bottom: 0.25rem;">Developed by</div>
-            <div style="font-weight: 600;">Mattia Pescimoro</div>
-            <div style="font-size: 0.8125rem; opacity: 0.6; margin-top: 0.125rem;">&lt;°))&gt;&lt;</div>
+        <div class="about-author">
+            <div class="about-by">Developed by</div>
+            <div class="font-semibold">Mattia Pescimoro</div>
+            <div class="about-sign">&lt;°))&gt;&lt;</div>
         </div>
     </div>
 </div>
@@ -61,23 +61,23 @@
                 <table class="table">
                     <tbody>
                         <tr>
-                            <td class="text-muted" style="width: 35%;">Sent through</td>
+                            <td class="text-muted w-35">Sent through</td>
                             <td>{{ email_status.method }}</td>
                         </tr>
                         <tr>
                             <td class="text-muted">Server</td>
                             <td>
-                                <span class="font-mono" style="font-size: 0.8125rem; word-break: break-all;">{{ email_status.server }}</span>
+                                <span class="font-mono text-sm break-all">{{ email_status.server }}</span>
                                 <span class="text-muted">· {{ email_status.security }}</span>
                             </td>
                         </tr>
                         <tr>
                             <td class="text-muted">Sign-in</td>
-                            <td style="word-break: break-all;">{{ email_status.login }}</td>
+                            <td class="break-all">{{ email_status.login }}</td>
                         </tr>
                         <tr>
                             <td class="text-muted">From</td>
-                            <td style="word-break: break-all;">
+                            <td class="break-all">
                                 {% if email_status.sender %}{{ email_status.sender }}
                                 {% else %}<span class="badge badge-danger">Missing: set MAIL_DEFAULT_SENDER</span>{% endif %}
                             </td>
@@ -97,7 +97,7 @@
             <button type="button" 
                     class="btn btn-primary" 
                     id="testEmailBtn"
-                    onclick="testConnections.email(document.getElementById('testEmailRecipient').value)">
+                    data-action="email-test">
                 <i class="bi bi-send"></i>
                 Send test email
             </button>
@@ -145,7 +145,7 @@
                 <table class="table">
                     <tbody>
                         <tr>
-                            <td class="text-muted" style="width: 45%;">Scheduler</td>
+                            <td class="text-muted w-45">Scheduler</td>
                             <td>
                                 {% if scheduler_status.running %}
                                 <span class="badge badge-success">
@@ -192,7 +192,7 @@
                             <td>
                                 {{ database.engine }}
                                 {% if database.location %}
-                                <div class="text-muted font-mono" style="font-size: 0.75rem; word-break: break-all;">{{ database.location }}</div>
+                                <div class="text-muted font-mono text-xs break-all">{{ database.location }}</div>
                                 {% endif %}
                             </td>
                         </tr>
@@ -221,16 +221,16 @@
             </div>
 
             <!-- Server log file: rotated by serve.py, the cleanup does not touch it -->
-            <div class="mb-lg" id="serverLog" style="padding-top: var(--space-md); border-top: 1px solid var(--color-border);">
+            <div class="mb-lg pt-md border-top" id="serverLog">
                 <div class="text-muted mb-xs">Server log</div>
                 {% if server_log %}
-                <div class="stat-value" style="font-size: 1.5rem;">{{ server_log.size }}</div>
-                <div class="text-muted" style="font-size: 0.75rem;">
+                <div class="stat-value text-2xl">{{ server_log.size }}</div>
+                <div class="text-muted text-xs">
                     {{ server_log.files }} {{ 'file' if server_log.files == 1 else 'files' }} · {{ server_log.rotation }}
                 </div>
-                <div class="text-muted font-mono" style="font-size: 0.75rem; word-break: break-all;">{{ server_log.path }}</div>
+                <div class="text-muted font-mono text-xs break-all">{{ server_log.path }}</div>
                 {% else %}
-                <div class="text-muted" style="font-size: 0.8125rem;">
+                <div class="text-muted text-sm">
                     Console only: the log file is written when ErrorEngine runs with serve.py (start.bat, start.sh)
                 </div>
                 {% endif %}
@@ -238,7 +238,7 @@
 
             <button type="button" 
                     class="btn btn-warning w-full"
-                    onclick="settingsPage.runCleanup()">
+                    data-action="cleanup-run">
                 <i class="bi bi-trash"></i>
                 Run cleanup now
             </button>

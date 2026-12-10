@@ -134,7 +134,7 @@ class TestQueryDetail:
         html = client.get(f'/queries/{query.id}').get_data(as_text=True)
         assert re.search(r'stat-label">Active errors</div>\s*<div class="stat-value">120<', html)
         assert 'View all 120 errors' in html
-        assert html.count('errorManager.resolve(') == 10           # the 10 most recent on the page
+        assert html.count('data-action="error-resolve"') == 10     # the 10 most recent on the page
 
     def test_no_empty_tag_badge(self, app, client):
         for tags in ('', None):
@@ -156,7 +156,8 @@ class TestQueryDetail:
     def test_activate_button_has_a_label(self, app, client):
         query = make_query('Orders')
         html = client.get(f'/queries/{query.id}').get_data(as_text=True)
-        assert re.search(r'queryManager\.toggle\(\d+\)">\s*<i class="bi bi-pause-circle"></i>\s*Deactivate', html)
+        assert re.search(r'data-action="query-toggle" data-query-id="\d+">\s*<i class="bi bi-pause-circle"></i>\s*Deactivate',
+                         html)
 
     def test_paused_rules_are_marked(self, app, client):
         query = make_query('Routed', routing_enabled=True)
@@ -205,17 +206,27 @@ def test_a_deleted_channel_leaves_the_rules(app, client):
 
 
 def test_every_type_of_channel_has_its_icon_and_color(app, client):
-    """From _channel.html, on every page: the query form had no icon for Slack."""
+    """
+    From _channel.html, on every page: the query form had no icon for Slack. The color is the one of the
+    declaration, from the sheet /channel-types.css, which has a class for each type.
+    """
     from routes.web import CHANNEL_TYPES
     for kind in CHANNEL_TYPES:
         helpers.make_channel(f'{kind} room', kind)
     query_form = client.get('/queries/new').get_data(as_text=True)
-    shown = re.findall(r'<i class="bi (bi-[a-z-]+)" style="color: ([^;]+);"></i>\s*<span>(\w+) room</span>', query_form)
-    assert sorted(kind for _, _, kind in shown) == sorted(CHANNEL_TYPES)
-    assert len({icon for icon, _, _ in shown}) == len({color for _, color, _ in shown}) == len(CHANNEL_TYPES)
-    badges = re.findall(r'<span class="badge" style="background: ([^;]+); color: white;"><i class="bi (bi-[a-z-]+)">',
+    shown = re.findall(r'<i class="bi (bi-[a-z-]+) kind-icon kind-(\w+)"></i>\s*<span>(\w+) room</span>', query_form)
+    assert sorted(kind for _, kind, room in shown if kind == room) == sorted(CHANNEL_TYPES)
+    assert len({icon for icon, _, _ in shown}) == len(CHANNEL_TYPES)
+    badges = re.findall(r'<span class="badge kind-badge kind-(\w+)"><i class="bi (bi-[a-z-]+)">',
                         client.get('/channels').get_data(as_text=True))
-    assert sorted(badges) == sorted((color, icon) for icon, color, _ in shown)
+    assert sorted(badges) == sorted((kind, icon) for icon, kind, _ in shown)
+    with client.get('/channel-types.css') as sheet:
+        assert sheet.status_code == 200 and sheet.mimetype == 'text/css'
+        rules = re.findall(r'^\.kind-(\w+) \{ --kind-color: ([^;]+); --kind-tint: ([^;]+); \}$',
+                           sheet.get_data(as_text=True), re.M)
+    assert {name: (color, tint) for name, color, tint in rules} == \
+        {kind.name: (kind.color, kind.tint) for kind in CHANNEL_TYPES.values()}
+    assert len({color for _, color, _ in rules}) == len(CHANNEL_TYPES)
 
 
 def test_default_channels_are_channels_of_the_query(app, client):
@@ -448,7 +459,9 @@ class TestStatisticsOfOneQuery:
         assert re.search(rf'<option value="{orders.id}"\s*>Orders</option>', html)
         assert re.search(rf'<option value="{stock.id}"\s+selected>Stock</option>', html)
         html = client.get(f'/queries/{stock.id}').get_data(as_text=True)
-        assert """href="/stats?query_id=' + queryId""" in html
+        assert f'id="queryStatsContainer" data-query-id="{stock.id}"' in html
+        js = (ROOT / 'static' / 'js' / 'pages' / 'query_detail.js').read_text(encoding='utf-8')
+        assert """href="/stats?query_id=' + queryId""" in js
 
 
 # --- Scripts and styles, checked in their source ---
@@ -471,8 +484,20 @@ class TestSourceChecks:
         resolve = js[js.index('async resolve(errorId)'):]
         assert 'comes back' in resolve[:resolve.index('api.post')]
 
+    def test_every_action_of_the_pages_is_defined(self):
+        """A data-action or data-change names an action of static/js, and each action is used: a misspelled one
+        would do nothing, without a word."""
+        scripts = [path.read_text(encoding='utf-8') for path in (ROOT / 'static' / 'js').rglob('*.js')]
+        common = (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        common = common[common.index('const actions = {'):]
+        defined = set(re.findall(r"^    '([a-z-]+)':", common[:common.index('\n};')], re.M))
+        defined |= {name for text in scripts for name in re.findall(r"^actions\['([a-z-]+)'\] =", text, re.M)}
+        pages = [path.read_text(encoding='utf-8') for path in (ROOT / 'templates').rglob('*.html')]
+        used = {name for text in pages + scripts for name in re.findall(r'data-(?:action|change)="([^"]+)"', text)}
+        assert len(defined) > 30 and used == defined
+
     def test_sql_warning_answers_before_closing(self):
-        form = (ROOT / 'templates' / 'query_form.html').read_text(encoding='utf-8')
+        form = (ROOT / 'static' / 'js' / 'pages' / 'query_form.js').read_text(encoding='utf-8')
         handler = form[form.index("fresh.addEventListener('click'"):]
         assert handler.index('resolve(true)') < handler.index('modal.close()')
 

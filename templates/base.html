@@ -17,6 +17,7 @@
     
     <!-- App CSS -->
     <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
+    <link href="{{ url_for('main.channel_types_css') }}" rel="stylesheet">
     
     {% block extra_css %}{% endblock %}
 </head>
@@ -27,7 +28,7 @@
             <div class="sidebar-header">
                 <a href="{{ url_for('main.dashboard') }}" class="sidebar-logo">
                     <div class="sidebar-logo-icon">
-                        <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="ErrorEngine" style="height: inherit;">
+                        <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="ErrorEngine" class="h-inherit">
                     </div>
                     <div class="sidebar-logo-text">
                         ErrorEngine
@@ -70,7 +71,7 @@
                             <i class="bi bi-exclamation-triangle"></i>
                             <span>Errors</span>
                             {% set error_count = error_count|default(0) %}
-                            <span class="badge badge-danger" id="navErrorCount"{% if error_count == 0 %} style="display: none;"{% endif %}>{{ error_count }}</span>
+                            <span class="badge badge-danger{% if error_count == 0 %} hidden{% endif %}" id="navErrorCount">{{ error_count }}</span>
                         </a>
                     </div>
                     <div class="nav-item">
@@ -154,7 +155,7 @@
                     Notifications paused until <strong>{{ pause_until|localtime('%d/%m %H:%M') }}</strong>:
                     the checks go on, and what they find is sent at the end, if still open.
                 </div>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="notificationPause.resume()">
+                <button type="button" class="btn btn-sm btn-secondary" data-action="pause-resume">
                     <i class="bi bi-play-fill"></i> Resume now
                 </button>
             </div>

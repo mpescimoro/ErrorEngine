@@ -2,7 +2,7 @@
 Web routes — HTML pages and form handling.
 """
 import logging
-from flask import Blueprint, render_template, request, redirect, url_for, flash
+from flask import Blueprint, Response, render_template, request, redirect, url_for, flash
 from datetime import time
 from sqlalchemy import inspect
 from channels import CHANNEL_TYPES
@@ -726,6 +726,15 @@ def connection_delete(conn_id):
 def channels_list():
     channels = NotificationChannel.query.order_by(NotificationChannel.name).all()
     return render_template('channels_list.html', channels=channels)
+
+
+@main_bp.route('/channel-types.css')
+def channel_types_css():
+    """The color and the tint of each type of channel, from its declaration: a class kind-<type> per type, so that
+    the pages need no style attribute (the CSP refuses those) and a new type stays one file."""
+    rules = ''.join(f'.kind-{kind.name} {{ --kind-color: {kind.color}; --kind-tint: {kind.tint}; }}\n'
+                    for kind in CHANNEL_TYPES.values())
+    return Response(rules, mimetype='text/css')
 
 
 def channel_from_form(channel, form) -> list:

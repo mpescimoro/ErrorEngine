@@ -6,7 +6,7 @@
 {% block content %}
 <!-- Breadcrumb -->
 <nav aria-label="Breadcrumb" class="mb-lg">
-    <ol class="flex flex-wrap items-center gap-sm text-muted" style="list-style: none; padding: 0; margin: 0;">
+    <ol class="flex flex-wrap items-center gap-sm text-muted list-plain">
         <li><a href="{{ url_for('main.queries_list') }}" class="text-muted">Queries</a></li>
         <li><i class="bi bi-chevron-right"></i></li>
         <li aria-current="page">{{ 'Edit' if editing else 'New' }}</li>
@@ -35,7 +35,7 @@
                 </div>
                 <div class="card-body">
                     <div class="grid grid-cols-2 gap-md">
-                        <div class="form-group" style="grid-column: 1 / -1;">
+                        <div class="form-group col-span-full">
                             <label for="name" class="form-label">
                                 Query name <span class="required">*</span>
                             </label>
@@ -54,7 +54,7 @@
                         
                         <div class="form-group">
                             <label for="source_type" class="form-label">Source type</label>
-                            <select class="form-control form-select" id="source_type" name="source_type" onchange="toggleSourceType()">
+                            <select class="form-control form-select" id="source_type" name="source_type">
                                 <option value="database" {{ 'selected' if not query or query.source_type != 'http' }}>
                                     Database
                                 </option>
@@ -90,17 +90,15 @@
 							<label for="check_interval_value" class="form-label">Check interval</label>
 							<div class="input-group">
 								<input type="number" 
-									   class="form-control" 
+									   class="form-control interval-value"
 									   id="check_interval_value" 
 									   name="check_interval_value"
 									   min="1" 
 									   max="1440"
 									   value="{{ (query.check_interval_minutes // 60) if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else (query.check_interval_minutes if query else 15) }}"
-									   style="border-right: none;"
 									   required>
-								<select class="form-control form-select" id="check_interval_unit" name="check_interval_unit" 
-										style="max-width: 130px; border-radius: 0 4px 4px 0;"
-										onchange="limitIntervalValue()">
+								<select class="form-control form-select interval-unit" id="check_interval_unit" name="check_interval_unit"
+										data-change="interval-limit">
 									<option value="minutes" {{ 'selected' if not query or query.check_interval_minutes < 60 or query.check_interval_minutes % 60 != 0 else '' }}>minutes</option>
 									<option value="hours" {{ 'selected' if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else '' }}>hours</option>
 								</select>
@@ -141,7 +139,7 @@
                         <i class="bi bi-database"></i>
                         SQL query
                     </div>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="testSqlQuery()">
+                    <button type="button" class="btn btn-secondary btn-sm" data-action="sql-test">
                         <i class="bi bi-play"></i>
                         Test query
                     </button>
@@ -186,7 +184,7 @@
                 </div>
                 <div class="card-body">
                     <div class="grid grid-cols-2 gap-md">
-                        <div class="form-group" style="grid-column: 1 / -1;">
+                        <div class="form-group col-span-full">
                             <label for="source_url" class="form-label">URL</label>
                             <input type="url" 
                                    class="form-control" 
@@ -214,7 +212,7 @@
                             </select>
                         </div>
                         
-                        <div class="form-group" style="grid-column: 1 / -1;">
+                        <div class="form-group col-span-full">
                             <label for="source_auth_token" class="form-label">
                                 Token/Key
                                 {% if token_hint == 'typed' %}<span class="text-muted">(type it again)</span>
@@ -248,7 +246,7 @@
                             <div class="form-text">Query string: added to the URL when the request is sent, saved encrypted as the token.</div>
                         </div>
 
-                        <div class="form-group" style="grid-column: 1 / -1;">
+                        <div class="form-group col-span-full">
                             <label for="source_headers" class="form-label">Headers</label>
                             <textarea class="form-control font-mono"
                                       id="source_headers"
@@ -258,7 +256,7 @@
                             <div class="form-text">Other headers to send, as a JSON object. Optional. The saved values are shown as <code>(saved)</code>: left so, they stay.</div>
                         </div>
                         
-                        <div class="form-group" style="grid-column: 1 / -1;">
+                        <div class="form-group col-span-full">
                             <label for="source_response_path" class="form-label">JSON response path</label>
                             <input type="text" 
                                    class="form-control" 
@@ -382,15 +380,13 @@
                     {% if email_on %}
                     <div class="form-group mb-0 mt-lg">
                         <label for="sampleEmailRecipients" class="form-label">Send a sample to</label>
-                        <div class="flex gap-sm" style="flex-wrap: wrap;">
+                        <div class="flex gap-sm flex-wrap">
                             <input type="text"
-                                   class="form-control"
+                                   class="form-control input-grow"
                                    id="sampleEmailRecipients"
-                                   style="flex: 1 1 14rem; min-width: 0;"
                                    value="{{ (query.email_recipients or '') if query else '' }}"
-                                   placeholder="you@example.com"
-                                   onkeydown="if (event.key === 'Enter') { event.preventDefault(); sendSampleEmail(); }">
-                            <button type="button" class="btn btn-secondary" id="sampleEmailBtn" onclick="sendSampleEmail()">
+                                   placeholder="you@example.com">
+                            <button type="button" class="btn btn-secondary" id="sampleEmailBtn" data-action="sample-email">
                                 <i class="bi bi-send"></i>
                                 Send sample email
                             </button>
@@ -463,7 +459,7 @@
                 </div>
                 <div class="card-body">
                     <div class="grid grid-cols-2 gap-md mb-lg">
-                        <div class="form-group mb-0" style="grid-column: 1 / -1;">
+                        <div class="form-group mb-0 col-span-full">
                             <label for="routing_default_recipients" class="form-label">Default recipients</label>
                             <input type="text" 
                                    class="form-control" 
@@ -475,7 +471,7 @@
                             <div class="form-text">Used when no rule matches</div>
                         </div>
 
-                        <div class="form-group mb-0" style="grid-column: 1 / -1;">
+                        <div class="form-group mb-0 col-span-full">
                             <span class="form-label">Default channels</span>
                             <div class="flex flex-wrap gap-md">
                                 {% for channel in query.notification_channels %}
@@ -519,7 +515,7 @@
                     
                     <div class="flex justify-between items-center mb-md">
                         <h4 class="mb-0">Rules</h4>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="routingManager.openModal()">
+                        <button type="button" class="btn btn-secondary btn-sm" data-action="rule-new">
                             <i class="bi bi-plus"></i>
                             Add rule
                         </button>
@@ -527,8 +523,8 @@
                     
                     <div id="routingRulesContainer"></div>
                     
-                    <div id="noRulesMessage" class="empty-state" style="padding: var(--space-lg);">
-                        <div class="empty-state-icon" style="font-size: 2rem;">
+                    <div id="noRulesMessage" class="empty-state p-lg">
+                        <div class="empty-state-icon text-3xl">
                             <i class="bi bi-signpost"></i>
                         </div>
                         <p class="text-muted mb-0">No rules yet: with routing on, every error goes to the default recipients and channels, or to nobody if you choose so above.</p>
@@ -537,14 +533,14 @@
 
                     <div class="flex justify-between items-center mt-lg mb-sm">
                         <h4 class="mb-0">Test the rules</h4>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="routingManager.test()">
+                        <button type="button" class="btn btn-secondary btn-sm" data-action="rules-test">
                             <i class="bi bi-list-check"></i>
                             Active errors
                         </button>
                     </div>
                     <div id="routingTestTyped" class="hidden">
                         <div id="routingTestFields" class="grid grid-cols-3 gap-md"></div>
-                        <button type="button" class="btn btn-secondary btn-sm mt-sm" onclick="routingManager.testTyped()">
+                        <button type="button" class="btn btn-secondary btn-sm mt-sm" data-action="rules-test-typed">
                             <i class="bi bi-play"></i>
                             Test these values
                         </button>
@@ -589,7 +585,7 @@
                         <label class="form-label">Time window</label>
                         <div class="grid grid-cols-2 gap-sm">
                             <div>
-                                <label for="schedule_start_time" class="form-label text-muted" style="font-size: 0.75rem;">From</label>
+                                <label for="schedule_start_time" class="form-label text-muted text-xs">From</label>
                                 <input type="time" 
                                        class="form-control" 
                                        id="schedule_start_time"
@@ -597,7 +593,7 @@
                                        value="{{ query.schedule_start_time.strftime('%H:%M') if query and query.schedule_start_time else '' }}">
                             </div>
                             <div>
-                                <label for="schedule_end_time" class="form-label text-muted" style="font-size: 0.75rem;">To</label>
+                                <label for="schedule_end_time" class="form-label text-muted text-xs">To</label>
                                 <input type="time" 
                                        class="form-control" 
                                        id="schedule_end_time"
@@ -726,24 +722,24 @@
 <!-- SQL Safety Warning Modal -->
 <div class="modal" id="sqlWarningModal" role="dialog" aria-labelledby="sqlWarningTitle" aria-modal="true">
     <div class="modal-dialog">
-        <div class="modal-header" style="border-bottom-color: var(--color-warning);">
+        <div class="modal-header modal-header-warning">
             <h3 class="modal-title" id="sqlWarningTitle">
-                <i class="bi bi-exclamation-triangle-fill" style="color: var(--color-warning);"></i>
+                <i class="bi bi-exclamation-triangle-fill text-warning"></i>
                 Potentially dangerous query
             </h3>
-            <button type="button" class="btn btn-ghost btn-icon" onclick="modal.close()" aria-label="Close">
+            <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
         </div>
         <div class="modal-body">
-            <p>The query contains a <strong id="sqlWarningKeyword" style="color: var(--color-danger);"></strong>
+            <p>The query contains a <strong id="sqlWarningKeyword" class="text-danger"></strong>
                statement that could <strong>change or delete data</strong> in the database.
                The test runs it for real: what it changes is saved.</p>
-            <p class="text-muted" style="font-size: 0.875rem;">
+            <p class="text-muted text-md">
                 ErrorEngine is designed to run read-only queries (SELECT).
                 Write statements are at your own risk.
             </p>
-            <div class="alert alert-warning mb-0" style="margin-top: var(--space-md);">
+            <div class="alert alert-warning mb-0 mt-md">
                 <i class="alert-icon bi bi-shield-exclamation"></i>
                 <div class="alert-content">
                     Make sure you have a backup and know exactly what you are doing.
@@ -751,7 +747,7 @@
             </div>
         </div>
         <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" onclick="modal.close()">
+            <button type="button" class="btn btn-secondary" data-action="modal-close">
                 <i class="bi bi-x-lg"></i>
                 Cancel
             </button>
@@ -765,13 +761,13 @@
 
 <!-- No day selected -->
 <div class="modal" id="noDaysModal" role="dialog" aria-labelledby="noDaysTitle" aria-modal="true">
-    <div class="modal-dialog" style="max-width: 440px;">
-        <div class="modal-header" style="border-bottom-color: var(--color-warning);">
+    <div class="modal-dialog max-w-440">
+        <div class="modal-header modal-header-warning">
             <h3 class="modal-title" id="noDaysTitle">
-                <i class="bi bi-calendar-x" style="color: var(--color-warning);"></i>
+                <i class="bi bi-calendar-x text-warning"></i>
                 No days selected
             </h3>
-            <button type="button" class="btn btn-ghost btn-icon" onclick="modal.close()" aria-label="Close">
+            <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
         </div>
@@ -779,7 +775,7 @@
             <p class="mb-0">With no day selected, the query runs <strong>every day</strong>.</p>
         </div>
         <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" onclick="modal.close()">
+            <button type="button" class="btn btn-secondary" data-action="modal-close">
                 Choose days
             </button>
             <button type="button" class="btn btn-primary" id="noDaysConfirmBtn">
@@ -795,7 +791,7 @@
     <div class="modal-dialog modal-dialog-lg">
         <div class="modal-header">
             <h3 class="modal-title" id="ruleModalTitle">New rule</h3>
-            <button type="button" class="btn btn-ghost btn-icon" onclick="modal.close()" aria-label="Close">
+            <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
         </div>
@@ -856,11 +852,11 @@
                 </div>
             </div>
             
-            <hr style="margin: var(--space-lg) 0; border-color: var(--color-border-light);">
+            <hr class="divider">
             
             <div class="flex justify-between items-center mb-md">
                 <h4 class="mb-0">Conditions</h4>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="routingManager.addConditionRow()">
+                <button type="button" class="btn btn-secondary btn-sm" data-action="condition-add">
                     <i class="bi bi-plus"></i>
                     Add
                 </button>
@@ -876,8 +872,8 @@
             </div>
         </div>
         <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" onclick="modal.close()">Cancel</button>
-            <button type="button" class="btn btn-primary" onclick="routingManager.save()">
+            <button type="button" class="btn btn-secondary" data-action="modal-close">Cancel</button>
+            <button type="button" class="btn btn-primary" data-action="rule-save">
                 <i class="bi bi-check-lg"></i>
                 Save rule
             </button>
@@ -888,90 +884,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
-    const operators = {{ operators | tojson | safe }};
-    
-    sourceToggle.init();
-    
-    {% if editing %}
-    routingManager.operators = operators;
-    routingManager.init({{ query.id }}, operators);
-    {% endif %}
-    
-    // --- Confirmations before saving or testing ---
-
-    /**
-     * Opens a confirmation modal. Resolves true when its confirm button is clicked,
-     * false when it is closed in any other way (Cancel, X, Escape, click outside).
-     */
-    function askConfirmation(modalId, confirmButtonId) {
-        return new Promise(function(resolve) {
-            var button = document.getElementById(confirmButtonId);
-            var fresh = button.cloneNode(true);   // drops the listener of the previous time
-            button.parentNode.replaceChild(fresh, button);
-
-            var originalClose = modal.close.bind(modal);
-            modal.close = function() {
-                modal.close = originalClose;
-                originalClose();
-                resolve(false);
-            };
-            fresh.addEventListener('click', function() {
-                resolve(true);   // first: closing the modal answers "cancelled" (a promise keeps the first answer)
-                modal.close();
-            });
-            modal.open(modalId);
-        });
-    }
-
-    // The SQL test runs the statement for real: the server says when it can change data, the page asks
-    const sqlSafety = {
-        confirm(keyword) {
-            document.getElementById('sqlWarningKeyword').textContent = keyword;
-            return askConfirmation('sqlWarningModal', 'sqlWarningConfirmBtn');
-        }
-    };
-
-    // No day selected means every day: say so before saving
-    const scheduleCheck = {
-        noDays() {
-            var input = document.getElementById('schedule_days');
-            return !!input && !input.value.split(',').some(function(day) { return day.trim(); });
-        },
-        confirm() {
-            return askConfirmation('noDaysModal', 'noDaysConfirmBtn');
-        }
-    };
-    
-    // Before saving: the warning for no day selected, then the real submit
-    (function() {
-        var form = document.getElementById('queryForm');
-        if (!form) return;
-        
-        form.addEventListener('submit', function(e) {
-            // Invalid fields: the form validator shows them and stops the submit
-            if (typeof validator !== 'undefined' && !validator.validateForm(form)) return;
-            if (!scheduleCheck.noDays()) return;
-
-            e.preventDefault();
-            (async function() {
-                if (await scheduleCheck.confirm()) form.submit();
-            })();
-        });
-    })();
-    
-	// Limit the interval to 24 h at most
-	function limitIntervalValue() {
-		var input = document.getElementById('check_interval_value');
-		var unit = document.getElementById('check_interval_unit');
-		if (unit.value === 'hours') {
-			input.max = 24;
-			if (parseInt(input.value) > 24) input.value = 24;
-		} else {
-			input.max = 1440;
-			if (parseInt(input.value) > 1440) input.value = 1440;
-		}
-	}
-	limitIntervalValue();
-</script>
+<script type="application/json" id="routingOperators">{{ operators | tojson }}</script>
+<script src="{{ url_for('static', filename='js/pages/query_form.js') }}"></script>
 {% endblock %}

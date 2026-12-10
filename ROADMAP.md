@@ -10,7 +10,6 @@ The work before the public launch, below.
 
 A patch of 2.6 for each step, up to 3.0.0, the public launch.
 
-- [ ] **2.6.4 Pages.** The JavaScript and the styles out of the templates, then a Content-Security-Policy with no exceptions
 - [ ] **2.6.5 Layout** for who contributes: the code in a folder of its own, grouped by role (sources, notifications, pages), and in the root only what starts ErrorEngine; ROADMAP in `docs/`, SECURITY and CONTRIBUTING in `.github/`, and in CONTRIBUTING a line for each folder and module
 - [ ] **2.6.6 First start.** Setup in one step: at the first start ErrorEngine creates `.env`, generates the encryption key and asks for the password, without commands to copy; **Your first monitor** in Getting started to match. Listening on this computer only unless set otherwise (`ERRORENGINE_HOST`), said at startup, Docker apart. A README that says how ErrorEngine works in a few steps (source, query, rows that become errors, their identity from the key fields, notifications, reminders, resolution) and its parts, a line each; no diagrams
 - [ ] **2.6.7 Distribution.** Every database driver installed by default, and `requirements-override.txt` for who chooses their own. Every dependency pinned to a version, the indirect ones too, so that two installations are the same. Docker image. A backup of ErrorEngine's database while it runs, and the way back tried

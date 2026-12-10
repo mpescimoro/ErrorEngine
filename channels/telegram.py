@@ -23,10 +23,8 @@ class Telegram(ChannelType):
     )
     guide = Guide('Telegram', 'Bot API',
                   'Instant notifications through a Telegram bot. You need a bot token and a chat ID.',
-                  (f'Create a bot with <a href="https://t.me/BotFather" target="_blank" style="color: {color};">'
-                   '@BotFather</a>',
-                   f'Get the chat ID with <a href="https://t.me/userinfobot" target="_blank" style="color: {color};">'
-                   '@userinfobot</a>',
+                  ('Create a bot with <a href="https://t.me/BotFather" target="_blank">@BotFather</a>',
+                   'Get the chat ID with <a href="https://t.me/userinfobot" target="_blank">@userinfobot</a>',
                    'Enter the token and chat ID here'))
 
     @classmethod

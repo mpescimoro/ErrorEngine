@@ -589,13 +589,13 @@ const routingManager = {
                     <div class="routing-rule-recipients">→ ${escapeHtml(this.destinations(rule))}</div>
                 </div>
                 <div class="actions">
-                    <button type="button" class="btn btn-ghost btn-sm btn-icon" 
-                            onclick="routingManager.edit(${rule.id})" 
+                    <button type="button" class="btn btn-ghost btn-sm btn-icon"
+                            data-action="rule-edit" data-rule-id="${rule.id}"
                             aria-label="Edit rule">
                         <i class="bi bi-pencil"></i>
                     </button>
-                    <button type="button" class="btn btn-ghost btn-sm btn-icon text-danger" 
-                            onclick="routingManager.delete(${rule.id})"
+                    <button type="button" class="btn btn-ghost btn-sm btn-icon text-danger"
+                            data-action="rule-delete" data-rule-id="${rule.id}"
                             aria-label="Delete rule">
                         <i class="bi bi-trash"></i>
                     </button>
@@ -699,9 +699,8 @@ const routingManager = {
                            ${condition?.case_sensitive ? 'checked' : ''}>
                     <span class="form-check-label">Aa</span>
                 </label>
-                <button type="button" class="btn btn-ghost btn-sm btn-icon text-danger" 
-                        onclick="this.closest('.condition-row').remove(); routingManager.updateConditionsHint()"
-                        aria-label="Remove condition">
+                <button type="button" class="btn btn-ghost btn-sm btn-icon text-danger"
+                        data-action="condition-remove" aria-label="Remove condition">
                     <i class="bi bi-x-lg"></i>
                 </button>
             </div>
@@ -902,11 +901,6 @@ const sourceToggle = {
         }
     }
 };
-
-// Global functions for the onclick handlers in the templates
-function toggleSourceType() {
-    sourceToggle.update();
-}
 
 async function testSqlQuery() {
     const connId = document.getElementById('db_connection_id').value;
@@ -1207,26 +1201,26 @@ const settingsPage = {
                 <div class="grid grid-cols-2 gap-md">
                     <div>
                         <div class="text-muted mb-xs">Run logs</div>
-                        <div class="stat-value" style="font-size: 1.5rem;">${stats.counts.query_logs}</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">
+                        <div class="stat-value text-2xl">${stats.counts.query_logs}</div>
+                        <div class="text-muted text-xs">
                             Retention: ${stats.retention_config.log_retention_days} days
                         </div>
                     </div>
                     <div>
                         <div class="text-muted mb-xs">Email log</div>
-                        <div class="stat-value" style="font-size: 1.5rem;">${stats.counts.email_logs}</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">
+                        <div class="stat-value text-2xl">${stats.counts.email_logs}</div>
+                        <div class="text-muted text-xs">
                             Retention: ${stats.retention_config.email_log_retention_days} days
                         </div>
                     </div>
                     <div>
                         <div class="text-muted mb-xs">Active errors</div>
-                        <div class="stat-value" style="font-size: 1.5rem;">${stats.counts.active_errors}</div>
+                        <div class="stat-value text-2xl">${stats.counts.active_errors}</div>
                     </div>
                     <div>
                         <div class="text-muted mb-xs">Resolved errors</div>
-                        <div class="stat-value" style="font-size: 1.5rem;">${stats.counts.resolved_errors}</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">
+                        <div class="stat-value text-2xl">${stats.counts.resolved_errors}</div>
+                        <div class="text-muted text-xs">
                             Retention: ${stats.retention_config.resolved_errors_retention_days} days
                         </div>
                     </div>
@@ -1352,7 +1346,7 @@ const liveUpdates = {
         const badge = document.getElementById('navErrorCount');
         if (!badge) return;
         badge.textContent = count;
-        badge.style.display = count > 0 ? '' : 'none';
+        badge.classList.toggle('hidden', !(count > 0));
     },
 
     reload() {
@@ -1393,6 +1387,49 @@ const liveUpdates = {
         main.insertBefore(banner, main.firstChild);
     }
 };
+
+// --- Actions of the pages ---
+// A button says what it does in data-action, a field what its change does in data-change: no JavaScript in the
+// HTML, which the Content-Security-Policy of the pages refuses. The values an action needs are data- attributes of
+// the same element. A page with actions of its own adds them from its file in static/js/pages.
+
+const actions = {
+    'modal-open': el => modal.open(el.dataset.modal),
+    'modal-close': () => modal.close(),
+    'submit-form': el => el.form.submit(),
+    'pause-start': () => notificationPause.start(Number(document.getElementById('pauseMinutes').value)),
+    'pause-resume': () => notificationPause.resume(),
+    'query-run': el => queryManager.run(Number(el.dataset.queryId)),
+    'query-toggle': el => queryManager.toggle(Number(el.dataset.queryId)),
+    'error-expand': el => errorExpander.toggle(el, el.dataset.errorId),
+    'error-resolve': el => errorManager.resolve(Number(el.dataset.errorId)),
+    'error-reopen': el => errorManager.setState(Number(el.dataset.errorId), null),
+    'error-assign': el => errorManager.assign(Number(el.dataset.errorId), el.dataset.assignedTo),
+    'error-ignore': el => errorManager.ignore(Number(el.dataset.errorId)),
+    'email-test': () => testConnections.email(document.getElementById('testEmailRecipient').value),
+    'cleanup-run': () => settingsPage.runCleanup(),
+    'rule-new': () => routingManager.openModal(),
+    'rule-edit': el => routingManager.edit(Number(el.dataset.ruleId)),
+    'rule-delete': el => routingManager.delete(Number(el.dataset.ruleId)),
+    'rule-save': () => routingManager.save(),
+    'rules-test': () => routingManager.test(),
+    'rules-test-typed': () => routingManager.testTyped(),
+    'condition-add': () => routingManager.addConditionRow(),
+    'condition-remove': el => {
+        el.closest('.condition-row').remove();
+        routingManager.updateConditionsHint();
+    }
+};
+
+document.addEventListener('click', (event) => {
+    const element = event.target.closest('[data-action]');
+    if (element && actions[element.dataset.action]) actions[element.dataset.action](element, event);
+});
+
+document.addEventListener('change', (event) => {
+    const element = event.target.closest('[data-change]');
+    if (element && actions[element.dataset.change]) actions[element.dataset.change](element, event);
+});
 
 // --- Start-up ---
 

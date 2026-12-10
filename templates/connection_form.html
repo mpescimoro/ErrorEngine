@@ -5,7 +5,7 @@
 {% block content %}
 <!-- Breadcrumb -->
 <nav aria-label="Breadcrumb" class="mb-lg">
-    <ol class="flex flex-wrap items-center gap-sm text-muted" style="list-style: none; padding: 0; margin: 0;">
+    <ol class="flex flex-wrap items-center gap-sm text-muted list-plain">
         <li><a href="{{ url_for('main.connections_list') }}" class="text-muted">Connections</a></li>
         <li><i class="bi bi-chevron-right"></i></li>
         <li aria-current="page">{{ 'Edit' if editing else 'New' }}</li>
@@ -50,7 +50,7 @@
                         <label for="db_type" class="form-label">
                             Database type <span class="required">*</span>
                         </label>
-                        <select class="form-control form-select" id="db_type" name="db_type" required onchange="showFieldsOfType()">
+                        <select class="form-control form-select" id="db_type" name="db_type" required data-change="connection-type">
                             {# What each driver declares: the fields it needs and their names #}
                             {% for key, driver in drivers.items() %}
                             <option value="{{ key }}" 
@@ -139,7 +139,7 @@
                 </div>
                 <div class="card-body">
                     <div id="testResult"></div>
-                    <button type="button" class="btn btn-secondary" onclick="testConnection()">
+                    <button type="button" class="btn btn-secondary" data-action="connection-test-form"{% if editing %} data-connection-id="{{ connection.id }}"{% endif %}>
                         <i class="bi bi-play"></i>
                         Test connection
                     </button>
@@ -199,50 +199,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
-// The fields the selected type needs, as its driver declares them on the option
-function showFieldsOfType() {
-    const driver = document.getElementById('db_type').selectedOptions[0].dataset;
-    document.getElementById('port').placeholder = driver.port ? `Default: ${driver.port}` : 'N/A';
-    document.getElementById('networkFields').style.display = driver.network === '1' ? 'block' : 'none';
-    document.getElementById('portField').style.display = driver.portField === '1' ? '' : 'none';
-    document.getElementById('credentialFields').style.display = driver.credentials === '1' ? 'grid' : 'none';
-    document.getElementById('databaseLabel').textContent = driver.databaseLabel;
-    document.getElementById('databaseHelp').textContent = driver.databaseHelp;
-}
-
-// Connection test
-async function testConnection() {
-    const container = document.getElementById('testResult');
-    container.innerHTML = '<div class="flex items-center gap-sm"><div class="spinner"></div> Testing...</div>';
-    
-    const data = {
-        db_type: document.getElementById('db_type').value,
-        host: document.getElementById('host').value,
-        port: document.getElementById('port').value,
-        database: document.getElementById('database').value,
-        username: document.getElementById('username').value,
-        password: document.getElementById('password').value
-    };
-    
-    // Editing with the password left empty: the fields as typed, with the saved password
-    const url = {% if editing %}!data.password ? '/api/connections/{{ connection.id }}/test' : {% endif %}'/api/connections/test';
-    try {
-        const result = await api.post(url, data);
-        showTestResult(container, result);
-    } catch (error) {
-        container.innerHTML = `<div class="alert alert-danger"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">${escapeHtml(error.message)}</div></div>`;
-    }
-}
-
-function showTestResult(container, result) {
-    if (result.status === 'ok') {
-        container.innerHTML = `<div class="alert alert-success mb-md"><i class="alert-icon bi bi-check-circle-fill"></i><div class="alert-content">${escapeHtml(result.message)}</div></div>`;
-    } else {
-        container.innerHTML = `<div class="alert alert-danger mb-md"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">${escapeHtml(result.message)}</div></div>`;
-    }
-}
-
-document.addEventListener('DOMContentLoaded', showFieldsOfType);
-</script>
+<script src="{{ url_for('static', filename='js/pages/connection_form.js') }}"></script>
 {% endblock %}

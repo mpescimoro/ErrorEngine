@@ -13,7 +13,7 @@
     
     <!-- Filter -->
     <form method="GET" class="flex flex-wrap items-center gap-sm">
-        <select name="query_id" class="form-control form-select" onchange="this.form.submit()" style="width: auto;">
+        <select name="query_id" class="form-control form-select w-auto" data-change="submit-form">
             <option value="">All queries</option>
             {% for q in queries %}
             <option value="{{ q.id }}" {{ 'selected' if selected_query_id == q.id }}>{{ q.name }}</option>
@@ -43,7 +43,7 @@
                 {% for log in logs %}
                 <tr>
                     <td>
-                        <span class="font-mono" style="font-size: 0.8125rem;">
+                        <span class="font-mono text-sm">
                             {{ log.executed_at|localtime('%d/%m/%y %H:%M:%S') }}
                         </span>
                     </td>
@@ -94,7 +94,7 @@
                     </td>
                     <td>
                         {% if log.error_message %}
-                        <span class="text-danger truncate" style="max-width: 200px; display: block;" title="{{ log.error_message }}">
+                        <span class="text-danger truncate max-w-200 block" title="{{ log.error_message }}">
                             {{ log.error_message[:50] }}{{ '...' if log.error_message|length > 50 }}
                         </span>
                         {% else %}

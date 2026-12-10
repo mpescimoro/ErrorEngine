@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.4
+
+**Check before upgrading.** The pages now send a Content-Security-Policy that allows only the files of ErrorEngine: a reverse proxy that adds scripts or styles to the pages, or a stricter policy of its own, breaks them.
+
+**Changed**
+- The pages allow only the files of ErrorEngine, with a Content-Security-Policy (`default-src 'self'`, without `'unsafe-inline'`): a script or a style written in a page does not run, so HTML that found its way into a page could not run code in it. To get there, the script of each page is a file of its own in `static/js/pages`, loaded by that page only, and buttons and fields say what they do in `data-` attributes, which `static/js/app.js` runs; the styles are classes of `static/css/app.css`, and the colors of the types of channel come from their declarations, through `/channel-types.css`. The pages look and work as before
+- For who contributes: `tests/test_browser.py` opens every page in Chromium through Playwright, signed in and under the policy of the app, and fails on an error in the console, a breach of the policy, or a button or field that no longer does its work; the CI runs it in a job of its own, and checks the syntax of every file in `static/js`. Other tests fail on JavaScript or a `style` attribute in the HTML of the pages, and on a response without the policy
+
 ## 2.6.3
 
 **Check before upgrading.** PostgreSQL connects through psycopg 3: `requirements.txt` installs `psycopg[binary]` in place of `psycopg2-binary`, as `start.bat` and `start.sh` do at the next start; installed by hand, run `pip install -r requirements.txt`. A PostgreSQL query runs as one statement: one with more than one now fails (`cannot insert multiple commands into a prepared statement`), where it gave the rows of the last; keep one statement per query. The values are those of psycopg2, for every type tried but a list of ranges, as `ARRAY[int4range(1, 3)]`, now written `[Range(1, 3, '[)')]` where it was `[NumericRange(1, 3, '[)')]`: if a query has one among its key fields, its open errors come back as new.

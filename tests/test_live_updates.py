@@ -81,10 +81,10 @@ class TestPageAttributes:
 
     def test_counter_in_the_menu(self, client):
         html = client.get('/settings').get_data(as_text=True)
-        assert 'id="navErrorCount" style="display: none;">0<' in html
+        assert 'class="badge badge-danger hidden" id="navErrorCount">0<' in html
         add_error(make_query('Q'), 1)
         html = client.get('/settings').get_data(as_text=True)
-        assert 'id="navErrorCount">1<' in html
+        assert 'class="badge badge-danger" id="navErrorCount">1<' in html
 
 
 class TestErrorsPageFilter:
@@ -126,7 +126,7 @@ class TestRecipientsColumn:
     def row_cell(self, client, error_id):
         html = client.get('/errors').get_data(as_text=True)
         for row in re.findall(r'<tr>(.*?)</tr>', html, re.S):
-            if f"errorManager.resolve({error_id})" in row:
+            if f'data-action="error-resolve" data-error-id="{error_id}"' in row:
                 return re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)[2]
         raise AssertionError('row not found')
 

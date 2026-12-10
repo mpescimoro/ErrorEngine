@@ -11,7 +11,7 @@
         Dashboard
     </h1>
     <div class="flex flex-wrap items-center gap-sm">
-        <button type="button" class="btn btn-secondary" onclick="modal.open('pauseModal')">
+        <button type="button" class="btn btn-secondary" data-action="modal-open" data-modal="pauseModal">
             <i class="bi bi-pause-circle"></i>
             <span>{{ 'Change the pause' if pause_until else 'Pause notifications' }}</span>
         </button>
@@ -30,7 +30,7 @@
                 <i class="bi bi-pause-circle"></i>
                 Pause notifications
             </h3>
-            <button type="button" class="btn btn-ghost btn-icon" onclick="modal.close()" aria-label="Close">
+            <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
         </div>
@@ -50,12 +50,12 @@
             </select>
         </div>
         <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" onclick="modal.close()">
+            <button type="button" class="btn btn-secondary" data-action="modal-close">
                 <i class="bi bi-x-lg"></i>
                 Cancel
             </button>
             <button type="button" class="btn btn-primary"
-                    onclick="notificationPause.start(Number(document.getElementById('pauseMinutes').value))">
+                    data-action="pause-start">
                 <i class="bi bi-pause-fill"></i>
                 Pause
             </button>
@@ -135,9 +135,9 @@
             <div class="flex justify-between items-start">
                 <div>
                     <div class="stat-label">Next check</div>
-                    <div class="stat-value" id="nextCheckTime" style="font-size: 1.5rem;">—</div>
+                    <div class="stat-value text-2xl" id="nextCheckTime">—</div>
                     <div class="mt-xs">
-                        <span class="text-muted truncate" id="nextCheckQuery" style="max-width: 150px; display: block;">
+                        <span class="text-muted truncate max-w-150 block" id="nextCheckQuery">
                             Loading...
                         </span>
                     </div>
@@ -266,17 +266,17 @@
                         {% endif %}
                     </td>
                     <td>
-                        <div class="actions" style="justify-content: flex-end;">
+                        <div class="actions justify-end">
                             <button type="button" 
                                     class="btn btn-ghost btn-sm btn-icon" 
-                                    onclick="queryManager.run({{ query.id }})"
+                                    data-action="query-run" data-query-id="{{ query.id }}"
                                     title="Run now"
                                     aria-label="Run query {{ query.name }}">
                                 <i class="bi bi-play-fill"></i>
                             </button>
                             <button type="button" 
                                     class="btn btn-ghost btn-sm btn-icon btn-toggle {{ 'is-on' if query.is_active }}" 
-                                    onclick="queryManager.toggle({{ query.id }})"
+                                    data-action="query-toggle" data-query-id="{{ query.id }}"
                                     title="{{ 'Active: click to deactivate' if query.is_active else 'Inactive: click to activate' }}"
                                     aria-label="{{ 'Deactivate' if query.is_active else 'Activate' }} query {{ query.name }}">
                                 <i class="bi bi-{{ 'toggle-on' if query.is_active else 'toggle-off' }}"></i>

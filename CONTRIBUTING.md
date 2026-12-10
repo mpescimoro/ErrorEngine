@@ -15,9 +15,9 @@
 ## Adding a type of channel
 
 1. Write `channels/<name>.py` with a subclass of `ChannelType` (`channels/base.py`), or of `CardChannel` for a service that takes a JSON message at the webhook address of the channel, as Teams and Slack do. Declare:
-   - `name`, saved as the type of the channel; `label`, in the list of types of the form, and `short_name`, on its badge and in the title of its settings; `icon` (a Bootstrap icon), `color`, and `tint` behind the icon in the setup guide;
+   - `name`, saved as the type of the channel; `label`, in the list of types of the form, and `short_name`, on its badge and in the title of its settings; `icon` (a Bootstrap icon), `color`, and `tint` behind the icon in the setup guide (CSS colors, which reach the pages through `/channel-types.css`);
    - `fields`, the settings its form asks for (`Field`): the `secret` ones are saved encrypted and never shown again, the others are saved in clear. The names in clear are one list for all the types, so a name secret in a type, as `url` of the webhook, stays secret in every other: a test checks it;
-   - `guide`, its card in the setup guide of the channel list.
+   - `guide`, its card in the setup guide of the channel list: the HTML of its steps has no `style` attribute, and its links take the color of the type.
 2. Write `read_form()`, which reads the settings typed and says what is wrong with them, and `send()`, which writes a `Message` its own way and says how it went with a `Sent`; a `CardChannel` writes `card()` instead. `Sent.permanent` says that the server refused for good, as a wrong address: it is not tried again. New errors, reminders, the messages of the service and the test all go through `send()`; the counters of a channel count the notifications only.
 3. Add one line to `REGISTRY` in `channels/__init__.py`: the pages, the encryption of the settings and the notifications read the declarations.
 4. Add what it sends, whole, to `TestWhatEachTypeSends` in `tests/test_notifications.py`.
@@ -27,3 +27,10 @@
 Every driver gives the values of a row through `plain_value()` in `db_drivers/base.py`: a number in one form whatever the type of the column (12.000 and 12.0 are 12), dates and times in ISO 8601, a number that JavaScript would change as text, binary data as `<binary>`, the rest as text.
 
 The key fields of an open error are compared in this form. A driver, or a new version of its library, that gives another value for the same data changes the identity of the open errors: they are resolved, and come back as new errors, notified again. Before changing a driver or its library, compare the plain values it gives for every type, before and after.
+
+## JavaScript and styles of the pages
+
+1. The script of a page is a file in `static/js/pages`, named after its template and loaded by it in `{% block extra_js %}`, after `static/js/app.js`; what more pages use stays in `app.js`. No JavaScript in the HTML, as `<script>` with code or `onclick` and the other `on...` attributes: a test fails on it.
+2. A button says what it does in `data-action`, a field what its change does in `data-change`, and the values the action needs are `data-` attributes of the same element: `app.js` runs the action of that name from `actions`, to which a page adds its own. Values from Jinja that a script needs go in `data-` attributes, or in a `<script type="application/json">` block, which is data and does not run.
+3. No `style` attribute either, in the templates or in the HTML the scripts write: the look is a class in `static/css/app.css`. A size a script computes goes through `element.style`, which the policy allows; the color of a type of channel comes from its declaration, through the sheet `/channel-types.css`. A test fails on a `style` attribute.
+4. Every response has the Content-Security-Policy of `app.py`, which allows only the files of the app. `tests/test_browser.py` opens every page in Chromium with that policy, signed in, and uses the buttons and fields, failing on an error in the console or a breach of the policy: add what a new page or button does. To run it: `pip install playwright==1.63.0` and `python -m playwright install chromium`; without them it is skipped.

@@ -30,7 +30,7 @@
                 <div class="form-group">
                     <label for="channel_type" class="form-label">Type <span class="required">*</span></label>
                     <select class="form-control form-select" id="channel_type" name="channel_type" 
-                            onchange="toggleConfig()" required>
+                            data-change="channel-type" required>
                         <option value="">-- Select --</option>
                         {% for key, kind in channel_types.items() %}
                         <option value="{{ key }}" {{ 'selected' if channel and channel.channel_type == key }}>
@@ -57,7 +57,7 @@
             <div class="card-body">
                 <div id="testResult" class="mb-lg"></div>
                 {% if editing %}
-                <button type="button" class="btn btn-secondary" onclick="testChannel()">
+                <button type="button" class="btn btn-secondary" data-action="channel-test-form" data-channel-id="{{ channel.id }}">
                     <i class="bi bi-send"></i> Send test
                 </button>
                 {% else %}
@@ -112,28 +112,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
-// The settings of the type chosen
-function toggleConfig() {
-    const type = document.getElementById('channel_type').value;
-    document.querySelectorAll('[id^="config-"]').forEach(card => card.classList.toggle('hidden', card.id !== 'config-' + type));
-}
-
-{% if editing %}
-async function testChannel() {
-    const result = document.getElementById('testResult');
-    result.innerHTML = '<div class="spinner"></div>';
-    try {
-        const res = await api.post('/api/channels/{{ channel.id }}/test');
-        result.innerHTML = res.success 
-            ? '<div class="alert alert-success"><i class="alert-icon bi bi-check-circle-fill"></i><div class="alert-content">' + escapeHtml(res.message) + '</div></div>'
-            : '<div class="alert alert-danger"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">' + escapeHtml(res.message) + '</div></div>';
-    } catch (e) {
-        result.innerHTML = '<div class="alert alert-danger"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">' + escapeHtml(e.message) + '</div></div>';
-    }
-}
-{% endif %}
-
-document.addEventListener('DOMContentLoaded', toggleConfig);
-</script>
+<script src="{{ url_for('static', filename='js/pages/channel_form.js') }}"></script>
 {% endblock %}

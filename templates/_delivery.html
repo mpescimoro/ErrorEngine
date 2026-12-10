@@ -8,14 +8,14 @@
 </span>
 {% elif error.notify_pending %}
 <span class="badge badge-warning badge-wrap" title="{{ error.last_notify_error or 'Will be retried' }}">
-    Delivery pending{% if error.notify_attempts %} <span style="white-space: nowrap;">· {{ error.notify_attempts }} {{ 'attempt' if error.notify_attempts == 1 else 'attempts' }}</span>{% endif %}
+    Delivery pending{% if error.notify_attempts %} <span class="nowrap">· {{ error.notify_attempts }} {{ 'attempt' if error.notify_attempts == 1 else 'attempts' }}</span>{% endif %}
 </span>
 {% endif %}
 {% if error.undeliverable %}
 <span class="badge badge-danger badge-wrap">Not delivered</span>
-<div class="text-danger" style="font-size: 0.8125rem;">to {{ error.undelivered_to(channel_names)|join(', ') }}</div>
+<div class="text-danger text-sm">to {{ error.undelivered_to(channel_names)|join(', ') }}</div>
 {% if error.last_notify_error %}
-<div class="text-muted truncate" style="font-size: 0.8125rem; max-width: 240px;" title="{{ error.last_notify_error }}">{{ error.last_notify_error }}</div>
+<div class="text-muted truncate text-sm max-w-240" title="{{ error.last_notify_error }}">{{ error.last_notify_error }}</div>
 {% endif %}
 {% endif %}
 {% endmacro %}

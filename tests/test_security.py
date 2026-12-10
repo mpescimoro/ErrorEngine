@@ -25,12 +25,13 @@ import requests
 from flask import Flask
 from flask_apscheduler import APScheduler
 
+from app import CONTENT_SECURITY_POLICY
 from config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
 from models import db, MonitoredQuery, DatabaseConnection, NotificationChannel, QueryLog
 from utils import redact_secrets, RedactSecretsFilter
 from db_drivers import ALL_DRIVERS, write_keyword
 from db_drivers.reading import Reading
-from tests.helpers import job_result, make_query
+from tests.helpers import job_result, make_channel, make_query
 from tests import edges
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,6 +72,55 @@ NAME_ESCAPED = 'Order&#39;s errors &lt;script&gt;window.x=1&lt;/script&gt;'
 
 class TestConfirmationsAndXss:
 
+    def test_no_style_in_the_html(self):
+        """
+        The policy refuses styles written in a page too: no style attribute or <style> in the templates, in the HTML
+        the scripts write (nor set as an attribute) or in what the types of channel declare; no data: images in the
+        sheets. The email template is not a page.
+        """
+        from channels import CHANNEL_TYPES
+        found = []
+        for path in sorted((ROOT / 'templates').rglob('*.html')):
+            if path.parent.name == 'email':
+                continue
+            text = re.sub(r'\{%.*?%\}', ' ', path.read_text(encoding='utf-8'), flags=re.S)   # a macro's style=
+            found += [f'{path.name}: {m}' for m in re.findall(r'\sstyle\s*=|<style\b', text, re.I)]
+        for path in sorted((ROOT / 'static' / 'js').rglob('*.js')):
+            text = path.read_text(encoding='utf-8')
+            found += [f'{path.name}: {m}' for m in re.findall(
+                r'\sstyle\s*=|<style\b|setAttribute\(\s*["\'`]style', text, re.I)]
+        for path in sorted((ROOT / 'static').rglob('*.css')):
+            text = path.read_text(encoding='utf-8')
+            found += [f'{path.name}: {m}' for m in re.findall(r'url\(\s*["\']?data:', text, re.I)]
+        for kind in CHANNEL_TYPES.values():
+            guide = kind.guide
+            html = ' '.join([guide.about, *guide.points] + [field.help or '' for field in kind.fields])
+            found += [f'{kind.name}: {m}' for m in re.findall(r'\sstyle\s*=|<style\b', html, re.I)]
+        assert found == []
+
+    def test_no_javascript_in_the_html(self):
+        """
+        The pages run only the files of static/js, as the Content-Security-Policy wants (script-src 'self'): no
+        <script> with code in the templates (a JSON block is data), no on... attribute, quoted or not, no javascript:
+        link, in the templates or in the HTML the scripts write; and no code from text in the scripts (eval, new
+        Function, a timer given a string), which that policy refuses too. The email template is not a page.
+        """
+        found = []
+        for path in sorted((ROOT / 'templates').rglob('*.html')):
+            if path.parent.name == 'email':
+                continue
+            text = path.read_text(encoding='utf-8')
+            for tag in re.findall(r'<script\b[^>]*>', text):
+                if 'src=' not in tag and 'type="application/json"' not in tag:
+                    found.append(f'{path.name}: {tag}')
+            found += [f'{path.name}: {m}' for m in re.findall(r'\son[a-z]+\s*=', text, re.I)]
+            found += [f'{path.name}: javascript:' for _ in re.findall(r'javascript:', text, re.I)]
+        for path in sorted((ROOT / 'static' / 'js').rglob('*.js')):
+            text = path.read_text(encoding='utf-8')
+            found += [f'{path.name}: {m}' for m in re.findall(
+                r'\son[a-z]+=|["\'`]javascript:|\beval\(|\bnew Function\(|\bset(?:Timeout|Interval)\(\s*["\'`]', text, re.I)]
+        assert found == []
+
     def test_confirmations_without_inline_javascript(self, app, client):
         make_query(name=NAME)
         db.session.add(DatabaseConnection(name=NAME, db_type='sqlite', database=':memory:'))
@@ -96,9 +146,10 @@ class TestConfirmationsAndXss:
         channel = NotificationChannel(name='Webhook', channel_type='webhook')
         db.session.add(channel)
         db.session.commit()
-        html = client.get(f'/channels/{channel.id}/edit').get_data(as_text=True)
-        assert 'escapeHtml(res.message)' in html and 'escapeHtml(e.message)' in html
-        assert "+ res.message +" not in html and "+ e.message +" not in html
+        assert 'js/pages/channel_form.js' in client.get(f'/channels/{channel.id}/edit').get_data(as_text=True)
+        js = (ROOT / 'static' / 'js' / 'pages' / 'channel_form.js').read_text(encoding='utf-8')
+        assert 'escapeHtml(res.message)' in js and 'escapeHtml(e.message)' in js
+        assert "+ res.message +" not in js and "+ e.message +" not in js
 
     def test_escape_html_also_escapes_quotes(self):
         # The page scripts put values inside attributes too: value="..." of a routing condition
@@ -495,8 +546,31 @@ class TestHeaders:
                 assert response.status_code == 200, url
                 assert (response.headers['X-Content-Type-Options'], response.headers['X-Frame-Options'],
                         response.headers['Content-Security-Policy'], response.headers['Referrer-Policy']) == \
-                    ('nosniff', 'DENY', "frame-ancestors 'none'", 'same-origin'), url
+                    ('nosniff', 'DENY', CONTENT_SECURITY_POLICY, 'same-origin'), url
                 assert 'Strict-Transport-Security' not in response.headers
+
+    def test_every_page_has_the_policy(self, app, client):
+        """
+        Every page the app answers to a GET, with a query, a connection and a channel where it takes one, the sheet
+        of the colors of the channels and a page that does not exist: the policy of app.py, which allows only the
+        files of the app, with no script or style written in a page.
+        """
+        connection = DatabaseConnection(name='Local', db_type='sqlite', database=':memory:')
+        db.session.add(connection)
+        db.session.commit()
+        ids = {'query_id': make_query('Orders').id, 'conn_id': connection.id, 'channel_id': make_channel('Ops').id}
+        pages = [rule for rule in app.url_map.iter_rules()
+                 if 'GET' in rule.methods and rule.endpoint != 'static' and not rule.rule.startswith('/api')]
+        with app.test_request_context():
+            from flask import url_for
+            urls = [url_for(rule.endpoint, **{name: ids[name] for name in rule.arguments}) for rule in pages]
+        assert len(urls) > 15 and '/channel-types.css' in urls
+        for url in urls + ['/no-such-page']:
+            with client.get(url) as response:
+                assert response.status_code == (404 if url == '/no-such-page' else 200), url
+                assert response.headers['Content-Security-Policy'] == CONTENT_SECURITY_POLICY, url
+        assert CONTENT_SECURITY_POLICY == ("default-src 'self'; script-src 'self'; object-src 'none'; "
+                                           "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
     def test_with_https_the_cookie_travels_only_over_https_and_hsts_is_left_to_the_proxy(self):
         """ERRORENGINE_HTTPS read from the environment, as at startup. HSTS would cover every port of the host
