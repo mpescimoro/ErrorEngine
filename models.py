@@ -2,6 +2,7 @@
 Models of the internal database (SQLite by default).
 """
 from datetime import datetime, time, timedelta
+from channels import CLEAR_SETTINGS
 from utils import get_utc_now
 from encryption import encrypt, decrypt, encrypt_fields, decrypt_fields, unreadable, UnreadableSecret
 from flask_sqlalchemy import SQLAlchemy
@@ -16,8 +17,8 @@ db = SQLAlchemy()
 # The settings the forms show, saved in clear: every other text of the settings is encrypted (encryption.py),
 # so that a field nobody listed is not left in clear. Those of an HTTP source:
 SOURCE_CLEAR = ('url', 'method', 'auth_type', 'api_key_name', 'api_key_in', 'response_path')
-# Those of a channel:
-CHANNEL_CLEAR = ('method', 'chat_id')
+# Those of a channel, as its type declares them
+CHANNEL_CLEAR = CLEAR_SETTINGS
 
 
 class MonitoredQuery(db.Model):
@@ -412,9 +413,8 @@ class DatabaseConnection(db.Model):
 
     def write_keyword(self, sql: str):
         """The word that lets the statement change data, as the database of the connection reads it; None for a read."""
-        # Here and not at the top: validators imports routing_service, which imports this module
-        from validators import write_statement_keyword
-        return write_statement_keyword(sql, self.db_type)
+        from db_drivers import write_keyword
+        return write_keyword(sql, self.db_type)
 
     def write_refusal(self, sql: str) -> str:
         """Why this connection does not run the statement, one that can change data; empty when it does."""
@@ -451,13 +451,13 @@ query_notification_channels = db.Table('query_notification_channels',
 
 class NotificationChannel(db.Model):
     """
-    Configurable notification channel (Webhook, Telegram, Teams, Slack).
+    A notification channel: its type, one of channels/, and the settings of that type.
     """
     __tablename__ = 'notification_channels'
     
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
-    channel_type = db.Column(db.String(20), nullable=False)  # webhook, telegram, teams, slack
+    channel_type = db.Column(db.String(20), nullable=False)  # a key of channels.CHANNEL_TYPES
     
     # Type-specific JSON configuration
     config = db.Column(db.Text, nullable=False, default='{}')

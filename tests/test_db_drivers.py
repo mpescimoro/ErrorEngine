@@ -3,6 +3,7 @@ Database drivers: connections closed through the driver, the default port for a 
 saved without one, what a statement changes kept only where writes are allowed, the IBM i JVM
 started once, big DECIMAL values kept exact.
 """
+import contextlib
 import importlib.util
 import re
 import sys
@@ -15,6 +16,7 @@ import pytest
 
 from models import db, DatabaseConnection
 from tests.helpers import job_result
+from tests import edges
 
 
 class WithoutClose:
@@ -66,24 +68,36 @@ class TestPortLeftEmpty:
 
     def test_oracle(self, app):
         pytest.importorskip('oracledb')
-        with patch('db_drivers.oracle.oracledb.connect') as connect:
+        with patch('oracledb.connect') as connect:
             assert self.connection('oracle').test_connection()['status'] == 'ok'
             assert connect.call_args.kwargs['dsn'] == 'db:1521/X3'
             self.connection('oracle', port=1600).test_connection()   # a port given is kept
             assert connect.call_args.kwargs['dsn'] == 'db:1600/X3'
 
-    def test_as400_and_its_form(self, app, client):
+    def test_as400(self, app):
         pytest.importorskip('ibm_db')
-        with patch('db_drivers.as400.ibm_db') as ibm_db:
+        with edges.ibm_db() as ibm_db:
             assert self.connection('as400').test_connection()['status'] == 'ok'
         # 446: the DRDA port of IBM i, what this driver connects to through DB2 Connect
         assert 'PORT=446;' in ibm_db.connect.call_args.args[0]
+
+
+class TestDeclarations:
+    """The connection form shows the fields each driver declares, with their names."""
+
+    def test_the_form(self, app, client):
+        from db_drivers import DRIVERS
         html = client.get('/connections/new').get_data(as_text=True)
-        assert re.search(r'value="as400"[^>]*data-port="446"', html)
+        for db_type, driver in DRIVERS.items():
+            option = re.search(rf'<option value="{db_type}"[^>]*>', html).group()
+            for name, value in (('port', driver.default_port or ''), ('network', int(driver.network)),
+                                ('port-field', int(driver.port_field)), ('credentials', int(driver.credentials)),
+                                ('database-label', driver.database_label), ('database-help', driver.database_help)):
+                assert f'data-{name}="{value}"' in option, (db_type, name)
 
 
 class NoRowsCursor:
-    """The cursor of an INSERT: no description, and psycopg2, pymssql and oracledb fail when asked for rows."""
+    """The cursor of an INSERT: no description, and psycopg, pymssql and oracledb fail when asked for rows."""
     description = None
 
     def execute(self, sql):
@@ -94,6 +108,10 @@ class NoRowsCursor:
 
     __iter__ = fetchall
 
+    def fetchone(self):
+        """Only the sql_mode MySQL asks before the statement: the default one."""
+        return ('',)
+
     def close(self):
         pass
 
@@ -101,12 +119,16 @@ class NoRowsCursor:
 class Transaction:
     def __init__(self):
         self.ends = []
+        # psycopg: a setting of the server, and whether the transaction that follows is BEGIN READ ONLY
+        self.info = types.SimpleNamespace(parameter_status={'standard_conforming_strings': 'on'}.get)
+        self.read_only = False
 
     def cursor(self):
         return NoRowsCursor()
 
-    def set_session(self, readonly):
-        """psycopg2: the transaction that follows is BEGIN READ ONLY."""
+    def pipeline(self):
+        """psycopg: the statement goes in a pipeline."""
+        return contextlib.nullcontext()
 
     def execute(self, sql):
         """sqlite3: PRAGMA query_only."""
@@ -139,17 +161,41 @@ class TestWrites:
         from db_drivers import DRIVERS
         if 'postgres' not in DRIVERS:
             pytest.skip('postgres driver not installed')
-        events, connection = [], Transaction()
-        connection.set_session = lambda readonly: events.append(('read only', readonly))
-        connection.cursor = lambda: types.SimpleNamespace(execute=lambda sql: events.append(('run', sql)),
-                                                          description=None, close=lambda: None)
-        DRIVERS['postgres']().run(connection, 'SELECT 1')
-        DRIVERS['postgres'](writes=True).run(connection, 'INSERT INTO t VALUES (1)')
-        assert events == [('read only', True), ('run', 'SELECT 1'), ('run', 'INSERT INTO t VALUES (1)')]
-        assert connection.ends == ['rollback', 'commit']
+        events, reader, writer = [], Transaction(), Transaction()
+        for connection in (reader, writer):
+            connection.cursor = lambda connection=connection: types.SimpleNamespace(
+                execute=lambda sql: events.append((sql, connection.read_only)), description=None, close=lambda: None)
+        DRIVERS['postgres']().run(reader, 'SELECT 1')
+        DRIVERS['postgres'](writes=True).run(writer, 'INSERT INTO t VALUES (1)')
+        assert events == [('SELECT 1', True), ('INSERT INTO t VALUES (1)', False)]
+        assert reader.ends + writer.ends == ['rollback', 'commit']
+
+    def test_postgres_values_as_psycopg2_gave_them(self):
+        """So the key fields of the open errors keep their identity, and a query that ran does not fail."""
+        psycopg = pytest.importorskip('psycopg')
+        from datetime import date, datetime, time, timezone
+        from psycopg.adapt import AdaptersMap, Transformer
+        from db_drivers.postgres import _values_as_psycopg2
+        adapters = AdaptersMap(psycopg.adapters)
+        _values_as_psycopg2(adapters)
+
+        def load(name, text, array=False):
+            oid = adapters.types[name].array_oid if array else adapters.types[name].oid
+            return Transformer(adapters).get_loader(oid, psycopg.pq.Format.TEXT).load(text)
+
+        assert [load('date', b'infinity'), load('date', b'-infinity')] == [date.max, date.min]
+        assert [load('timestamp', b'infinity'), load('timestamp', b'-infinity')] == [datetime.max, datetime.min]
+        assert load('timestamptz', b'infinity') == datetime.max.replace(tzinfo=timezone.utc)
+        assert [load('time', b'24:00:00'), load('timetz', b'24:00:00+01').isoformat()] == [time(0), '00:00:00+01:00']
+        assert [load('record', b'(1,a)'), load('record', b'{"(1,a)"}', array=True)] == ['(1,a)', '{"(1,a)"}']
+        assert load('int4multirange', b'{[1,3)}') == '{[1,3)}'
+        assert load('date', b'2026-01-01') == date(2026, 1, 1)
 
     def test_sqlite_file(self, tmp_path):
-        """Where writes are not allowed SQLite itself refuses them, temporary tables and other files too."""
+        """
+        Where writes are not allowed the check of the text refuses them, and SQLite itself refuses them too,
+        temporary tables and other files as well: what a check of the text cannot see.
+        """
         import sqlite3
         from contextlib import closing
         from db_drivers.sqlite import SQLiteDriver
@@ -162,8 +208,11 @@ class TestWrites:
         for sql in ('INSERT INTO t VALUES (1) RETURNING id', 'DELETE FROM t', 'DROP TABLE t', 'CREATE TEMP TABLE x (a)',
                     f"ATTACH DATABASE '{tmp_path / 'other.db'}' AS other"):
             with closing(reader.open(None, None, str(path), None, None)) as connection:
-                with pytest.raises(sqlite3.OperationalError, match='readonly|too many attached databases'):
+                with pytest.raises(ValueError, match='which can change data'):
                     reader.run(connection, sql)
+                reader.read_only(connection)
+                with pytest.raises(sqlite3.OperationalError, match='readonly|too many attached databases'):
+                    reader.execute_query(connection, sql)
                 assert reader.run(connection, 'SELECT id FROM t') == (['id'], [{'id': 2}])
         assert not (tmp_path / 'other.db').exists()
 
@@ -186,17 +235,17 @@ class TestWrites:
             def createStatement(self):
                 return Statement()
 
-        for writes in (True, False):
-            assert ibmi.IBMiDriver(writes=writes).run(Connection(), 'INSERT INTO t VALUES (1)') == ([], [])
+        assert ibmi.IBMiDriver(writes=True).run(Connection(), 'INSERT INTO t VALUES (1)') == ([], [])
+        assert ibmi.IBMiDriver().run(Connection(), 'SELECT writes_something() FROM SYSIBM.SYSDUMMY1') == ([], [])
 
     def test_ibm_i_ibm_db_keeps_autocommit_and_reads_nothing_after_an_insert(self):
         pytest.importorskip('ibm_db')
         from db_drivers.as400 import AS400Driver
-        with patch('db_drivers.as400.ibm_db') as ibm_db:
+        with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
             ibm_db.num_fields.return_value = 0
-            for writes in (True, False):
-                assert AS400Driver(writes=writes).run('connection', 'INSERT INTO t VALUES (1)') == ([], [])
+            assert AS400Driver(writes=True).run('connection', 'INSERT INTO t VALUES (1)') == ([], [])
+            assert AS400Driver().run('connection', 'SELECT writes_something() FROM SYSIBM.SYSDUMMY1') == ([], [])
             ibm_db.autocommit.assert_not_called()
             ibm_db.commit.assert_not_called()
             ibm_db.rollback.assert_not_called()
@@ -230,11 +279,13 @@ class TestFieldsOfAS400AndIBMi:
         assert jt400 == []
         if importlib.util.find_spec('ibm_db'):
             from db_drivers.as400 import AS400Driver
-            with patch('db_drivers.as400.ibm_db') as ibm_db:
+            with edges.ibm_db() as ibm_db:
                 assert AS400Driver().test_connection(**fields)['message'] == says
                 ibm_db.connect.assert_not_called()
 
     def test_a_saved_connection_too(self, app, jt400):
+        # A saved connection reaches the driver only where it is installed: JPype has no build for Python 3.14
+        pytest.importorskip('jpype', reason='the IBM i driver needs JPype, not installed on this Python')
         connection = DatabaseConnection(name='IBM i', db_type='ibmi', host='erp.local', database='LIB;proxy server=x')
         db.session.add(connection)
         db.session.commit()
@@ -251,6 +302,19 @@ class TestFieldsOfAS400AndIBMi:
         assert jt400[0].startswith('jdbc:as400://erp.local;libraries=LIB;naming=sql;')
         assert jt400[0].endswith(';query timeout mechanism=cancel;access=read only')
         assert jt400[1] == jt400[0][:-len(';access=read only')]
+
+
+@pytest.mark.parametrize('db_type', ['sqlite', 'oracle', 'postgres', 'mysql', 'sqlserver', 'as400', 'ibmi'])
+def test_a_connection_that_fails_says_why_without_its_secrets(monkeypatch, db_type):
+    """Every driver, AS/400 and IBM i too: the error of the test of a connection goes through the same redaction."""
+    from db_drivers import ALL_DRIVERS
+    driver = ALL_DRIVERS[db_type]()
+
+    def refused(*args):
+        raise ConnectionError('Cannot reach https://admin:s3cret@erp.local:446/LIB')
+    monkeypatch.setattr(driver, 'open', refused)
+    result = driver.test_connection('erp.local', 446, 'LIB', 'admin', 's3cret')
+    assert result['status'] == 'error' and 'erp.local' in result['message'] and 's3cret' not in result['message']
 
 
 def test_jvm_started_once_with_threads_in_parallel(monkeypatch):

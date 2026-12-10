@@ -16,6 +16,7 @@ from models import (db, MonitoredQuery, ErrorRecord, EmailLog, DatabaseConnectio
 from utils import get_utc_now, get_local_now, local_day_start_utc, format_local
 from version import __version__
 from tests import helpers
+from tests import edges
 
 
 make_query = partial(helpers.make_query, email_recipients='ops@x.it')
@@ -337,9 +338,8 @@ def test_routing_fields_come_from_the_last_errors_without_running_the_query(app,
     error.set_error_data({'ID': 7, 'TEAM': 'IT'})
     db.session.add(error)
     db.session.commit()
-    from unittest.mock import patch
-    with patch('data_sources.execute_query_source') as source, \
-            patch('db_drivers.base.DatabaseDriver.open') as connect:
+    with edges.source() as source, \
+            edges.database_open() as connect:
         fields = client.get(f'/api/queries/{query.id}/fields').get_json()['fields']
     assert not source.called and not connect.called
     assert [f['name'] for f in fields] == ['ID', 'TEAM']

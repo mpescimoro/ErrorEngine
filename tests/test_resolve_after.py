@@ -4,11 +4,11 @@ Resolved after: an error the query no longer returns is resolved after that many
 """
 import re
 from datetime import timedelta
-from unittest.mock import patch
 
 from models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
 from monitor_service import monitor_service
 from tests.helpers import make_query, read
+from tests import edges
 from utils import get_utc_now
 
 ROWS = [{'ID': str(i)} for i in range(5)]
@@ -16,9 +16,8 @@ ROWS = [{'ID': str(i)} for i in range(5)]
 
 def check(query, rows):
     """The result of a check that reads these rows; the email mock, to see what was sent."""
-    with patch('monitor_service.execute_query_source', return_value=read(['ID'], rows)), \
-            patch('monitor_service.email_service.send_error_notification',
-                  return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
+    with edges.source(return_value=read(['ID'], rows)), \
+            edges.emails(return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
         return monitor_service.check_query(query, force=True), send
 
 
@@ -61,7 +60,7 @@ def test_a_check_that_fails_does_not_count(app):
     query = make_query(email_recipients='ops@example.com', resolve_after_checks=2)
     check(query, ROWS)
     check(query, [])
-    with patch('monitor_service.execute_query_source', side_effect=ConnectionError('down')):
+    with edges.source(side_effect=ConnectionError('down')):
         assert monitor_service.check_query(query, force=True)['status'] == 'error'
     assert active(query).count() == 5
     assert counts(check(query, [])[0]) == (0, 5)

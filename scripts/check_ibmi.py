@@ -42,12 +42,16 @@ def sqlstate(error) -> str:
 
 
 def probe(host, user, password, library, sql, writes) -> str:
-    """The SQLSTATE of the statement on a new connection; 'run' if it ran."""
+    """
+    The SQLSTATE of the statement on a new connection; 'run' if it ran. execute_query, not run, so the check of
+    the text (which run does when writes are off, and which is what these probes exist to justify) does not stop
+    the statement before JT400 and IBM i: the connection stays read-only through its JDBC URL.
+    """
     from db_drivers.ibmi import IBMiDriver
     driver = IBMiDriver(connect_timeout=15, query_timeout=30, writes=writes)
     connection = driver.open(host, None, library, user, password)
     try:
-        driver.run(connection, sql)
+        driver.execute_query(connection, sql)
         return 'run'
     except Exception as e:
         print(f"    {e}")

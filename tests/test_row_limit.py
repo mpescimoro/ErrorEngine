@@ -4,13 +4,14 @@ or resolves no error; the rows beyond the limit are not even read into dictionar
 """
 import sqlite3
 from contextlib import closing
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
-from models import db, DatabaseConnection, ErrorRecord
+from models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
 from tests import helpers
 from tests.helpers import job_result
+from tests import edges
 
 
 def source(tmp_path, count, name='source.db'):
@@ -107,7 +108,7 @@ class TestDrivers:
         pytest.importorskip('ibm_db')
         from db_drivers import TooManyRows
         from db_drivers.as400 import AS400Driver
-        with patch('db_drivers.as400.ibm_db') as ibm_db:
+        with edges.ibm_db() as ibm_db:
             ibm_db.num_fields.return_value = 1
             ibm_db.field_name.return_value = 'ID'
             ibm_db.fetch_assoc.side_effect = [{'ID': i} for i in range(4)] + [False]
@@ -153,15 +154,17 @@ class TestChecks:
         assert data['valid'] is False and 'more than 20 rows' in data['error']
 
     def test_http_source_past_the_limit(self, app):
-        from data_sources import HttpDataSource
+        from data_sources import test_query_source
         app.config['MAX_ROWS'] = 20
+        query = MonitoredQuery(name='Problems', source_type='http', key_fields='id')
+        query.set_source_config({'url': 'https://api.example.com/problems'})
         response = MagicMock(status_code=200, url='https://api.example.com/problems')
         response.json.return_value = [{'id': i} for i in range(25)]
-        with patch('data_sources.requests.request', return_value=response):
-            result = HttpDataSource().test({'url': 'https://api.example.com/problems'})
+        with edges.http_request(return_value=response):
+            result = test_query_source(query)
             assert result['success'] is False and 'more than 20 rows' in result['message']
             app.config['MAX_ROWS'] = 25
-            assert HttpDataSource().test({'url': 'https://api.example.com/problems'})['success'] is True
+            assert test_query_source(query)['success'] is True
 
     def test_the_default_is_ten_thousand(self, app):
         assert app.config['MAX_ROWS'] == 10000

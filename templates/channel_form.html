@@ -32,9 +32,9 @@
                     <select class="form-control form-select" id="channel_type" name="channel_type" 
                             onchange="toggleConfig()" required>
                         <option value="">-- Select --</option>
-                        {% for key, label in channel_types.items() %}
+                        {% for key, kind in channel_types.items() %}
                         <option value="{{ key }}" {{ 'selected' if channel and channel.channel_type == key }}>
-                            {{ label }}
+                            {{ kind.label }}
                         </option>
                         {% endfor %}
                     </select>
@@ -67,93 +67,40 @@
         </div>
     </div>
     
-    <!-- Webhook Config -->
-    <div class="card mt-lg hidden" id="config-webhook">
+    {# The settings of each type, as it declares them: shown for the type chosen #}
+    {% for kind in channel_types.values() %}
+    <div class="card mt-lg hidden" id="config-{{ kind.name }}">
         <div class="card-header">
-            {{ channel_icon('webhook') }}
-            Webhook configuration
+            {{ channel_icon(kind.name) }}
+            {{ kind.short_name }} configuration
         </div>
         <div class="card-body">
-            <div class="form-group">
-                <label class="form-label">URL <span class="required">*</span>
-                    {% if hints.webhook_url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.webhook_url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
-                <input type="url" class="form-control" id="webhook_url" name="webhook_url"
-                       placeholder="https://example.com/webhook">
-            </div>
-            <div class="form-group">
-                <label class="form-label">Method</label>
-                <select class="form-control form-select" id="webhook_method" name="webhook_method">
-                    <option value="POST" {{ 'selected' if stored.get('method', 'POST') == 'POST' }}>POST</option>
-                    <option value="PUT" {{ 'selected' if stored.get('method') == 'PUT' }}>PUT</option>
+            {% for field in kind.fields %}
+            {% set input = kind.name ~ '_' ~ field.name %}
+            <div class="form-group{{ ' mb-0' if loop.last }}">
+                <label class="form-label">{{ field.label }}{% if field.required %} <span class="required">*</span>{% endif %}
+                    {% if hints[input] == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints[input] == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
+                {% if field.input == 'select' %}
+                <select class="form-control form-select" id="{{ input }}" name="{{ input }}">
+                    {% for option in field.options %}
+                    <option value="{{ option }}" {{ 'selected' if values[input] == option }}>{{ option }}</option>
+                    {% endfor %}
                 </select>
+                {% elif field.input == 'headers' %}
+                <textarea class="form-control font-mono" id="{{ input }}" name="{{ input }}" rows="2"
+                          placeholder="{{ field.placeholder }}">{{ values[input] }}</textarea>
+                {% else %}
+                <input type="{{ 'url' if field.input == 'url' else 'text' }}" class="form-control{{ ' font-mono' if field.mono }}"
+                       id="{{ input }}" name="{{ input }}"{% if field.secret and field.input == 'text' %} autocomplete="off"{% endif %}
+                       {% if not field.secret %}value="{{ values[input] }}" {% endif %}placeholder="{{ field.placeholder }}">
+                {% endif %}
+                {% if field.help %}<small class="form-text text-muted">{{ field.help|safe }}</small>{% endif %}
             </div>
-            <div class="form-group mb-0">
-                <label class="form-label">Headers (JSON)</label>
-                <textarea class="form-control font-mono" id="webhook_headers" name="webhook_headers" rows="2"
-                          placeholder='{"Authorization": "Bearer xxx"}'>{{ headers }}</textarea>
-                <small class="form-text text-muted">The saved values are shown as <code>(saved)</code>: left so, they stay.</small>
-            </div>
+            {% endfor %}
         </div>
     </div>
-    
-    <!-- Telegram Config -->
-    <div class="card mt-lg hidden" id="config-telegram">
-        <div class="card-header">
-            {{ channel_icon('telegram') }}
-            Telegram configuration
-        </div>
-        <div class="card-body">
-            <div class="form-group">
-                <label class="form-label">Bot Token <span class="required">*</span>
-                    {% if hints.telegram_bot_token == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.telegram_bot_token == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
-                <input type="text" class="form-control font-mono" id="telegram_bot_token" name="telegram_bot_token"
-                       autocomplete="off" placeholder="123456789:ABCdefGHI...">
-                <small class="form-text text-muted">From <a href="https://t.me/BotFather" target="_blank">@BotFather</a></small>
-            </div>
-            <div class="form-group mb-0">
-                <label class="form-label">Chat ID <span class="required">*</span></label>
-                <input type="text" class="form-control font-mono" id="telegram_chat_id" name="telegram_chat_id"
-                       value="{{ stored.get('chat_id', '') if channel and channel.channel_type == 'telegram' else '' }}"
-                       placeholder="-1001234567890">
-                <small class="form-text text-muted">Use <a href="https://t.me/userinfobot" target="_blank">@userinfobot</a> to find it</small>
-            </div>
-        </div>
-    </div>
-    
-    <!-- Teams Config -->
-    <div class="card mt-lg hidden" id="config-teams">
-        <div class="card-header">
-            {{ channel_icon('teams') }}
-            Teams configuration
-        </div>
-        <div class="card-body">
-            <div class="form-group mb-0">
-                <label class="form-label">Webhook URL <span class="required">*</span>
-                    {% if hints.teams_webhook_url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.teams_webhook_url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
-                <input type="url" class="form-control font-mono" id="teams_webhook_url" name="teams_webhook_url"
-                       placeholder="https://....logic.azure.com/workflows/...">
-                <small class="form-text text-muted">Workflows in Teams → "Send webhook alerts to a channel" → webhook URL. The old Office 365 connector URLs no longer work.</small>
-            </div>
-        </div>
-    </div>
+    {% endfor %}
 
-    <!-- Slack Config -->
-    <div class="card mt-lg hidden" id="config-slack">
-        <div class="card-header">
-            {{ channel_icon('slack') }}
-            Slack configuration
-        </div>
-        <div class="card-body">
-            <div class="form-group mb-0">
-                <label class="form-label">Webhook URL <span class="required">*</span>
-                    {% if hints.slack_webhook_url == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.slack_webhook_url == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
-                <input type="url" class="form-control font-mono" id="slack_webhook_url" name="slack_webhook_url"
-                       placeholder="https://hooks.slack.com/services/...">
-                <small class="form-text text-muted">A Slack app with Incoming Webhooks turned on → Add New Webhook to Workspace → the channel → webhook URL.</small>
-            </div>
-        </div>
-    </div>
-    
     <div class="flex gap-md mt-lg">
         <button type="submit" class="btn btn-primary">
             <i class="bi bi-check-lg"></i>
@@ -166,15 +113,10 @@
 
 {% block extra_js %}
 <script>
+// The settings of the type chosen
 function toggleConfig() {
     const type = document.getElementById('channel_type').value;
-    document.getElementById('config-webhook').classList.add('hidden');
-    document.getElementById('config-telegram').classList.add('hidden');
-    document.getElementById('config-teams').classList.add('hidden');
-    document.getElementById('config-slack').classList.add('hidden');
-    if (type) {
-        document.getElementById('config-' + type)?.classList.remove('hidden');
-    }
+    document.querySelectorAll('[id^="config-"]').forEach(card => card.classList.toggle('hidden', card.id !== 'config-' + type));
 }
 
 {% if editing %}

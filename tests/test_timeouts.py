@@ -7,13 +7,14 @@ import threading
 import time
 from contextlib import closing
 from functools import partial
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
 from models import db, MonitoredQuery, DatabaseConnection
 from utils import get_utc_now
 from tests import helpers
+from tests import edges
 
 
 make_query = partial(helpers.make_query, name='Critical')
@@ -24,17 +25,25 @@ OK = {'success': True}
 class TestTimeouts:
 
     def test_postgres(self):
-        pytest.importorskip('psycopg2')
+        pytest.importorskip('psycopg')
         from db_drivers.postgres import PostgresDriver
-        with patch('db_drivers.postgres.psycopg2.connect') as connect:
-            PostgresDriver(connect_timeout=15, query_timeout=300).connect('h', 5432, 'db', 'u', 'p')
+        driver = PostgresDriver(connect_timeout=15, query_timeout=300)
+        with patch('psycopg.connect') as connect:
+            driver.connect('h', 5432, 'db', 'u', 'p')
         assert connect.call_args.kwargs['connect_timeout'] == 15
-        assert connect.call_args.kwargs['options'] == '-c statement_timeout=300000'
+        # The limit of the query goes with its transaction, in the pipeline: PgBouncer refuses it as an option
+        assert 'options' not in connect.call_args.kwargs
+        steps = MagicMock()
+        driver.send(steps.connection, steps.cursor, 'SELECT 1')
+        assert steps.mock_calls == [call.connection.pipeline(), call.connection.pipeline().__enter__(),
+                                    call.connection.execute('SET LOCAL statement_timeout = 300000'),
+                                    call.cursor.execute('SELECT 1'),
+                                    call.connection.pipeline().__exit__(None, None, None)]
 
     def test_mysql_also_bounds_the_server_greeting(self):
         pytest.importorskip('pymysql')
         from db_drivers.mysql import MySQLDriver
-        with patch('db_drivers.mysql.pymysql.connect') as connect:
+        with patch('pymysql.connect') as connect:
             MySQLDriver(connect_timeout=15, query_timeout=300).connect('h', 3306, 'db', 'u', 'p')
         assert connect.call_args.kwargs['connect_timeout'] == 15
         assert connect.call_args.kwargs['read_timeout'] == 300
@@ -42,7 +51,7 @@ class TestTimeouts:
     def test_sqlserver(self):
         pytest.importorskip('pymssql')
         from db_drivers.sqlserver import SQLServerDriver
-        with patch('db_drivers.sqlserver.pymssql.connect') as connect:
+        with patch('pymssql.connect') as connect:
             SQLServerDriver(connect_timeout=15, query_timeout=300).connect('h', 1433, 'db', 'u', 'p')
         assert connect.call_args.kwargs['login_timeout'] == 15
         assert connect.call_args.kwargs['timeout'] == 300
@@ -50,7 +59,7 @@ class TestTimeouts:
     def test_oracle(self):
         pytest.importorskip('oracledb')
         from db_drivers.oracle import OracleDriver
-        with patch('db_drivers.oracle.oracledb.connect') as connect:
+        with patch('oracledb.connect') as connect:
             connection = OracleDriver(connect_timeout=15, query_timeout=300).connect('h', 1521, 'SVC', 'u', 'p')
         assert connect.call_args.kwargs['tcp_connect_timeout'] == 15.0
         assert connection.call_timeout == 300000
@@ -80,7 +89,7 @@ class TestTimeouts:
         query = make_query(email_recipients='ops@x.it', db_connection_id=connection.id,
                            sql_query='SELECT ID, MSG FROM errs')
         from monitor_service import monitor_service
-        with patch('monitor_service.email_service.send_error_notification', return_value=OK):
+        with edges.emails(return_value=OK):
             result = monitor_service.check_query(query, force=True)
         assert result['status'] == 'success' and result['new_errors'] == 1
 
@@ -115,18 +124,18 @@ class TestTimeouts:
     def test_smtp_with_timeout(self, app):
         from email_service import email_service
         app.config['MAIL_TIMEOUT_SECONDS'] = 12
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl, patch('email_service.smtplib.SMTP') as smtp:
+        with edges.smtp_ssl() as smtp_ssl, edges.smtp() as smtp:
             email_service.test_email('ops@x.it')
         constructor = smtp_ssl if smtp_ssl.called else smtp
         assert constructor.call_args.kwargs['timeout'] == 12
         assert constructor.return_value.quit.called
 
     def test_http_uses_the_configured_timeout(self, app):
-        from data_sources import HttpDataSource
+        from data_sources import HttpSource
         app.config['HTTP_TIMEOUT_SECONDS'] = 9
-        with patch('data_sources.requests.request') as request:
+        with edges.http_request() as request:
             request.return_value.json.return_value = []
-            HttpDataSource().execute({'url': 'https://example.invalid/errors'})
+            HttpSource().execute({'url': 'https://example.invalid/errors'})
         assert request.call_args.kwargs['timeout'] == 9
 
 
@@ -145,7 +154,7 @@ class TestIsolatedScheduler:
             return {'status': 'success'}
 
         with patch.object(MonitoredQuery, 'should_run_now', return_value=(True, 'test')), \
-             patch('monitor_service.monitor_service.check_query', side_effect=check):
+             edges.checks(side_effect=check):
             started = scheduler_pool.dispatch_due_queries(file_app)
             assert sorted(started) == sorted([slow.id, fast.id])
             for _ in range(50):
@@ -176,7 +185,7 @@ class TestIsolatedScheduler:
             return {'status': 'success'}
 
         with patch.object(MonitoredQuery, 'should_run_now', return_value=(True, 'test')), \
-             patch('monitor_service.monitor_service.check_query', side_effect=check):
+             edges.checks(side_effect=check):
             scheduler_pool.dispatch_due_queries(file_app)
             for _ in range(100):
                 if list(scheduler_pool._waiting) == [waiting.id]:
@@ -189,7 +198,7 @@ class TestIsolatedScheduler:
             assert scheduler_pool.get_scheduler_status()['busy'] is True
             # The scheduler is not started in the tests: the status of one that is
             status = dict(scheduler_pool.get_scheduler_status(), enabled=True, running=True)
-            with patch('scheduler.get_scheduler_status', return_value=status):
+            with edges.scheduler_status(return_value=status):
                 health = file_app.test_client().get('/api/health')
             assert health.status_code == 200 and health.get_json()['status'] == 'busy'
             checks = health.get_json()['checks']

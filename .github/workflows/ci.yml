@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -27,6 +27,57 @@ jobs:
       # Syntax errors in the script of the pages
       - run: node --check static/js/app.js
       - run: pytest
+
+  databases:
+    # The check of writes and the read-only mode of each driver on real servers: tests/test_real_databases.py.
+    # MySQL 8.0 (end of life in April 2026, still common) and 8.4, its long-term version
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mysql: ["mysql:8.0", "mysql:8.4"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-pass
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 30
+      mysql:
+        image: ${{ matrix.mysql }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-pass
+          MYSQL_DATABASE: source
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pci-pass" --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci-pass
+          MARIADB_DATABASE: source
+        ports: ["3307:3306"]
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      TEST_POSTGRES_URL: postgresql://postgres:ci-pass@127.0.0.1:5432/postgres
+      TEST_PGBOUNCER_URL: postgresql://postgres:ci-pass@127.0.0.1:6433/postgres
+      TEST_MYSQL_URL: mysql://root:ci-pass@127.0.0.1:3306/source
+      TEST_MARIADB_URL: mysql://root:ci-pass@127.0.0.1:3307/source
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      # PgBouncer in transaction mode in front of PostgreSQL, where each transaction may get another session; in
+      # the background (-d) only with a pidfile
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -y -q pgbouncer
+          printf '[databases]\n* = host=127.0.0.1 port=5432\n[pgbouncer]\nlisten_addr = 127.0.0.1\nlisten_port = 6433\nunix_socket_dir =\nauth_type = trust\nauth_file = %s/userlist.txt\npool_mode = transaction\npidfile = %s/pgbouncer.pid\n' "$RUNNER_TEMP" "$RUNNER_TEMP" > "$RUNNER_TEMP/pgbouncer.ini"
+          echo '"postgres" "ci-pass"' > "$RUNNER_TEMP/userlist.txt"
+          pgbouncer -d "$RUNNER_TEMP/pgbouncer.ini"
+      - run: pytest tests/test_real_databases.py
 
   dependency-audit:
     runs-on: ubuntu-latest

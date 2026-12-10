@@ -50,12 +50,18 @@
                         <label for="db_type" class="form-label">
                             Database type <span class="required">*</span>
                         </label>
-                        <select class="form-control form-select" id="db_type" name="db_type" required onchange="updateDefaultPort()">
-                            {% for key, label in drivers.items() %}
+                        <select class="form-control form-select" id="db_type" name="db_type" required onchange="showFieldsOfType()">
+                            {# What each driver declares: the fields it needs and their names #}
+                            {% for key, driver in drivers.items() %}
                             <option value="{{ key }}" 
                                     {{ 'selected' if connection and connection.db_type == key }}
-                                    data-port="{{ {'oracle': 1521, 'postgres': 5432, 'mysql': 3306, 'sqlserver': 1433, 'as400': 446, 'sqlite': ''}[key] }}">
-                                {{ label }}
+                                    data-port="{{ driver.default_port or '' }}"
+                                    data-network="{{ driver.network | int }}"
+                                    data-port-field="{{ driver.port_field | int }}"
+                                    data-credentials="{{ driver.credentials | int }}"
+                                    data-database-label="{{ driver.database_label }}"
+                                    data-database-help="{{ driver.database_help }}">
+                                {{ driver.label }}
                             </option>
                             {% endfor %}
                         </select>
@@ -87,7 +93,7 @@
                     
                     <div class="form-group">
                         <label for="database" class="form-label">
-                            <span id="databaseLabel">Database / Service Name</span>
+                            <span id="databaseLabel">Database</span>
                         </label>
                         <input type="text" 
                                class="form-control" 
@@ -95,9 +101,7 @@
                                name="database" 
                                value="{{ (connection.database or '') if connection else '' }}"
                                placeholder="">
-                        <div class="form-text" id="databaseHelp">
-                            For Oracle: service name (e.g. X3V11). For SQLite: file path.
-                        </div>
+                        <div class="form-text" id="databaseHelp"></div>
                     </div>
                     
                     <div class="grid grid-cols-2 gap-md" id="credentialFields">
@@ -196,34 +200,15 @@
 
 {% block extra_js %}
 <script>
-// Update the default port for the DB type
-function updateDefaultPort() {
-    const select = document.getElementById('db_type');
-    const option = select.options[select.selectedIndex];
-    const port = option.dataset.port;
-    const portInput = document.getElementById('port');
-    
-    portInput.placeholder = port ? `Default: ${port}` : 'N/A';
-    
-    // Show/hide the fields not used by SQLite
-    const isSqlite = select.value === 'sqlite';
-    document.getElementById('networkFields').style.display = isSqlite ? 'none' : 'block';
-    // JT400 connects to the host servers of IBM i on their own ports: a port typed here would not be used
-    document.getElementById('portField').style.display = select.value === 'ibmi' ? 'none' : '';
-    document.getElementById('credentialFields').style.display = isSqlite ? 'none' : 'grid';
-    
-    const dbLabel = document.getElementById('databaseLabel');
-    const dbHelp = document.getElementById('databaseHelp');
-    if (isSqlite) {
-        dbLabel.textContent = 'File path';
-        dbHelp.textContent = 'Full path of the SQLite file (e.g. /path/to/database.db)';
-    } else if (select.value === 'oracle') {
-        dbLabel.textContent = 'Service Name';
-        dbHelp.textContent = 'The Oracle service name (e.g. X3V11, ORCL)';
-    } else {
-        dbLabel.textContent = 'Database';
-        dbHelp.textContent = 'Database name';
-    }
+// The fields the selected type needs, as its driver declares them on the option
+function showFieldsOfType() {
+    const driver = document.getElementById('db_type').selectedOptions[0].dataset;
+    document.getElementById('port').placeholder = driver.port ? `Default: ${driver.port}` : 'N/A';
+    document.getElementById('networkFields').style.display = driver.network === '1' ? 'block' : 'none';
+    document.getElementById('portField').style.display = driver.portField === '1' ? '' : 'none';
+    document.getElementById('credentialFields').style.display = driver.credentials === '1' ? 'grid' : 'none';
+    document.getElementById('databaseLabel').textContent = driver.databaseLabel;
+    document.getElementById('databaseHelp').textContent = driver.databaseHelp;
 }
 
 // Connection test
@@ -258,6 +243,6 @@ function showTestResult(container, result) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', updateDefaultPort);
+document.addEventListener('DOMContentLoaded', showFieldsOfType);
 </script>
 {% endblock %}

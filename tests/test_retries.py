@@ -11,10 +11,12 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from unittest.mock import MagicMock, patch
 
+from channels.base import ChannelType, Sent
 from models import db, MonitoredQuery, ErrorRecord, EmailLog, NotificationChannel
 from utils import get_utc_now
 from tests import helpers
 from tests.helpers import make_channel
+from tests import edges
 
 
 make_query = partial(helpers.make_query, name='Critical')
@@ -27,9 +29,8 @@ DOWN = {'success': False, 'message': 'Connection refused', 'email_unavailable': 
 def run(query, rows=ROWS, email=None):
     """Runs a check with a simulated source and email delivery."""
     from monitor_service import monitor_service
-    with patch('monitor_service.execute_query_source', return_value=helpers.read(*rows)), \
-         patch('monitor_service.email_service.send_error_notification',
-               **({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
+    with edges.source(return_value=helpers.read(*rows)), \
+         edges.emails(**({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
         result = monitor_service.check_query(query, force=True)
     return result, send
 
@@ -106,16 +107,15 @@ class TestRetriedNotifications:
         query = make_query(email_recipients='ops@x.it', channels=[telegram, webhook])
 
         def outcome(channel, *args, **kwargs):
-            return {'success': channel.name == 'Telegram', 'message': 'HTTP 500'}
-        with patch('notification_service.notification_service.send_to_channel', side_effect=outcome) as ch:
+            return Sent(channel.name == 'Telegram', 'HTTP 500')
+        with edges.channel_send(side_effect=outcome) as ch:
             _, send = run(query)
         assert sorted(c.args[0].name for c in ch.call_args_list) == ['Telegram', 'Webhook']
         error = records(query)[1]
         assert error.get_notified_channels() == [telegram.id] and error.notify_pending is True
 
         wait_for_retry(query)
-        with patch('notification_service.notification_service.send_to_channel',
-                   return_value={'success': True, 'message': 'OK'}) as ch:
+        with edges.channel_send(return_value=Sent(True, 'OK')) as ch:
             _, send = run(query)
         assert [c.args[0].name for c in ch.call_args_list] == ['Webhook']
         assert send.call_count == 0  # the email had already arrived
@@ -166,22 +166,19 @@ REFUSED_RESULT = {'success': False, 'message': 'Refused by the mail server: ops@
 def run_check(query, email_result=None, channel_result=None):
     """A check that finds one error; email and channels answer as given."""
     from monitor_service import monitor_service
-    with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}])), \
-         patch('monitor_service.email_service.send_error_notification',
-               return_value=email_result or {'success': True}), \
-         patch('notification_service.notification_service.send_to_channel',
-               return_value=channel_result or {'success': True, 'message': 'OK'}):
+    with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}])), \
+         edges.emails(return_value=email_result or {'success': True}), \
+         edges.channel_send(return_value=channel_result or Sent(True, 'OK')):
         return monitor_service.check_query(query, force=True)
 
 
 class TestDeliveries:
 
     def test_http_answers(self):
-        from notification_service import NotificationService
         for status in (400, 401, 403, 404, 410):
-            assert NotificationService._http_failure(status)['permanent'] is True
+            assert ChannelType.http_failure(status).permanent is True
         for status in (408, 429, 500, 502, 503):
-            assert NotificationService._http_failure(status)['permanent'] is False
+            assert ChannelType.http_failure(status).permanent is False
 
     def test_channel_that_refuses_is_not_retried(self, app, client, caplog):
         teams = NotificationChannel(name='Old Teams', channel_type='teams', config='{}', is_active=True)
@@ -189,7 +186,7 @@ class TestDeliveries:
         query = make_query(email_recipients='ops@x.it')
         query.notification_channels.append(teams)
         db.session.commit()
-        run_check(query, channel_result={'success': False, 'permanent': True, 'message': 'HTTP 410 Gone'})
+        run_check(query, channel_result=Sent(False, 'HTTP 410 Gone', permanent=True))
         error = ErrorRecord.query.filter_by(query_id=query.id).one()
         assert error.notify_pending is False
         assert error.get_undeliverable()['channels'] == [teams.id]
@@ -221,7 +218,7 @@ class TestDeliveries:
     def test_a_channel_that_does_not_answer_keeps_it_waiting_too(self, app):
         hook = make_channel('Hook')
         query = make_query(email_recipients='', channels=[hook])
-        unavailable = {'success': False, 'message': 'HTTP 503 Service Unavailable'}
+        unavailable = Sent(False, 'HTTP 503 Service Unavailable')
         run_check(query, channel_result=unavailable)
         error = ErrorRecord.query.filter_by(query_id=query.id).one()
         for _ in range(6):
@@ -245,8 +242,8 @@ class TestDeliveries:
 
         def answer(channel, *args, **kwargs):
             sent.append(channel.name)
-            return {'success': False, 'message': 'HTTP 503 Service Unavailable'}
-        with patch('notification_service.notification_service.send_to_channel', side_effect=answer):
+            return Sent(False, 'HTTP 503 Service Unavailable')
+        with edges.channel_send(side_effect=answer):
             run(query)
         assert sent == ['PED room']
         ped_error, it_error = records(query)[1], records(query)[2]
@@ -254,7 +251,7 @@ class TestDeliveries:
         assert not it_error.notify_pending and it_error.get_notified_channels() == []
         ped_error.notify_retry_at = None
         db.session.commit()
-        with patch('notification_service.notification_service.send_to_channel', return_value={'success': True}):
+        with edges.channel_send(return_value=Sent(True, 'OK')):
             run(query)
         assert not ped_error.notify_pending and ped_error.get_notified_channels() == [ped.id]
 
@@ -296,9 +293,8 @@ class TestDeliveries:
 def deliver(query, email=None):
     """The scheduler's delivery of the pending notifications: the source is not read again."""
     from monitor_service import monitor_service
-    with patch('monitor_service.execute_query_source') as source, \
-         patch('monitor_service.email_service.send_error_notification',
-               **({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
+    with edges.source() as source, \
+         edges.emails(**({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
         result = monitor_service.deliver_pending(query)
     assert not source.called
     return result, send
@@ -395,7 +391,7 @@ class TestRetriesBetweenChecks:
         query = make_query(email_recipients='ops@x.it', check_interval_minutes=1440)
         run(query, email=DOWN)
         wait_for_retry(query)
-        with patch('monitor_service.email_service.send_error_notification', return_value=OK) as send:
+        with edges.emails(return_value=OK) as send:
             assert scheduler_pool.dispatch_due_queries(file_app) == []  # no check is due
             scheduler_pool.shutdown(wait=True)
         assert send.call_count == 1
@@ -421,8 +417,8 @@ class TestOneLogLinePerAttempt:
         from monitor_service import monitor_service
         caplog.clear()
         with caplog.at_level(logging.INFO), \
-             patch('monitor_service.execute_query_source', return_value=FIFTY), \
-             patch('email_service.smtplib.SMTP_SSL', **(smtp or {})):
+             edges.source(return_value=FIFTY), \
+             edges.smtp_ssl(**(smtp or {})):
             monitor_service.check_query(query, force=True)
         return delivery_log(caplog)
 
@@ -437,7 +433,7 @@ class TestOneLogLinePerAttempt:
         assert 'Connection refused' in message
         wait_for_retry(query)
         caplog.clear()
-        with caplog.at_level(logging.INFO), patch('email_service.smtplib.SMTP_SSL'):
+        with caplog.at_level(logging.INFO), edges.smtp_ssl():
             monitor_service.deliver_pending(query)
         lines = delivery_log(caplog)
         assert len(lines) == 1 and lines[0].levelno == logging.INFO
@@ -471,8 +467,7 @@ class TestOneLogLinePerAttempt:
     def test_email_delivered_channel_pending(self, app, caplog):
         hook = make_channel('Hook')
         query = make_query(email_recipients='ops@x.it', channels=[hook])
-        with patch('notification_service.notification_service.send_to_channel',
-                   return_value={'success': False, 'message': 'HTTP 503'}):
+        with edges.channel_send(return_value=Sent(False, 'HTTP 503')):
             lines = self.check(query, caplog)
         assert len(lines) == 1 and lines[0].levelno == logging.WARNING
         message = lines[0].getMessage()
@@ -492,7 +487,7 @@ class TestNotDelivered:
     def given_up(self):
         teams = make_channel('Teams IT', channel_type='teams')
         query = make_query(email_recipients='ops@x.it', channels=[teams])
-        failing = {'success': False, 'message': 'HTTP 503 Service Unavailable'}
+        failing = Sent(False, 'HTTP 503 Service Unavailable')
         # The address refused: the attempts run out, for the channel that did not answer too
         run_check(query, email_result=REFUSED_RESULT, channel_result=failing)
         error = ErrorRecord.query.filter_by(query_id=query.id).one()
@@ -569,10 +564,10 @@ def five_minute_query(minutes, errors_from, server_up_from, app, pool):
         events.append((minute(), 'sent' if up else 'failed', [e['ID'] for e in kwargs['errors']]))
         return OK if up else DOWN
 
-    with patch('utils.datetime', Clock):
+    with edges.clock(Clock):
         query = make_query(email_recipients='ops@x.it', check_interval_minutes=5)
-        with patch('monitor_service.execute_query_source', side_effect=source), \
-             patch('monitor_service.email_service.send_error_notification', side_effect=send):
+        with edges.source(side_effect=source), \
+             edges.emails(side_effect=send):
             for m in range(minutes):
                 clock['now'] = START + timedelta(minutes=m)
                 pool.dispatch_due_queries(app)
@@ -624,8 +619,8 @@ class TestRefusedRecipients:
 
     def check(self, query, refused):
         from monitor_service import monitor_service
-        with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}])), \
-             patch('email_service.smtplib.SMTP_SSL') as smtp:
+        with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}])), \
+             edges.smtp_ssl() as smtp:
             smtp.return_value.sendmail.return_value = refused
             monitor_service.check_query(query, force=True)
 
@@ -639,7 +634,7 @@ class TestRefusedRecipients:
         log = EmailLog.query.one()
         assert log.status == 'sent' and 'bad@x.it' in log.error_message
         wait_for_retry(query)
-        with patch('email_service.smtplib.SMTP_SSL') as smtp:
+        with edges.smtp_ssl() as smtp:
             smtp.return_value.sendmail.return_value = {}
             monitor_service.deliver_pending(query)
         assert smtp.return_value.sendmail.call_args.args[1] == ['bad@x.it']
@@ -653,7 +648,7 @@ class TestRefusedRecipients:
         query = make_query(email_recipients='ops@x.it, bad@x.it')
         self.check(query, REFUSED)
         wait_for_retry(query)
-        with patch('email_service.smtplib.SMTP_SSL') as smtp:
+        with edges.smtp_ssl() as smtp:
             # Alone, it is the whole email that is refused: the same words as before
             smtp.return_value.sendmail.side_effect = smtplib.SMTPRecipientsRefused(REFUSED)
             monitor_service.deliver_pending(query)

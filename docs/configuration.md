@@ -115,17 +115,28 @@ Graph takes the email without saying which addresses do not exist: those come ba
 
 `requirements.txt` installs every driver; you can remove the lines you don't need. The connection form only offers the drivers that are installed.
 
-| Database | Library | Notes |
-|----------|---------|-------|
-| SQLite | built in | Full path of the file |
-| Oracle | `oracledb` | Thin mode: no Oracle Client needed |
-| PostgreSQL | `psycopg2-binary` | |
-| MySQL / MariaDB | `PyMySQL` | |
-| SQL Server | `pymssql` | |
-| IBM i (AS/400) | `JPype1` + JT400 | Needs Java 8+ and `lib/jt400.jar`, see [IBM i driver](ibmi-driver.md). A `;` in the host, database or user is refused |
-| AS/400 (DB2) | `ibm_db` | DRDA: needs a DB2 Connect license. Port 446 unless you set another. A `;` in the host, database or user is refused, and a password containing one does not work: use **IBM i (AS/400)** |
+| Database | Library | Port | Notes |
+|----------|---------|------|-------|
+| SQLite | built in | | Full path of the file |
+| Oracle | `oracledb` | 1521 | Thin mode: no Oracle Client needed |
+| PostgreSQL | `psycopg[binary]` | 5432 | |
+| MySQL / MariaDB | `PyMySQL` | 3306 | |
+| SQL Server | `pymssql` | 1433 | |
+| IBM i (AS/400) | `JPype1` + JT400 | | Needs Java 8+ and `lib/jt400.jar`, see [IBM i driver](ibmi-driver.md). JT400 connects to the host servers of IBM i on their own ports. A `;` in the host, database or user is refused |
+| AS/400 (DB2) | `ibm_db` | 446 | DRDA: needs a DB2 Connect license. A `;` in the host, database or user is refused, and a password containing one does not work: use **IBM i (AS/400)** |
 
-Use read-only database users: ErrorEngine runs the query you write. Without **Allow statements that change data** in the connection, a query with INSERT, UPDATE, DELETE, a procedure with EXEC or CALL, a statement that starts with a name, as `dbo.CleanUp` or `[dbo].[CleanUp]`, and the like is refused, and what gets past the check is rolled back. On PostgreSQL the query also runs in a read-only transaction, so the database refuses a change that gets past the check, such as a function that writes, and the query fails with the reason; a COMMIT in the query ends that transaction. SQLite refuses what changes data, temporary tables too, and attaches no other file. On IBM i, which saves each statement as it runs, the driver sends only the statements that start with SELECT, WITH or VALUES. With it, each save of the query asks to confirm, and what the query changes is saved, at every check and when you test it. `DECLARE`, `SET NOCOUNT`, `SET DATEFORMAT` and `SET TRANSACTION ISOLATION LEVEL`, as SQL Server queries often start, do not count. The check reads the text of the query, the `$$` and `E'...'` text of PostgreSQL included: it stops mistakes, not someone set on getting around it (a function that writes, called from a SELECT, or quoting particular to one database). A database user that can only read stops both.
+**Port** is the one used when the connection leaves it empty.
+
+Use read-only database users: ErrorEngine runs the query you write. Without **Allow statements that change data** in the connection, a query with INSERT, UPDATE, DELETE, a procedure with EXEC or CALL, a statement that starts with a name, as `dbo.CleanUp` or `[dbo].[CleanUp]`, and the like is refused. The check reads the query as the database of the connection does: the `$$` and `E'...'` text of PostgreSQL, and its `\'` where `standard_conforming_strings` is off; the `\'`, the `#` comments, the `"..."` text and the code in `/*! */` of MySQL and MariaDB, as the `sql_mode` of the session says; the `q'[...]'` text of Oracle; the `[...]` names of SQL Server. A string, name or comment left open is refused, as is a `--` or `#` comment broken by a carriage return alone, or by another line break: SQL Server and PostgreSQL end the comment there, MySQL and SQLite do not. So is a comment inside a `/*! */` of MySQL and MariaDB: depending on its version, the server ends it past the `*/`. Below the check:
+
+- **PostgreSQL** runs the query in a read-only transaction, as one statement, also through PgBouncer in transaction mode: the database refuses a change that gets past the check, such as a function that writes, and the query fails with the reason. A query with a second statement fails.
+- **MySQL / MariaDB** runs it in a read-only transaction, as one statement: the server refuses a change to a table, from a function too. Not `CREATE`, `DROP` and the like, which end the transaction, nor `SELECT ... INTO OUTFILE`, which writes a file on the server: the check refuses them, and a user without the privileges for them, `FILE` included, stops them on the server, as `secure_file_priv` does for the files.
+- **SQL Server**, where the `;` between statements can be left out: `BEGIN`, `COMMIT`, `ROLLBACK`, `KILL`, `SHUTDOWN`, `BACKUP`, `DBCC` and the like are refused wherever they are. `DECLARE`, `SET NOCOUNT`, `SET DATEFORMAT` and `SET TRANSACTION ISOLATION LEVEL`, as SQL Server queries often start, do not count.
+- **Oracle** and **SQL Server** roll back what gets past the check.
+- **SQLite** refuses what changes data, temporary tables too, and attaches no other file.
+- **IBM i (AS/400)**, which saves each statement as it runs: the driver sends only the statements that start with SELECT, WITH or VALUES. A SELECT can still call a function that acts: `SELECT QSYS2.QCMDEXC('...') FROM SYSIBM.SYSDUMMY1` runs a CL command. **AS/400 (DB2)** also saves each statement as it runs, with the check alone above it. On both, a user profile without the authority stops what the check does not.
+
+With **Allow statements that change data**, each save of the query asks to confirm, and what the query changes is saved, at every check and when you test it. The check stops mistakes, not someone set on getting around it, as with a function that writes, called from a SELECT: a database user that can only read stops both.
 
 ## Running in production
 

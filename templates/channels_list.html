@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_channel.html" import channel_icon, channel_badge %}
+{% from "_channel.html" import channel_icon, channel_badge, channel_type_names %}
 
 {% block title %}Notification channels - ErrorEngine{% endblock %}
 
@@ -116,7 +116,7 @@
         </div>
         <h3 class="empty-state-title">No channels configured</h3>
         <p class="empty-state-description">
-            Set up channels to receive notifications via Webhook, Telegram, Microsoft Teams or Slack.
+            Set up channels to receive notifications via {{ channel_type_names('guide.title') }}.
         </p>
         <a href="{{ url_for('main.channel_create') }}" class="btn btn-primary">
             <i class="bi bi-plus-lg"></i>
@@ -136,123 +136,39 @@
     </div>
     <div class="card-body">
         <div class="grid grid-cols-4 gap-lg">
-            <!-- Webhook -->
+            {% for kind in channel_types.values() %}
+            {% set guide = kind.guide %}
             <div style="padding: var(--space-lg); background: var(--color-bg); border-radius: var(--radius-lg); border: 1px solid var(--color-border-light);">
                 <div style="display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-md);">
-                    <div style="width: 40px; height: 40px; border-radius: var(--radius-md); background: var(--color-info-bg); display: flex; align-items: center; justify-content: center;">
-                        {{ channel_icon('webhook', '1.25rem') }}
+                    <div style="width: 40px; height: 40px; border-radius: var(--radius-md); background: {{ kind.tint }}; display: flex; align-items: center; justify-content: center;">
+                        {{ channel_icon(kind.name, '1.25rem') }}
                     </div>
                     <div>
-                        <div style="font-weight: 600;">Webhook</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">Generic</div>
+                        <div style="font-weight: 600;">{{ guide.title }}</div>
+                        <div class="text-muted" style="font-size: 0.75rem;">{{ guide.subtitle }}</div>
                     </div>
                 </div>
                 <p class="text-muted" style="font-size: 0.8125rem; margin-bottom: var(--space-md); line-height: 1.5;">
-                    Sends JSON to any URL. Ideal for n8n, Make, Zapier or custom systems.
+                    {{ guide.about }}
                 </p>
-                <div style="font-size: 0.75rem; color: var(--color-text-light);">
-                    <div style="margin-bottom: 0.375rem;"><i class="bi bi-check2" style="color: var(--color-success);"></i> Standard JSON payload: query and errors</div>
-                    <div style="margin-bottom: 0.375rem;"><i class="bi bi-check2" style="color: var(--color-success);"></i> Custom headers</div>
-                    <div><i class="bi bi-check2" style="color: var(--color-success);"></i> POST or PUT</div>
-                </div>
-            </div>
-            
-            <!-- Telegram -->
-            <div style="padding: var(--space-lg); background: var(--color-bg); border-radius: var(--radius-lg); border: 1px solid var(--color-border-light);">
-                <div style="display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-md);">
-                    <div style="width: 40px; height: 40px; border-radius: var(--radius-md); background: #e3f2fd; display: flex; align-items: center; justify-content: center;">
-                        {{ channel_icon('telegram', '1.25rem') }}
+                <div style="font-size: 0.75rem; color: var(--color-text-light);{% if guide.numbered %} line-height: 1.7;{% endif %}">
+                    {% for point in guide.points %}
+                    <div{% if not loop.last or guide.link %} style="margin-bottom: 0.375rem;"{% endif %}>
+                        {% if guide.numbered %}<strong>{{ loop.index }}.</strong> {{ point|safe }}{% else %}<i class="bi bi-check2" style="color: var(--color-success);"></i> {{ point|safe }}{% endif %}
                     </div>
+                    {% endfor %}
+                    {% if guide.link %}
                     <div>
-                        <div style="font-weight: 600;">Telegram</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">Bot API</div>
-                    </div>
-                </div>
-                <p class="text-muted" style="font-size: 0.8125rem; margin-bottom: var(--space-md); line-height: 1.5;">
-                    Instant notifications through a Telegram bot. You need a bot token and a chat ID.
-                </p>
-                <div style="font-size: 0.75rem; color: var(--color-text-light); line-height: 1.7;">
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>1.</strong> Create a bot with
-                        <a href="https://t.me/BotFather" target="_blank" style="color: #0088cc;">@BotFather</a>
-                    </div>
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>2.</strong> Get the chat ID with
-                        <a href="https://t.me/userinfobot" target="_blank" style="color: #0088cc;">@userinfobot</a>
-                    </div>
-                    <div>
-                        <strong>3.</strong> Enter the token and chat ID here
-                    </div>
-                </div>
-            </div>
-            
-            <!-- Teams -->
-            <div style="padding: var(--space-lg); background: var(--color-bg); border-radius: var(--radius-lg); border: 1px solid var(--color-border-light);">
-                <div style="display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-md);">
-                    <div style="width: 40px; height: 40px; border-radius: var(--radius-md); background: #ede7f6; display: flex; align-items: center; justify-content: center;">
-                        {{ channel_icon('teams', '1.25rem') }}
-                    </div>
-                    <div>
-                        <div style="font-weight: 600;">Microsoft Teams</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">Workflows</div>
-                    </div>
-                </div>
-                <p class="text-muted" style="font-size: 0.8125rem; margin-bottom: var(--space-md); line-height: 1.5;">
-                    Messages in a Teams channel through a Workflows webhook. Office 365 connectors stopped working in May 2026.
-                </p>
-                <div style="font-size: 0.75rem; color: var(--color-text-light); line-height: 1.7;">
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>1.</strong> In Teams, open Workflows
-                    </div>
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>2.</strong> Template "Send webhook alerts to a channel", choose team and channel
-                    </div>
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>3.</strong> Save and copy the webhook URL
-                    </div>
-                    <div>
-                        <a href="https://support.microsoft.com/en-us/teams/apps-service/create-incoming-webhooks-with-workflows-for-microsoft-teams" 
-                           target="_blank" 
-                           style="color: #6264a7; text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem;">
-                            <i class="bi bi-box-arrow-up-right"></i> Microsoft guide
-                        </a>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Slack -->
-            <div style="padding: var(--space-lg); background: var(--color-bg); border-radius: var(--radius-lg); border: 1px solid var(--color-border-light);">
-                <div style="display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-md);">
-                    <div style="width: 40px; height: 40px; border-radius: var(--radius-md); background: #f4ede4; display: flex; align-items: center; justify-content: center;">
-                        {{ channel_icon('slack', '1.25rem') }}
-                    </div>
-                    <div>
-                        <div style="font-weight: 600;">Slack</div>
-                        <div class="text-muted" style="font-size: 0.75rem;">Incoming Webhooks</div>
-                    </div>
-                </div>
-                <p class="text-muted" style="font-size: 0.8125rem; margin-bottom: var(--space-md); line-height: 1.5;">
-                    Messages in a Slack channel through an Incoming Webhook. The values of the errors arrive as plain text.
-                </p>
-                <div style="font-size: 0.75rem; color: var(--color-text-light); line-height: 1.7;">
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>1.</strong> Create a Slack app and turn on Incoming Webhooks
-                    </div>
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>2.</strong> Add New Webhook to Workspace, choose the channel
-                    </div>
-                    <div style="margin-bottom: 0.375rem;">
-                        <strong>3.</strong> Copy the webhook URL
-                    </div>
-                    <div>
-                        <a href="https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks"
+                        <a href="{{ guide.link[1] }}"
                            target="_blank"
-                           style="color: #4a154b; text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem;">
-                            <i class="bi bi-box-arrow-up-right"></i> Slack guide
+                           style="color: {{ kind.color }}; text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem;">
+                            <i class="bi bi-box-arrow-up-right"></i> {{ guide.link[0] }}
                         </a>
                     </div>
+                    {% endif %}
                 </div>
             </div>
+            {% endfor %}
         </div>
     </div>
 </div>

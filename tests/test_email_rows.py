@@ -12,6 +12,7 @@ import pytest
 
 from models import EmailLog
 from tests.helpers import make_query
+from tests import edges
 
 
 def errors(count):
@@ -81,7 +82,7 @@ def test_by_default_a_hundred_rows_in_an_email_that_mail_programs_do_not_cut(app
 def sent_by_smtp(query, rows, email_type='new_errors'):
     """The email as the SMTP server gets it: (message, plain text, CSV attached or None, its file name)."""
     from email_service import email_service
-    with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+    with edges.smtp_ssl() as smtp_ssl:
         assert email_service.send_error_notification(query, rows, ['ID', 'MSG'], query.get_recipients_list(),
                                                      email_type)['success']
     message = email.message_from_string(smtp_ssl.return_value.sendmail.call_args.args[2])
@@ -141,14 +142,14 @@ class TestAttachment:
 
     def test_too_large_for_an_attachment(self, app):
         app.config['EMAIL_MAX_ROWS'] = 3
-        with patch('email_service.CSV_MAX_BYTES', 100):
+        with edges.csv_attachment_limit(100):
             message, text, data, _ = sent_by_smtp(make_query(email_recipients='ops@example.com'), errors(10))
         assert message.get_content_type() == 'multipart/alternative' and data is None
         assert '+ 7 more not listed here, too many for an attachment: the dashboard shows them all.' in text
         other = make_query(name='Other', email_recipients='ops@example.com')
         _, _, html = notify(other, errors(10))
         assert 'all 10 are in the attached file Other.csv' in html
-        with patch('email_service.CSV_MAX_BYTES', 100):
+        with edges.csv_attachment_limit(100):
             _, _, html = notify(other, errors(10))
         assert 'too many for an attachment' in html and 'attached file' not in html
 
@@ -167,7 +168,7 @@ class TestAttachment:
         def post(url, **kwargs):
             body = next(answers)
             return type('Answer', (), {'status_code': 200 if body else 202, 'json': lambda self: body or {}})()
-        with patch('email_service.requests.post', side_effect=post) as sent:
+        with edges.http_post(side_effect=post) as sent:
             assert email_service.send_error_notification(make_query(), errors(10), ['ID', 'MSG'],
                                                          ['ops@example.com'])['success']
         graph_mailer._token = None

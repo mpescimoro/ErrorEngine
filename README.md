@@ -2,7 +2,7 @@
 
 # ErrorEngine
 
-[![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%E2%80%933.13-blue?style=for-the-badge)](https://www.python.org/downloads/)
+[![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue?style=for-the-badge)](https://www.python.org/downloads/)
 [![Flask](https://img.shields.io/badge/flask-3.x-lightgrey?style=for-the-badge)](https://flask.palletsprojects.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
@@ -27,7 +27,7 @@ You write a query that returns the problems: ErrorEngine runs it on a schedule a
 
 ## Quick start
 
-**Requirements:** Python 3.11 to 3.13. IBM i also needs Java, see [IBM i driver](docs/ibmi-driver.md).
+**Requirements:** Python 3.11 to 3.14. IBM i also needs Java, see [IBM i driver](docs/ibmi-driver.md), and is not available on Python 3.14, where its JPype has no build.
 
 ```bash
 git clone https://github.com/mpescimoro/ErrorEngine.git

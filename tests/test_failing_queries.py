@@ -4,13 +4,13 @@ in a row and when they recover, health check and Settings.
 """
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from unittest.mock import patch
 
 import pytest
 
 from models import db, EmailLog
 from tests import helpers
 from tests.helpers import make_channel
+from tests import edges
 
 
 make_query = partial(helpers.make_query, name='Critical')
@@ -20,15 +20,15 @@ OK = {'success': True}
 
 def fail(query, message='ORA-12541: TNS:no listener'):
     from monitor_service import monitor_service
-    with patch('monitor_service.execute_query_source', side_effect=Exception(message)):
+    with edges.source(side_effect=Exception(message)):
         return monitor_service.check_query(query, force=True)
 
 
 def succeed(query):
     """A check that reads the source again."""
     from monitor_service import monitor_service
-    with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}])), \
-         patch('monitor_service.email_service.send_error_notification', return_value=OK):
+    with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}])), \
+         edges.emails(return_value=OK):
         return monitor_service.check_query(query, force=True)
 
 
@@ -36,7 +36,7 @@ class TestFailingSourceAlert:
 
     @pytest.fixture
     def alerts(self):
-        with patch('monitor_service.email_service.send_system_notification', return_value=OK) as send:
+        with edges.system_emails(return_value=OK) as send:
             yield send
 
     def test_alert_after_three_failures_only_once(self, app, alerts):
@@ -104,11 +104,10 @@ class TestFailingSourceAlert:
     def test_alert_not_sent_is_retried(self, app):
         app.config['MONITOR_FAILURE_THRESHOLD'] = 1
         query = make_query(email_recipients='ops@x.it')
-        with patch('monitor_service.email_service.send_system_notification',
-                   return_value={'success': False}) as send:
+        with edges.system_emails(return_value={'success': False}) as send:
             fail(query)
         assert send.call_count == 1 and query.failure_alerted_at is None
-        with patch('monitor_service.email_service.send_system_notification', return_value=OK) as send:
+        with edges.system_emails(return_value=OK) as send:
             fail(query)
         assert send.call_count == 1 and query.failure_alerted_at is not None
 
@@ -122,8 +121,7 @@ class TestFailingSourceAlert:
         app.config['MONITOR_FAILURE_THRESHOLD'] = 1
         channel = make_channel('Teams', 'teams')
         query = make_query(channels=[channel])
-        with patch('notification_service.notification_service.send_system_message',
-                   return_value={'total': 1, 'success': 1}) as message:
+        with edges.channel_system_message(return_value={'total': 1, 'success': 1}) as message:
             fail(query)
         assert message.call_args.args[1] == 'monitor_failed'
         assert query.failure_alerted_at is not None
@@ -132,8 +130,7 @@ class TestFailingSourceAlert:
         # Only channels, all failing: not delivered, so the next failure sends it again
         app.config['MONITOR_FAILURE_THRESHOLD'] = 1
         query = make_query(channels=[make_channel('Teams', 'teams')], email_recipients='')
-        with patch('notification_service.notification_service.send_system_message',
-                   return_value={'total': 1, 'success': 0}) as message:
+        with edges.channel_system_message(return_value={'total': 1, 'success': 0}) as message:
             fail(query)
             assert message.call_count == 1 and query.failure_alerted_at is None
             fail(query)
@@ -150,7 +147,7 @@ class TestFailingSourceAlert:
         """send_system_notification builds the email without the user templates and logs it."""
         from email_service import email_service
         query = make_query(email_recipients='ops@x.it')
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl, patch('email_service.smtplib.SMTP') as smtp:
+        with edges.smtp_ssl() as smtp_ssl, edges.smtp() as smtp:
             result = email_service.send_system_notification(
                 ['ops@x.it'], '[ErrorEngine] Query failing: Critical', 'Title <b>',
                 ['Last error: a < b'], query=query, email_type='monitor_failed')
@@ -169,7 +166,7 @@ class TestFailingSourceAlert:
     def test_health_503_with_scheduler_stopped(self, app, client):
         stopped = {'enabled': True, 'running': False, 'last_tick_at': None, 'in_flight': 0, 'waiting': 0,
                    'busy': False, 'max_workers': 4}
-        with patch('scheduler.get_scheduler_status', return_value=stopped):
+        with edges.scheduler_status(return_value=stopped):
             response = client.get('/api/health')
         assert response.status_code == 503
         assert response.get_json()['checks']['scheduler'] == 'stopped'
@@ -187,7 +184,7 @@ FIXED = datetime(2026, 11, 16, 9, 0, 20)   # UTC, 20 seconds into the minute
 
 def fail_at(query, now=FIXED):
     """A failed check at a fixed time (UTC)."""
-    with patch('monitor_service.get_utc_now', return_value=now):
+    with edges.check_time(return_value=now):
         return fail(query)
 
 
@@ -260,9 +257,9 @@ class TestRetriesSlowDown:
             tried.append(int((clock['now'] - start).total_seconds() // 60))
             raise ConnectionError('ORA-12170: TNS:Connect timeout occurred')
 
-        with patch('utils.datetime', Clock):
+        with edges.clock(Clock):
             make_query(check_interval_minutes=1440)
-            with patch('monitor_service.execute_query_source', side_effect=source):
+            with edges.source(side_effect=source):
                 for minute in range(70):
                     clock['now'] = start + timedelta(minutes=minute)
                     scheduler_pool.dispatch_due_queries(file_app)
@@ -276,8 +273,7 @@ def test_a_failing_check_from_the_scheduler_is_in_the_server_log(app, scheduler_
     query = make_query()
     for status, logged in (('error', True), ('success', False)):
         caplog.clear()
-        with patch('monitor_service.monitor_service.check_query',
-                   return_value={'status': status, 'error_message': 'ORA-12541'}), \
+        with edges.checks(return_value={'status': status, 'error_message': 'ORA-12541'}), \
                 caplog.at_level(logging.ERROR, logger='scheduler'):
             scheduler_pool._run_query(app, query.id)
         assert ('Scheduler: error in Critical - ORA-12541' in caplog.text) is logged, status

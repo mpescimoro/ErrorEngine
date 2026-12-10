@@ -238,7 +238,7 @@ class TestWrongKey:
             connection.execute_query('SELECT 1')
         assert 'saved in the query API cannot be read' in data_sources.test_query_source(query)['message']
         result = notification_service.send_to_channel(teams, query, [{'ID': 1}])
-        assert result['success'] is False and 'saved in the channel Teams cannot be read' in result['message']
+        assert result.success is False and 'saved in the channel Teams cannot be read' in result.message
 
     def test_the_forms_still_open(self, saved, client):
         connection, query, hook, bot, teams = saved

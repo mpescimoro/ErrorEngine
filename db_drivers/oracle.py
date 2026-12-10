@@ -1,13 +1,20 @@
 """Driver Oracle (thin mode)."""
-import oracledb
 from .base import DatabaseDriver
+from .reading import Reading
 
 
 class OracleDriver(DatabaseDriver):
     name = "oracle"
+    label = 'Oracle'
     default_port = 1521
+    database_label = 'Service Name'
+    database_help = 'The Oracle service name (e.g. X3V11, ORCL)'
+    library = 'oracledb'
+    package = 'oracledb'
+    reading = Reading(q_quotes=True)
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
+        import oracledb
         dsn = f"{host}:{port}/{database}"
         params = dict(user=username, password=password, dsn=dsn)
         if self.connect_timeout:
@@ -21,6 +28,7 @@ class OracleDriver(DatabaseDriver):
         return connection
 
     def execute_query(self, connection, sql: str) -> tuple:
+        import oracledb
         cursor = connection.cursor()
         try:
             cursor.execute(sql)

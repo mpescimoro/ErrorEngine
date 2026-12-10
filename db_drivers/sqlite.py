@@ -3,11 +3,19 @@ import sqlite3
 import os
 import time
 from .base import DatabaseDriver
+from .reading import Reading
 
 
 class SQLiteDriver(DatabaseDriver):
     name = "sqlite"
-    default_port = None  # No port
+    label = 'SQLite'
+    network = False
+    credentials = False
+    database_label = 'File path'
+    database_help = 'Full path of the SQLite file (e.g. /path/to/database.db)'
+    library = 'sqlite3'
+    # [name] ends at the first ], with no way to put one inside
+    reading = Reading(backticks=True, brackets='plain', reads=('SELECT', 'WITH', 'VALUES'))
 
     def open(self, host: str, port: int, database: str, username: str, password: str):
         # Local file: no network wait to bound, and a SQLite connection

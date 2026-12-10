@@ -13,7 +13,7 @@ ErrorEngine uses JT400 through JPype, a bridge between Python and Java: it is th
 ## Requirements
 
 1. **Java 8 or later**, with `JAVA_HOME` set
-2. **JPype1 1.5.1**: installed by `requirements.txt` (newer versions have compatibility issues)
+2. **JPype1 1.5.1**: installed by `requirements.txt` (newer versions have compatibility issues). It has no build for Python 3.14: there, use Python 3.13 or earlier for IBM i
 3. **jt400.jar** in the `lib/` folder
 
 ## Setup

@@ -3,13 +3,13 @@ Run now and Test in the background: the request answers at once with a job, the 
 GET /api/jobs/<job>, in a thread of their own (on a database file, as in production).
 """
 import threading
-from unittest.mock import patch
 
 import pytest
 
 import jobs
 from models import db
 from tests.helpers import job_result, make_query
+from tests import edges
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def test_run_now_answers_before_the_check_ends(threaded):
         return {'status': 'success', 'rows_returned': 0, 'new_errors': 0, 'query': checked.name,
                 'thread': threading.current_thread().name}
 
-    with patch('routes.api.monitor_service.check_query', side_effect=slow_check):
+    with edges.checks(side_effect=slow_check):
         response = client.post(f'/api/queries/{query.id}/run')
         assert response.status_code == 202 and started.wait(10)
         job = response.get_json()['job']
@@ -54,8 +54,8 @@ def test_a_second_run_while_one_goes_on_gets_the_same_job(threaded):
         assert release.wait(10)
         return {'status': 'success'}
 
-    with patch('routes.api.monitor_service.check_query', side_effect=slow_check), \
-            patch('routes.api.test_query_source', return_value={'success': True}):
+    with edges.checks(side_effect=slow_check), \
+            edges.source_test(return_value={'success': True}):
         first = client.post(f'/api/queries/{query.id}/run')
         assert started.wait(10)
         again = client.post(f'/api/queries/{query.id}/run')
@@ -71,7 +71,7 @@ def test_a_second_run_while_one_goes_on_gets_the_same_job(threaded):
 def test_a_job_that_breaks_says_why(threaded):
     client = threaded.test_client()
     query = make_query()
-    with patch('routes.api.monitor_service.check_query', side_effect=RuntimeError('source gone')):
+    with edges.checks(side_effect=RuntimeError('source gone')):
         job = client.post(f'/api/queries/{query.id}/run').get_json()['job']
         for _ in range(500):
             answer = client.get(f'/api/jobs/{job}').get_json()
@@ -97,7 +97,7 @@ def test_unknown_and_forgotten_jobs(threaded, monkeypatch):
     assert response.status_code == 404
     assert 'unknown, or finished more than 10 minutes ago' in response.get_json()['message']
     query = make_query()
-    with patch('routes.api.monitor_service.check_query', return_value={'status': 'success'}):
+    with edges.checks(return_value={'status': 'success'}):
         first = client.post(f'/api/queries/{query.id}/run')
         job_result(client, first)
         # Another job started after the wait: the first one, finished, is forgotten
@@ -113,7 +113,7 @@ def test_scripts_with_the_token_read_the_job(threaded):
     client = threaded.test_client()
     query = make_query()
     auth = {'Authorization': f"Bearer {'t' * 40}"}
-    with patch('routes.api.monitor_service.check_query', return_value={'status': 'success'}):
+    with edges.checks(return_value={'status': 'success'}):
         response = client.post(f'/api/queries/{query.id}/run', headers=auth)
         assert response.status_code == 202
         job = response.get_json()['job']

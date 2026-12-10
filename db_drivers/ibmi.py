@@ -9,6 +9,7 @@ import os
 import logging
 import threading
 from .base import DatabaseDriver
+from .reading import DB2
 from datetime import datetime
 from decimal import Decimal
 
@@ -74,18 +75,25 @@ class IBMiDriver(DatabaseDriver):
     """IBM i (AS/400) driver via JT400 JDBC."""
     
     name = "ibmi"
-    default_port = 446
+    label = 'IBM i (AS/400)'
     autocommit = True    # as JT400 opens the connection: each statement is saved as it runs
+    # JT400 connects to the host servers of IBM i on their own ports: a port typed in the form would not be used
+    port_field = False
+    library = 'jpype'
+    package = 'JPype1'
+    semicolon_free = ('host', 'database', 'username')
+    reading = DB2
 
     def open(self, host: str, port: int, database: str, username: str, password: str):
         # The JVM starts in the calling thread: the connection thread, which can
-        # hang on a silent host, attaches as a daemon and does not keep the process alive
+        # hang on a silent host, attaches as a daemon and does not keep the process alive.
+        # A ; is refused first: without the jar the JVM would fail and hide the reason
+        self.check_fields(host, database, username)
         _ensure_jvm()
         return super().open(host, port, database, username, password)
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
         """Connection via JT400 JDBC."""
-        self.check_fields(host, database, username)
         _ensure_jvm()
         _attach_as_daemon()
         
@@ -177,18 +185,12 @@ class IBMiDriver(DatabaseDriver):
         """Closes the connection."""
         connection.close()
 
-    def test_connection(self, host: str, port: int, database: str, username: str, password: str) -> dict:
-        """Connection test."""
+    def probe(self, connection):
+        """SELECT 1 FROM SYSIBM.SYSDUMMY1: the test proves that a query goes through, not only the sign-on."""
+        stmt = connection.createStatement()
         try:
-            conn = self.open(host, port, database, username, password)
-            
-            stmt = conn.createStatement()
             rs = stmt.executeQuery("SELECT 1 FROM SYSIBM.SYSDUMMY1")
             rs.next()
             rs.close()
+        finally:
             stmt.close()
-            
-            self.close(conn)
-            return {'status': 'ok', 'message': 'Connection successful'}
-        except Exception as e:
-            return {'status': 'error', 'message': str(e)}

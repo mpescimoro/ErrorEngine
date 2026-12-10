@@ -5,12 +5,12 @@ keep their local times; after the last slot of a day the next run is the first o
 run minute by minute, as it does, with the local time it gets from the clock.
 """
 from datetime import datetime, time, timedelta, timezone
-from unittest.mock import patch
 
 import pytest
 
 from models import MonitoredQuery
 from tests.helpers import make_query
+from tests import edges
 from utils import utc_to_local
 
 
@@ -105,7 +105,7 @@ def test_the_countdown_in_the_hour_that_comes_twice(app, client):
             return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
 
     make_query(check_interval_minutes=15, last_check_at=datetime(2026, 10, 25, 0, 45))
-    with patch('utils.datetime', Clock):
+    with edges.clock(Clock):
         assert client.get('/api/scheduler/next').get_json()['seconds_remaining'] == 600
 
 

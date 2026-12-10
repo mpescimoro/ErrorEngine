@@ -5,21 +5,30 @@ import sys
 import site
 from decimal import Decimal, InvalidOperation
 
-# Adds clidriver/bin to the DLL path before importing ibm_db
-# pip install ibm_db downloads the clidriver into site-packages
-# Ugly code for an ugly problem.
-if sys.platform == 'win32':
-    for sp in site.getsitepackages() + [site.getusersitepackages()]:
-        clidriver_bin = os.path.join(sp, 'clidriver', 'bin')
-        if os.path.isdir(clidriver_bin):
-            os.add_dll_directory(clidriver_bin)
-            os.environ['PATH'] = clidriver_bin + ';' + os.environ.get('PATH', '')
-            break
-
-import ibm_db
 from .base import DatabaseDriver
+from .reading import DB2
 
 logger = logging.getLogger(__name__)
+
+# Imported at the first connection, so the driver is known also where ibm_db is not installed
+ibm_db = None
+
+
+def _ibm_db():
+    global ibm_db
+    if ibm_db is None:
+        if sys.platform == 'win32':
+            # The DLLs of ibm_db are in the clidriver that pip downloads into site-packages: Windows looks there
+            # only when told, before the import. Ugly code for an ugly problem
+            for sp in site.getsitepackages() + [site.getusersitepackages()]:
+                clidriver_bin = os.path.join(sp, 'clidriver', 'bin')
+                if os.path.isdir(clidriver_bin):
+                    os.add_dll_directory(clidriver_bin)
+                    os.environ['PATH'] = clidriver_bin + ';' + os.environ.get('PATH', '')
+                    break
+        import ibm_db as library
+        ibm_db = library
+    return ibm_db
 
 
 def _number(value):
@@ -32,12 +41,17 @@ def _number(value):
 
 class AS400Driver(DatabaseDriver):
     name = "as400"
+    label = 'AS/400 (DB2)'
     default_port = 446   # DRDA on IBM i
     autocommit = True    # as ibm_db opens the connection: each statement is saved as it runs
+    library = 'ibm_db'
+    package = 'ibm_db'
+    semicolon_free = ('host', 'database', 'username')
+    reading = DB2
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
         """Creates and returns an ibm_db connection."""
-        self.check_fields(host, database, username)
+        ibm_db = _ibm_db()
         conn_str = (
             f"DATABASE={database};"
             f"HOSTNAME={host};"
@@ -56,6 +70,7 @@ class AS400Driver(DatabaseDriver):
 
     def execute_query(self, connection, sql: str) -> tuple:
         """Runs a query and returns (columns, rows) as a list of dictionaries."""
+        ibm_db = _ibm_db()
         if self.query_timeout:
             stmt = ibm_db.prepare(connection, sql)
             if not stmt:
@@ -96,13 +111,4 @@ class AS400Driver(DatabaseDriver):
 
     def close(self, connection):
         """Closes the ibm_db connection."""
-        ibm_db.close(connection)
-
-    def test_connection(self, host: str, port: int, database: str, username: str, password: str) -> dict:
-        """Override to use ibm_db.close correctly."""
-        try:
-            conn = self.open(host, port, database, username, password)
-            self.close(conn)
-            return {'status': 'ok', 'message': 'Connection successful'}
-        except Exception as e:
-            return {'status': 'error', 'message': str(e)}
+        _ibm_db().close(connection)

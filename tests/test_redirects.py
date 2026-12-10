@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from data_sources import HttpDataSource
+from data_sources import HttpSource
 from models import db, MonitoredQuery, NotificationChannel
 from notification_service import notification_service
 
@@ -56,7 +56,7 @@ def servers(monkeypatch):
 def test_an_http_source_does_not_follow_a_redirect(app, servers):
     saved, target, received = servers
     with pytest.raises(RuntimeError, match=f'HTTP 307: the server redirects to {target}. Put that address in the URL'):
-        HttpDataSource().execute({'url': saved + '/errors', 'auth_type': 'api_key', 'auth_token': 'K-1',
+        HttpSource().execute({'url': saved + '/errors', 'auth_type': 'api_key', 'auth_token': 'K-1',
                                   'headers': {'X-Key': 'H-1'}})
     assert received == []
 
@@ -69,6 +69,6 @@ def test_a_webhook_does_not_follow_a_redirect(app, servers):
     db.session.add_all([query, channel])
     db.session.commit()
     result = notification_service.send_to_channel(channel, query, [{'ID': 1}])
-    assert result['success'] is False and result['permanent'] is True
-    assert f'the webhook redirects to {target}. Put that address in the channel' in result['message']
+    assert result.success is False and result.permanent is True
+    assert f'the webhook redirects to {target}. Put that address in the channel' in result.message
     assert received == []

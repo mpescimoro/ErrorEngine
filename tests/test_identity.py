@@ -7,7 +7,6 @@ import hashlib
 import sqlite3
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event
@@ -16,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from models import db, DatabaseConnection, ErrorRecord
 from tests.helpers import make_query, read
+from tests import edges
 from utils import get_utc_now
 
 
@@ -106,7 +106,7 @@ class TestColumnsWithTheSameName:
     def test_refused_by_ibm_db_too(self):
         pytest.importorskip('ibm_db')
         from db_drivers.as400 import AS400Driver
-        with patch('db_drivers.as400.ibm_db') as ibm_db:
+        with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
             ibm_db.num_fields.return_value = 2
             ibm_db.field_name.side_effect = lambda statement, i: 'ID'
@@ -154,7 +154,7 @@ class TestOneFormForEveryDriver:
         pytest.importorskip('ibm_db')
         from db_drivers.as400 import AS400Driver
         types = {'AMOUNT': 'decimal', 'RATE': 'real', 'CODE': 'string', 'COMMA': 'decimal'}
-        with patch('db_drivers.as400.ibm_db') as ibm_db:
+        with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
             ibm_db.num_fields.return_value = len(types)
             ibm_db.field_name.side_effect = lambda statement, i: list(types)[i]
@@ -247,8 +247,7 @@ def sqlite_source(tmp_path, rows):
 
 def run_check(query):
     from monitor_service import monitor_service
-    with patch('monitor_service.email_service.send_error_notification',
-               return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
+    with edges.emails(return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
         return monitor_service.check_query(query, force=True), send
 
 
@@ -350,7 +349,7 @@ class TestOneActiveErrorPerIdentity:
                                         error_data=new[0].error_data))
         event.listen(Session, 'before_flush', the_other_check_saved_it_first)
         try:
-            with patch('monitor_service.execute_query_source', return_value=read(['ID'], [{'ID': '1'}])):
+            with edges.source(return_value=read(['ID'], [{'ID': '1'}])):
                 from monitor_service import monitor_service
                 result = monitor_service.check_query(query, force=True)
         finally:

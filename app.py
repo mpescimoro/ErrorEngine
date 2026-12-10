@@ -50,6 +50,9 @@ def create_app(config_name=None):
     # Jinja2 filter: UTC to the configured local time, as in the emails
     from utils import format_local
     app.add_template_filter(format_local, 'localtime')
+    # The types of channel, as each declares itself: their icons in any page, their fields in the channel form
+    from channels import CHANNEL_TYPES
+    app.jinja_env.globals['channel_types'] = CHANNEL_TYPES
 
     from email_service import email_service
     email_service.init_app(app)

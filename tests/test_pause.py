@@ -4,7 +4,6 @@ checks go on and nothing is sent, neither the notifications of the errors found 
 reminders, nor the alerts about the sources; at the end the errors still open are sent, not those notified before.
 """
 from datetime import timedelta
-from unittest.mock import patch
 
 import pytest
 
@@ -13,6 +12,7 @@ from monitor_service import monitor_service
 from notification_pause import paused_until, pause_notifications
 from scheduler import queries_with_due_retries
 from tests.helpers import make_query, read
+from tests import edges
 from utils import get_utc_now
 
 OK = {'success': True, 'recipients': ['ops@example.com']}
@@ -20,8 +20,8 @@ OK = {'success': True, 'recipients': ['ops@example.com']}
 
 def check(query, rows):
     """A check that reads these rows; the email mock, to see what was sent."""
-    with patch('monitor_service.execute_query_source', return_value=read(['ID'], rows)), \
-            patch('monitor_service.email_service.send_error_notification', return_value=OK) as send:
+    with edges.source(return_value=read(['ID'], rows)), \
+            edges.emails(return_value=OK) as send:
         return monitor_service.check_query(query, force=True), send
 
 
@@ -95,8 +95,8 @@ class TestWhileItLasts:
     def test_no_alerts_about_the_sources(self, app):
         query = make_query(email_recipients='ops@example.com')
         pause_notifications(60)
-        with patch('monitor_service.execute_query_source', side_effect=Exception('ORA-12541')), \
-                patch('monitor_service.email_service.send_system_notification', return_value=OK) as alert:
+        with edges.source(side_effect=Exception('ORA-12541')), \
+                edges.system_emails(return_value=OK) as alert:
             for _ in range(3):
                 query.failure_retry_at = None
                 monitor_service.check_query(query, force=True)
@@ -110,8 +110,8 @@ class TestWhileItLasts:
         """Failing and alerted before the pause, working again during it: the last alert must not stay "failing"."""
         app.config['MONITOR_FAILURE_THRESHOLD'] = 1
         query = make_query(email_recipients='ops@example.com')
-        with patch('monitor_service.email_service.send_system_notification', return_value=OK) as alert:
-            with patch('monitor_service.execute_query_source', side_effect=Exception('ORA-12541')):
+        with edges.system_emails(return_value=OK) as alert:
+            with edges.source(side_effect=Exception('ORA-12541')):
                 monitor_service.check_query(query, force=True)
             assert alert.call_count == 1 and 'failing' in alert.call_args.args[1]
             pause_notifications(60)
@@ -142,7 +142,7 @@ class TestAtTheEnd:
         check(query, [{'ID': 'before'}, {'ID': 'during'}])   # 'gone' resolved during the pause
         time_passes(61)
         assert queries_with_due_retries() == [query.id]
-        with patch('monitor_service.email_service.send_error_notification', return_value=OK) as send:
+        with edges.emails(return_value=OK) as send:
             monitor_service.deliver_pending(query)
         sent = [row for call in send.call_args_list for row in call.kwargs['errors']]
         assert sent == [{'ID': 'during'}]
@@ -169,6 +169,6 @@ class TestAtTheEnd:
         check(query, [{'ID': '1'}])
         client.delete('/api/notifications/pause')
         assert queries_with_due_retries() == [query.id]
-        with patch('monitor_service.email_service.send_error_notification', return_value=OK) as send:
+        with edges.emails(return_value=OK) as send:
             monitor_service.deliver_pending(query)
         assert send.call_count == 1 and errors_of(query)[0].held_until is None

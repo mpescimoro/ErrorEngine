@@ -307,8 +307,17 @@ class GraphMailer:
             self._expires_at = time.monotonic() + max(int(data.get('expires_in') or 3600) - 300, 60)
             return self._token
 
-    def send(self, config, sender: str, recipients: list, subject: str, html: str, attachment=None):
-        """Sends one email, with attachment (name, bytes) if any; raises EmailUnavailable when none can go out now."""
+    @staticmethod
+    def status(config, sender: str) -> dict:
+        return {'method': 'Microsoft 365 (Graph)', 'server': 'graph.microsoft.com', 'security': 'HTTPS',
+                'login': 'app ' + config['M365_CLIENT_ID'], 'sender': sender}
+
+    def send(self, config, sender: str, recipients: list, subject: str, html: str, text: str = None,
+             attachment=None) -> dict:
+        """
+        Sends one email in HTML, with attachment (name, bytes) if any; raises EmailUnavailable when none can go
+        out now. Refuses no address here: Microsoft 365 says it later, in an email to the sender.
+        """
         timeout = config['MAIL_TIMEOUT_SECONDS']
         credentials = (config['M365_TENANT_ID'], config['M365_CLIENT_ID'], config['M365_CLIENT_SECRET'], timeout)
         payload = {'message': {
@@ -329,7 +338,7 @@ class GraphMailer:
             except requests.RequestException as e:
                 raise EmailUnavailable(f"Microsoft 365: {redact_secrets(str(e))}") from e
             if response.status_code == 202:
-                return
+                return {}
             if response.status_code != 401:
                 break
             # 401: token expired or revoked, one more try with a new one
@@ -346,7 +355,139 @@ class GraphMailer:
         raise EmailUnavailable(f"Microsoft 365: {detail}")
 
 
+class SmtpMailer:
+    """
+    An SMTP server. Inside a batch the emails of a check share one connection, opened at the first one; elsewhere
+    each email has its own.
+    """
+
+    @staticmethod
+    def status(config, sender: str) -> dict:
+        security = (config.get('MAIL_SECURITY') or 'starttls').lower()
+        return {'method': 'SMTP', 'server': f"{config['MAIL_SERVER']}:{config['MAIL_PORT']}",
+                'security': SECURITY_LABELS.get(security, security),
+                'login': config.get('MAIL_USERNAME') or 'none (relay)', 'sender': sender}
+
+    def send(self, config, sender: str, recipients: list, subject: str, html: str, text: str = None,
+             attachment=None) -> dict:
+        """
+        Sends one email, with the text beside the HTML and the attachment (name, bytes) if any. Raises
+        EmailUnavailable (nothing can go out now) or RecipientsRefused (every address refused); returns the
+        addresses the server refused while it took the others: {address: reason}.
+        """
+        message = self._message(sender, recipients, subject, html, text, attachment)
+        if not getattr(_batch, 'active', False):
+            # A single email: its own connection, always closed, even on errors
+            server = self.connect(config)
+            try:
+                return self._sendmail(server, sender, recipients, message)
+            finally:
+                self.close(server)
+
+        if _batch.server is None:
+            _batch.server = self.connect(config)
+        try:
+            return self._sendmail(_batch.server, sender, recipients, message)
+        except Exception:
+            # The connection may be broken: the next email of the check opens a new one
+            server, _batch.server = _batch.server, None
+            self.close(server)
+            raise
+
+    @staticmethod
+    def _message(sender: str, recipients: list, subject: str, html: str, text: str = None, attachment=None):
+        body = MIMEMultipart('alternative')
+        if text:
+            body.attach(MIMEText(text, 'plain'))
+        body.attach(MIMEText(html, 'html'))
+        message = body
+        if attachment:
+            message = MIMEMultipart('mixed')
+            message.attach(body)
+            csv_part = MIMEBase('text', 'csv', charset='utf-8')
+            csv_part.set_payload(attachment[1])
+            encoders.encode_base64(csv_part)
+            csv_part.add_header('Content-Disposition', 'attachment', filename=attachment[0])
+            message.attach(csv_part)
+        message['Subject'] = subject
+        message['From'] = sender
+        message['To'] = ', '.join(recipients)
+        # Not every server adds them, and spam filters count emails without them against the sender
+        message['Date'] = formatdate(localtime=True)
+        message['Message-ID'] = make_msgid(domain=parseaddr(sender)[1].rpartition('@')[2] or None)
+        return message
+
+    @staticmethod
+    def _tls_context(config):
+        """
+        TLS that checks the server certificate and name (smtplib does not do it by
+        itself). MAIL_CA_FILE: the CA, or the certificate, of an internal SMTP server.
+        """
+        ca_file = config.get('MAIL_CA_FILE') or None
+        context = ssl.create_default_context(cafile=ca_file)
+        if ca_file:
+            # Python 3.13's strict RFC 5280 checks refuse many internal CAs ("Missing Authority
+            # Key Identifier"): this CA is trusted as it is, chain and name are still checked
+            context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        return context
+
+    def connect(self, config):
+        """
+        Connects to the SMTP server (with a timeout: a server that does not answer does
+        not block the checks) and signs in when MAIL_USERNAME is set.
+        """
+        timeout = config['MAIL_TIMEOUT_SECONDS']
+        security = (config.get('MAIL_SECURITY') or 'starttls').lower()
+        username = config.get('MAIL_USERNAME') or ''
+        server = None
+        try:
+            if security not in SECURITY_LABELS:
+                raise ValueError(f"MAIL_SECURITY must be starttls, ssl or none, not '{security}'")
+            if security == 'none' and username:
+                raise ValueError("MAIL_SECURITY=none would send the password unencrypted: use starttls "
+                                 "or ssl, or leave MAIL_USERNAME empty for a relay without login")
+            if security == 'ssl':
+                server = smtplib.SMTP_SSL(config['MAIL_SERVER'], config['MAIL_PORT'], timeout=timeout,
+                                          context=self._tls_context(config))
+            else:
+                server = smtplib.SMTP(config['MAIL_SERVER'], config['MAIL_PORT'], timeout=timeout)
+                if security == 'starttls':
+                    try:
+                        server.starttls(context=self._tls_context(config))
+                    except smtplib.SMTPNotSupportedError:
+                        raise ValueError("The server does not support STARTTLS: MAIL_SECURITY=ssl if it "
+                                         "uses SSL (usually port 465), or MAIL_SECURITY=none for a relay "
+                                         "without encryption, only without login") from None
+            if username:
+                server.login(username, config.get('MAIL_PASSWORD') or '')
+            return server
+        except Exception as e:
+            if server is not None:
+                server.close()
+            # Whoever sends the email reports the error, with the rest of its outcome
+            logger.debug(f"SMTP connection error: {e}")
+            raise EmailUnavailable(str(e)) from e
+
+    @staticmethod
+    def _sendmail(server, sender: str, recipients: list, message) -> dict:
+        """sendmail, with the refused addresses in words: returned when some got it, raised when none did."""
+        try:
+            return refusals(server.sendmail(sender, recipients, message.as_string()))
+        except smtplib.SMTPRecipientsRefused as e:
+            raise RecipientsRefused(refusals(e.recipients)) from None
+
+    @staticmethod
+    def close(server):
+        try:
+            server.quit()
+        except Exception:
+            server.close()
+
+
 graph_mailer = GraphMailer()
+smtp_mailer = SmtpMailer()
+# The mailer of each method that _method_for chooses
+MAILERS = {'microsoft365': graph_mailer, 'smtp': smtp_mailer}
 
 
 class EmailService:
@@ -387,135 +528,28 @@ class EmailService:
         cfg = current_app.config
         return cfg.get('MAIL_DEFAULT_SENDER') or cfg.get('MAIL_USERNAME') or ''
 
+    def mailer(self):
+        """The mailer of the configured method; None when email is off."""
+        return MAILERS.get(self.method())
+
     def status(self):
         """How emails go out, for the Settings page (never passwords or secrets); None when off."""
-        cfg = current_app.config
-        method = self.method()
-        if method == 'microsoft365':
-            return {'method': 'Microsoft 365 (Graph)', 'server': 'graph.microsoft.com',
-                    'security': 'HTTPS', 'login': 'app ' + cfg['M365_CLIENT_ID'], 'sender': self.sender()}
-        if method == 'smtp':
-            security = (cfg.get('MAIL_SECURITY') or 'starttls').lower()
-            return {'method': 'SMTP', 'server': f"{cfg['MAIL_SERVER']}:{cfg['MAIL_PORT']}",
-                    'security': SECURITY_LABELS.get(security, security),
-                    'login': cfg.get('MAIL_USERNAME') or 'none (relay)', 'sender': self.sender()}
-        return None
-
-    @staticmethod
-    def _tls_context():
-        """
-        TLS that checks the server certificate and name (smtplib does not do it by
-        itself). MAIL_CA_FILE: the CA, or the certificate, of an internal SMTP server.
-        """
-        ca_file = current_app.config.get('MAIL_CA_FILE') or None
-        context = ssl.create_default_context(cafile=ca_file)
-        if ca_file:
-            # Python 3.13's strict RFC 5280 checks refuse many internal CAs ("Missing Authority
-            # Key Identifier"): this CA is trusted as it is, chain and name are still checked
-            context.verify_flags &= ~ssl.VERIFY_X509_STRICT
-        return context
-
-    def _get_smtp_connection(self):
-        """
-        Connects to the SMTP server (with a timeout: a server that does not answer does
-        not block the checks) and signs in when MAIL_USERNAME is set.
-        """
-        cfg = current_app.config
-        timeout = cfg['MAIL_TIMEOUT_SECONDS']
-        security = (cfg.get('MAIL_SECURITY') or 'starttls').lower()
-        username = cfg.get('MAIL_USERNAME') or ''
-        server = None
-        try:
-            if security not in SECURITY_LABELS:
-                raise ValueError(f"MAIL_SECURITY must be starttls, ssl or none, not '{security}'")
-            if security == 'none' and username:
-                raise ValueError("MAIL_SECURITY=none would send the password unencrypted: use starttls "
-                                 "or ssl, or leave MAIL_USERNAME empty for a relay without login")
-            if security == 'ssl':
-                server = smtplib.SMTP_SSL(cfg['MAIL_SERVER'], cfg['MAIL_PORT'], timeout=timeout,
-                                          context=self._tls_context())
-            else:
-                server = smtplib.SMTP(cfg['MAIL_SERVER'], cfg['MAIL_PORT'], timeout=timeout)
-                if security == 'starttls':
-                    try:
-                        server.starttls(context=self._tls_context())
-                    except smtplib.SMTPNotSupportedError:
-                        raise ValueError("The server does not support STARTTLS: MAIL_SECURITY=ssl if it "
-                                         "uses SSL (usually port 465), or MAIL_SECURITY=none for a relay "
-                                         "without encryption, only without login") from None
-            if username:
-                server.login(username, cfg.get('MAIL_PASSWORD') or '')
-            return server
-        except Exception as e:
-            if server is not None:
-                server.close()
-            # Whoever sends the email reports the error, with the rest of its outcome
-            logger.debug(f"SMTP connection error: {e}")
-            raise EmailUnavailable(str(e)) from e
+        mailer = self.mailer()
+        return mailer.status(current_app.config, self.sender()) if mailer else None
 
     def _deliver(self, recipients: list, subject: str, html: str, text: str = None, attachment=None) -> dict:
         """
         Sends one email with the configured method, with attachment (name, bytes) if any. Raises EmailOff,
         EmailUnavailable (nothing can go out now), RecipientsRefused (every address refused) or another error
-        for this email only. Returns the addresses the SMTP server refused while it took the others:
-        {address: reason}. Microsoft 365 does not say it here: its refusals come back later as
-        emails to the sender.
+        for this email only. Returns the addresses refused while the others got it: {address: reason}.
         """
-        method = self.method()
-        if method is None:
+        mailer = self.mailer()
+        if mailer is None:
             raise EmailOff(EMAIL_OFF_MESSAGE)
         sender = self.sender()
         if not sender:
             raise EmailUnavailable('MAIL_DEFAULT_SENDER is missing: the address the emails are sent from')
-        if method == 'microsoft365':
-            graph_mailer.send(current_app.config, sender, recipients, subject, html, attachment)
-            return {}
-
-        body = MIMEMultipart('alternative')
-        if text:
-            body.attach(MIMEText(text, 'plain'))
-        body.attach(MIMEText(html, 'html'))
-        message = body
-        if attachment:
-            message = MIMEMultipart('mixed')
-            message.attach(body)
-            csv_part = MIMEBase('text', 'csv', charset='utf-8')
-            csv_part.set_payload(attachment[1])
-            encoders.encode_base64(csv_part)
-            csv_part.add_header('Content-Disposition', 'attachment', filename=attachment[0])
-            message.attach(csv_part)
-        message['Subject'] = subject
-        message['From'] = sender
-        message['To'] = ', '.join(recipients)
-        # Not every server adds them, and spam filters count emails without them against the sender
-        message['Date'] = formatdate(localtime=True)
-        message['Message-ID'] = make_msgid(domain=parseaddr(sender)[1].rpartition('@')[2] or None)
-
-        if not getattr(_batch, 'active', False):
-            # A single email: its own connection, always closed, even on errors
-            server = self._get_smtp_connection()
-            try:
-                return self._sendmail(server, sender, recipients, message)
-            finally:
-                self._close(server)
-
-        if _batch.server is None:
-            _batch.server = self._get_smtp_connection()
-        try:
-            return self._sendmail(_batch.server, sender, recipients, message)
-        except Exception:
-            # The connection may be broken: the next email of the check opens a new one
-            server, _batch.server = _batch.server, None
-            self._close(server)
-            raise
-
-    @staticmethod
-    def _sendmail(server, sender: str, recipients: list, message) -> dict:
-        """sendmail, with the refused addresses in words: returned when some got it, raised when none did."""
-        try:
-            return refusals(server.sendmail(sender, recipients, message.as_string()))
-        except smtplib.SMTPRecipientsRefused as e:
-            raise RecipientsRefused(refusals(e.recipients)) from None
+        return mailer.send(current_app.config, sender, recipients, subject, html, text, attachment)
 
     @contextmanager
     def batch(self):
@@ -532,14 +566,8 @@ class EmailService:
         finally:
             server, _batch.server, _batch.active = _batch.server, None, False
             if server is not None:
-                self._close(server)
+                smtp_mailer.close(server)
 
-    @staticmethod
-    def _close(server):
-        try:
-            server.quit()
-        except Exception:
-            server.close()
     
     def render_notification(self, query, errors: list, columns: list, email_type: str = 'new_errors',
                             strict: bool = False) -> tuple:

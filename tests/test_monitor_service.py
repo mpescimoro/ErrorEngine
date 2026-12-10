@@ -8,6 +8,7 @@ from unittest.mock import patch
 from models import db, ErrorRecord, QueryLog, DatabaseConnection
 from monitor_service import monitor_service
 from tests.helpers import make_query, read
+from tests import edges
 from utils import get_utc_now
 
 ROWS = [{'ID': '001', 'CODE': 'ERR001'}, {'ID': '002', 'CODE': 'ERR002'}]
@@ -15,8 +16,8 @@ ROWS = [{'ID': '001', 'CODE': 'ERR001'}, {'ID': '002', 'CODE': 'ERR002'}]
 
 def check(query, rows, columns=('ID', 'CODE'), force=True):
     """The result of a check that reads these rows; the source mock, to see if it was called."""
-    with patch('monitor_service.execute_query_source', return_value=read(columns, rows)) as source, \
-            patch('monitor_service.email_service.send_error_notification', return_value={'success': True}):
+    with edges.source(return_value=read(columns, rows)) as source, \
+            edges.emails(return_value={'success': True}):
         return monitor_service.check_query(query, force=force), source
 
 
@@ -48,7 +49,7 @@ def test_the_time_window_unless_forced(app, sample_query):
 
 
 def test_a_source_that_fails(app, sample_query):
-    with patch('monitor_service.execute_query_source', side_effect=Exception('Connection refused')):
+    with edges.source(side_effect=Exception('Connection refused')):
         result = monitor_service.check_query(sample_query, force=True)
     assert result['status'] == 'error' and 'Connection refused' in result['error_message']
 
@@ -159,9 +160,8 @@ class TestTheDataOfAnActiveError:
     @staticmethod
     def check(query, rows, columns=('ID', 'STATUS')):
         """The result of a check that reads these rows; the email mock, to see what was sent."""
-        with patch('monitor_service.execute_query_source', return_value=read(columns, rows)), \
-                patch('monitor_service.email_service.send_error_notification',
-                      return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
+        with edges.source(return_value=read(columns, rows)), \
+                edges.emails(return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
             return monitor_service.check_query(query, force=True), send
 
     @staticmethod

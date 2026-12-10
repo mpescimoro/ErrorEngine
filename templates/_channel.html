@@ -1,17 +1,17 @@
-{# The icon, the color and the short name of each type of channel: the only place that says them #}
-{% set LOOKS = {
-    'webhook': {'icon': 'bi-globe', 'color': 'var(--color-info)', 'name': 'Webhook'},
-    'telegram': {'icon': 'bi-telegram', 'color': '#0088cc', 'name': 'Telegram'},
-    'teams': {'icon': 'bi-microsoft-teams', 'color': '#6264a7', 'name': 'Teams'},
-    'slack': {'icon': 'bi-slack', 'color': '#4a154b', 'name': 'Slack'},
-} %}
+{# The icon, the color and the short name of each type of channel, as the type declares them (channels/) #}
 
 {% macro channel_icon(channel_type, size=None) -%}
-{%- set look = LOOKS[channel_type] -%}
-<i class="bi {{ look.icon }}" style="color: {{ look.color }};{% if size %} font-size: {{ size }};{% endif %}"></i>
+{%- set kind = channel_types[channel_type] -%}
+<i class="bi {{ kind.icon }}" style="color: {{ kind.color }};{% if size %} font-size: {{ size }};{% endif %}"></i>
 {%- endmacro %}
 
 {% macro channel_badge(channel_type) -%}
-{%- set look = LOOKS[channel_type] -%}
-<span class="badge" style="background: {{ look.color }}; color: white;"><i class="bi {{ look.icon }}"></i> {{ look.name }}</span>
+{%- set kind = channel_types[channel_type] -%}
+<span class="badge" style="background: {{ kind.color }}; color: white;"><i class="bi {{ kind.icon }}"></i> {{ kind.short_name }}</span>
+{%- endmacro %}
+
+{# The types named in a sentence: Webhook, Telegram, Teams or Slack #}
+{% macro channel_type_names(attribute='short_name') -%}
+{%- set names = channel_types.values()|map(attribute=attribute)|list -%}
+{{ names[:-1]|join(', ') }} or {{ names[-1] }}
 {%- endmacro %}

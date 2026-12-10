@@ -3,6 +3,7 @@ REST API routes — JSON endpoints.
 """
 import logging
 from bisect import bisect_right
+from dataclasses import asdict
 from flask import Blueprint, request, jsonify, abort
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -513,8 +514,7 @@ def api_channels_list():
 @api_bp.route('/channels/<int:channel_id>/test', methods=['POST'])
 def api_channel_test(channel_id):
     channel = db.get_or_404(NotificationChannel, channel_id)
-    result = notification_service.test_channel(channel)
-    return jsonify(result)
+    return jsonify(asdict(notification_service.test_channel(channel)))
 
 
 # --- Statistics ---

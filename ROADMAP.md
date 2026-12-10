@@ -10,7 +10,6 @@ The work before the public launch, below.
 
 A patch of 2.6 for each step, up to 3.0.0, the public launch.
 
-- [ ] **2.6.3 Pillars.** Fixtures at the edges of the tests. A contract for each database driver: how its database reads the text of a query, its read-only mode, the fields of its form; with it the check of statements that change data reads MySQL as MySQL does (`\'`, `--` only before a space, `"..."` as text, `#`), `q'[...]'` of Oracle, and PostgreSQL where `standard_conforming_strings` is off. PostgreSQL through psycopg 3, one statement per execution; read-only enforced on MariaDB too. One file for each type of channel; SMTP as a class; the sources with a minimal registry
 - [ ] **2.6.4 Pages.** The JavaScript and the styles out of the templates, then a Content-Security-Policy with no exceptions
 - [ ] **2.6.5 Layout** for who contributes: the code in a folder of its own, grouped by role (sources, notifications, pages), and in the root only what starts ErrorEngine; ROADMAP in `docs/`, SECURITY and CONTRIBUTING in `.github/`, and in CONTRIBUTING a line for each folder and module
 - [ ] **2.6.6 First start.** Setup in one step: at the first start ErrorEngine creates `.env`, generates the encryption key and asks for the password, without commands to copy; **Your first monitor** in Getting started to match. Listening on this computer only unless set otherwise (`ERRORENGINE_HOST`), said at startup, Docker apart. A README that says how ErrorEngine works in a few steps (source, query, rows that become errors, their identity from the key fields, notifications, reminders, resolution) and its parts, a line each; no diagrams
@@ -54,7 +53,7 @@ A patch of 2.6 for each step, up to 3.0.0, the public launch.
 
 ## Development
 
-- Tests of the pages in a real browser; the drivers tested against real databases in CI (PostgreSQL, MySQL and MariaDB from 2.6.3, then SQL Server), starting from what only a server shows, as the read-only transaction
+- Tests of the pages in a real browser; SQL Server tested against a real server in CI, as PostgreSQL, MySQL and MariaDB are
 - A clock the tests can move, and tests of a failure at each step of a check (read, compare, save, notify)
 - The foreign keys of SQLite enforced (`PRAGMA foreign_keys`), once every delete in the code is checked against them
-- Project guidelines and policies: security reporting (SECURITY.md), contributing (CONTRIBUTING.md) and feature requests (REQUESTS.md).
+- Project guidelines and policies: security reporting (SECURITY.md) and feature requests (REQUESTS.md).

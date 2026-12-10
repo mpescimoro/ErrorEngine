@@ -4,12 +4,14 @@ service (169.254.169.254), which gives the credentials of the machine. Loopback 
 APIs ErrorEngine reads usually are, stay allowed.
 """
 import socket
-from unittest.mock import patch
 
 import pytest
 
+from channels import CHANNEL_TYPES
+from channels.base import Message
 from models import db, MonitoredQuery
 from utils import forbidden_destination
+from tests import edges
 
 REFUSED = 'link-local or a cloud metadata service'
 
@@ -19,7 +21,7 @@ def resolving(*addresses):
     def answer(host, port, *args, **kwargs):
         return [(socket.AF_INET6 if ':' in a else socket.AF_INET, socket.SOCK_STREAM, 6, '', (a, port))
                 for a in addresses]
-    return patch('utils.socket.getaddrinfo', side_effect=answer)
+    return edges.dns(side_effect=answer)
 
 
 class TestForbiddenDestination:
@@ -52,7 +54,7 @@ class TestForbiddenDestination:
             assert forbidden_destination('https://api.example.com/x') is None
 
     def test_what_cannot_be_read_or_resolved_is_left_to_requests(self):
-        with patch('utils.socket.getaddrinfo', side_effect=socket.gaierror('Name or service not known')):
+        with edges.dns(side_effect=socket.gaierror('Name or service not known')):
             assert forbidden_destination('https://nowhere.invalid/x') is None
         assert forbidden_destination('not an address') is None
         assert forbidden_destination('') is None
@@ -61,9 +63,11 @@ class TestForbiddenDestination:
 class TestCallers:
 
     def test_an_http_source_is_not_called(self, app):
-        from data_sources import HttpDataSource
-        with patch('data_sources.requests.request') as request:
-            result = HttpDataSource().test({'url': 'http://169.254.169.254/latest/meta-data/'})
+        from data_sources import test_query_source
+        query = MonitoredQuery(name='Metadata', source_type='http', key_fields='id')
+        query.set_source_config({'url': 'http://169.254.169.254/latest/meta-data/'})
+        with edges.http_request() as request:
+            result = test_query_source(query)
         assert result['success'] is False and REFUSED in result['message']
         request.assert_not_called()
 
@@ -73,20 +77,20 @@ class TestCallers:
         query.set_source_config({'url': 'http://169.254.169.254/latest/meta-data/iam/', 'method': 'GET'})
         db.session.add(query)
         db.session.commit()
-        with patch('data_sources.requests.request') as request:
+        with edges.http_request() as request:
             result = monitor_service.check_query(query, force=True)
         assert result['status'] == 'error' and REFUSED in result['error_message']
         assert query.consecutive_failures == 1
         request.assert_not_called()
 
     def test_a_webhook_and_teams_are_not_called(self, app):
-        from notification_service import notification_service
-        with patch('notification_service.requests.request') as request, \
-                patch('notification_service.requests.post') as post:
-            results = [notification_service._post_json('http://169.254.169.254/hook', {'a': 1}, {}),
-                       notification_service._post_card('http://[fe80::1]/teams', {'a': 1})]
+        message = Message(MonitoredQuery(id=1, name='Orders'), 'errors_detected', errors=[{'a': 1}])
+        with edges.http_request() as request, \
+                edges.http_post() as post:
+            results = [CHANNEL_TYPES['webhook']().send({'url': 'http://169.254.169.254/hook'}, message),
+                       CHANNEL_TYPES['teams']().send({'webhook_url': 'http://[fe80::1]/teams'}, message)]
         for result in results:
             # A refusal: retrying does not help
-            assert result['success'] is False and result['permanent'] is True and REFUSED in result['message']
+            assert result.success is False and result.permanent is True and REFUSED in result.message
         request.assert_not_called()
         post.assert_not_called()

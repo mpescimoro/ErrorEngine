@@ -9,6 +9,7 @@ from models import db, ErrorRecord, MonitoredQuery, DatabaseConnection, Notifica
 from utils import get_utc_now
 from version import __version__
 from tests.helpers import job_result
+from tests import edges
 
 
 class TestQueries:
@@ -46,8 +47,8 @@ class TestQueries:
         assert page.status_code == 404 and page.get_json(silent=True) is None
         # An error of ErrorEngine: the details only in the log
         monkeypatch.setitem(app.config, 'PROPAGATE_EXCEPTIONS', False)
-        monkeypatch.setattr('routes.api.errors_per_local_day', lambda *args: 1 / 0)
-        response = client.get('/api/stats/timeline')
+        with edges.errors_per_day(side_effect=ZeroDivisionError):
+            response = client.get('/api/stats/timeline')
         assert response.status_code == 500 and response.get_json()['error'] == 'internal_server_error'
         assert 'ZeroDivisionError' not in response.get_data(as_text=True)
 
@@ -178,8 +179,7 @@ class TestTestEndpoints:
         assert response.status_code == 400 and response.get_json()['success'] is False
 
     def test_the_test_email_goes_to_the_recipient(self, client):
-        from unittest.mock import patch
-        with patch('routes.api.email_service.test_email', return_value={'success': True, 'message': 'Sent'}) as send:
+        with edges.email_test(return_value={'success': True, 'message': 'Sent'}) as send:
             response = client.post('/api/test/email', json={'recipient': ' ops@example.com '})
         assert response.status_code == 200 and send.call_args.args[0] == 'ops@example.com'
 

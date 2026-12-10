@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_channel.html" import channel_icon %}
+{% from "_channel.html" import channel_icon, channel_type_names %}
 
 {% block title %}{{ 'Edit' if editing else 'New' }} query - ErrorEngine{% endblock %}
 
@@ -433,7 +433,7 @@
                     <div class="text-muted">
                         <i class="bi bi-info-circle"></i>
                         No active channels.
-                        <a href="{{ url_for('main.channels_list') }}">Set up channels</a> for Webhook, Telegram, Teams or Slack.
+                        <a href="{{ url_for('main.channels_list') }}">Set up channels</a> for {{ channel_type_names() }}.
                     </div>
                     {% endif %}
                 </div>

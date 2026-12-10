@@ -6,12 +6,12 @@ local day, days of 23 and 25 hours included.
 import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
 
 from sqlalchemy import event
 
 from models import db, ErrorRecord
 from tests.helpers import make_query
+from tests import edges
 from utils import get_utc_now, local_to_utc
 
 COUNT = {'n': 0}
@@ -49,7 +49,7 @@ def fixed_clock(local_moment, zone='Europe/Rome'):
         @classmethod
         def now(cls, tz=None):
             return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
-    return patch('utils.datetime', Clock)
+    return edges.clock(Clock)
 
 
 def test_average_time_to_resolve(app, client):

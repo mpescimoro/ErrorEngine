@@ -18,8 +18,10 @@ from unittest.mock import patch
 import pytest
 import requests
 
+from channels.base import Sent
 from models import db, ErrorRecord, EmailLog, NotificationChannel
 from tests import helpers
+from tests import edges
 
 
 make_query = partial(helpers.make_query, email_recipients='ops@x.it')
@@ -68,9 +70,21 @@ class TestSmtp:
     def send(self, app, **config):
         from email_service import email_service
         app.config.update(config)
-        with patch('email_service.smtplib.SMTP') as smtp, patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp() as smtp, edges.smtp_ssl() as smtp_ssl:
             result = email_service.test_email('ops@x.it')
         return result, smtp, smtp_ssl
+
+    def test_settings_show_the_server_without_the_password(self, app, client):
+        app.config.update(MAIL_SERVER='smtp.example.com', MAIL_PORT=587, MAIL_SECURITY='starttls',
+                          MAIL_USERNAME='alerts@example.com', MAIL_PASSWORD='s3cret-pw')
+
+        def block():
+            html = client.get('/settings').get_data(as_text=True)
+            assert 's3cret-pw' not in html
+            return html[html.index('id="emailStatus"'):html.index('Database connections')]
+        assert all(text in block() for text in ('SMTP', 'smtp.example.com:587', 'STARTTLS', 'alerts@example.com'))
+        app.config.update(MAIL_SECURITY='none', MAIL_PORT=25, MAIL_USERNAME='')
+        assert all(text in block() for text in ('smtp.example.com:25', 'no encryption', 'none (relay)'))
 
     def test_starttls_with_login(self, app):
         result, smtp, smtp_ssl = self.send(app, MAIL_SECURITY='starttls', MAIL_PORT=587)
@@ -106,7 +120,7 @@ class TestSmtp:
     def test_server_without_starttls(self, app):
         import smtplib
         app.config.update(MAIL_SECURITY='starttls')
-        with patch('email_service.smtplib.SMTP') as smtp:
+        with edges.smtp() as smtp:
             smtp.return_value.starttls.side_effect = smtplib.SMTPNotSupportedError(
                 'STARTTLS extension not supported by server.')
             from email_service import email_service
@@ -135,25 +149,25 @@ class TestSmtp:
         assert not smtp.called and not smtp_ssl.called
 
     def test_connection_closed_when_login_fails(self, app):
-        from email_service import email_service, EmailUnavailable
+        from email_service import smtp_mailer, EmailUnavailable
         app.config.update(MAIL_SECURITY='ssl')
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp_ssl() as smtp_ssl:
             smtp_ssl.return_value.login.side_effect = OSError('535 Authentication failed')
             with pytest.raises(EmailUnavailable):
-                email_service._get_smtp_connection()
+                smtp_mailer.connect(app.config)
         assert smtp_ssl.return_value.close.called
 
     def test_notification_reports_the_server_down(self, app):
         from email_service import email_service
         query = make_query()
-        with patch('email_service.smtplib.SMTP_SSL', side_effect=OSError('Connection refused')):
+        with edges.smtp_ssl(side_effect=OSError('Connection refused')):
             result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['ops@x.it'])
         assert result['success'] is False and result['email_unavailable'] is True
 
     def test_every_address_refused(self, app):
         import smtplib
         from email_service import email_service
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp_ssl() as smtp_ssl:
             smtp_ssl.return_value.sendmail.side_effect = smtplib.SMTPRecipientsRefused(
                 {'bad@x.it': (550, b'5.1.1 User unknown')})
             result = email_service.test_email('bad@x.it')
@@ -161,7 +175,7 @@ class TestSmtp:
 
     def test_service_email_says_who_was_refused(self, app, caplog):
         from email_service import email_service
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl, caplog.at_level(logging.WARNING):
+        with edges.smtp_ssl() as smtp_ssl, caplog.at_level(logging.WARNING):
             smtp_ssl.return_value.sendmail.return_value = {'bad@x.it': (550, b'5.1.1 User\n unknown')}
             result = email_service.send_system_notification(['ops@x.it', 'bad@x.it'], 'S', 'T', ['line'])
         assert result['success'] is True and result['recipients'] == ['ops@x.it']
@@ -174,7 +188,7 @@ class TestSmtpTls:
     def send_test(self, app, **config):
         from email_service import email_service
         app.config.update(config)
-        with patch('email_service.smtplib.SMTP') as smtp, patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp() as smtp, edges.smtp_ssl() as smtp_ssl:
             email_service.test_email('ops@x.it')
         return smtp, smtp_ssl
 
@@ -216,7 +230,7 @@ class TestSubject:
     def test_a_typo_is_sent_as_written_and_empty_is_the_default(self, app):
         from email_service import email_service
         query = make_query(email_subject='[ErrorEngine] {query}: {error_count} errors on {query_name} {')
-        with patch('email_service.EmailService._deliver', return_value={}) as deliver:
+        with edges.email_delivery(return_value={}) as deliver:
             result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['ops@x.it'])
             assert result['success']
             assert deliver.call_args.args[1] == '[ErrorEngine] {query}: 1 errors on Orders {'
@@ -233,8 +247,8 @@ class TestOneConnectionPerCheck:
         from monitor_service import monitor_service
         query = make_query(routing_enabled=True, routing_aggregation='per_error',
                            routing_default_recipients='a@x.it, b@x.it')
-        with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}, {'ID': 2}])), \
-             patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}, {'ID': 2}])), \
+             edges.smtp_ssl() as smtp_ssl:
             monitor_service.check_query(query, force=True)
         server = smtp_ssl.return_value
         assert server.sendmail.call_count == 4  # one email per error and recipient
@@ -244,24 +258,24 @@ class TestOneConnectionPerCheck:
         from monitor_service import monitor_service
         query = make_query(email_recipients='a@x.it', routing_enabled=True, routing_aggregation='per_error',
                            routing_default_recipients='a@x.it')
-        with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}, {'ID': 2}])), \
-             patch('email_service.smtplib.SMTP_SSL', side_effect=OSError('Connection refused')):
+        with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}, {'ID': 2}])), \
+             edges.smtp_ssl(side_effect=OSError('Connection refused')):
             monitor_service.check_query(query, force=True)
         for error in ErrorRecord.query.filter_by(query_id=query.id):
             error.notify_retry_at = None
         db.session.commit()
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp_ssl() as smtp_ssl:
             monitor_service.deliver_pending(query)
         assert smtp_ssl.return_value.sendmail.call_count == 2 and smtp_ssl.call_count == 1
 
     def test_outside_a_check_one_per_email_inside_a_dropped_one_opened_again(self, app):
         import smtplib
         from email_service import email_service
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp_ssl() as smtp_ssl:
             email_service.test_email('a@x.it')
             email_service.test_email('b@x.it')
         assert smtp_ssl.call_count == 2 and smtp_ssl.return_value.quit.call_count == 2
-        with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp_ssl() as smtp_ssl:
             smtp_ssl.return_value.sendmail.side_effect = [smtplib.SMTPServerDisconnected('gone'), None]
             with email_service.batch():
                 first = email_service.test_email('a@x.it')
@@ -322,8 +336,8 @@ class TestMicrosoft365:
         from email_service import email_service
         query = make_query()
         fake = FakeMicrosoft()
-        with patch('email_service.requests.post', side_effect=fake), \
-             patch('email_service.smtplib.SMTP') as smtp, patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.http_post(side_effect=fake), \
+             edges.smtp() as smtp, edges.smtp_ssl() as smtp_ssl:
             result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it', 'b@x.it'])
         assert result['success'], result
         assert not smtp.called and not smtp_ssl.called
@@ -344,7 +358,7 @@ class TestMicrosoft365:
     def test_token_reused(self, m365):
         from email_service import email_service
         fake = FakeMicrosoft()
-        with patch('email_service.requests.post', side_effect=fake):
+        with edges.http_post(side_effect=fake):
             assert email_service.test_email('a@x.it')['success']
             assert email_service.test_email('b@x.it')['success']
         assert len(fake.token_calls) == 1 and len(fake.send_calls) == 2
@@ -352,7 +366,7 @@ class TestMicrosoft365:
     def test_expired_token_renewed_once(self, m365):
         from email_service import email_service
         fake = FakeMicrosoft(send_answers=[answer(401, {'error': {'code': 'InvalidAuthenticationToken'}})])
-        with patch('email_service.requests.post', side_effect=fake):
+        with edges.http_post(side_effect=fake):
             assert email_service.test_email('a@x.it')['success']
         assert len(fake.token_calls) == 2
         assert fake.send_calls[1]['headers'] == {'Authorization': 'Bearer token-2'}
@@ -363,7 +377,7 @@ class TestMicrosoft365:
             'error': 'invalid_client',
             'error_description': 'AADSTS7000215: Invalid client secret provided.\r\nTrace ID: 1234'}))
         query = make_query()
-        with patch('email_service.requests.post', side_effect=fake):
+        with edges.http_post(side_effect=fake):
             result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it'])
         assert result['email_unavailable'] is True and not fake.send_calls
         assert result['message'] == 'Microsoft 365 sign-in failed: AADSTS7000215: Invalid client secret provided.'
@@ -373,7 +387,7 @@ class TestMicrosoft365:
         fake = FakeMicrosoft(send_answers=[answer(403, {'error': {'code': 'ErrorAccessDenied',
                                                                    'message': 'Access is denied.'}})])
         query = make_query()
-        with patch('email_service.requests.post', side_effect=fake):
+        with edges.http_post(side_effect=fake):
             result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it'])
         assert result['email_unavailable'] is True
         assert result['message'] == 'Microsoft 365: HTTP 403 ErrorAccessDenied: Access is denied.'
@@ -383,14 +397,14 @@ class TestMicrosoft365:
         fake = FakeMicrosoft(send_answers=[answer(400, {'error': {'code': 'ErrorInvalidRecipients',
                                                                    'message': 'At least one recipient is not valid.'}})])
         query = make_query()
-        with patch('email_service.requests.post', side_effect=fake):
+        with edges.http_post(side_effect=fake):
             result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['not-an-address'])
         assert result['success'] is False and result['email_unavailable'] is False
         assert 'ErrorInvalidRecipients' in result['message']
 
     def test_network_error(self, m365):
         from email_service import email_service
-        with patch('email_service.requests.post', side_effect=requests.ConnectionError('proxy refused')):
+        with edges.http_post(side_effect=requests.ConnectionError('proxy refused')):
             result = email_service.test_email('a@x.it')
         assert result == {'success': False, 'message': 'Microsoft 365 sign-in: proxy refused'}
 
@@ -422,7 +436,7 @@ class TestEmailOff:
     def test_nothing_is_sent_or_logged(self, email_off):
         from email_service import email_service, EMAIL_OFF_MESSAGE
         query = make_query(email_recipients='a@x.it')
-        with patch('email_service.smtplib.SMTP') as smtp, patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
+        with edges.smtp() as smtp, edges.smtp_ssl() as smtp_ssl:
             notification = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it'])
             service = email_service.send_system_notification(['a@x.it'], 'S', 'T', ['line'], query=query)
             test = email_service.test_email('a@x.it')
@@ -448,10 +462,9 @@ class TestEmailOff:
         query = make_query(email_recipients='a@x.it')
         query.notification_channels.append(channel)
         db.session.commit()
-        with patch('monitor_service.execute_query_source', return_value=ROWS), \
-             patch('email_service.smtplib.SMTP') as smtp, patch('email_service.smtplib.SMTP_SSL') as smtp_ssl, \
-             patch('notification_service.notification_service.send_to_channel',
-                   return_value={'success': True, 'message': 'OK'}) as to_channel:
+        with edges.source(return_value=ROWS), \
+             edges.smtp() as smtp, edges.smtp_ssl() as smtp_ssl, \
+             edges.channel_send(return_value=Sent(True, 'OK')) as to_channel:
             monitor_service.check_query(query, force=True)
         record = ErrorRecord.query.one()
         assert to_channel.call_count == 1 and not smtp.called and not smtp_ssl.called
@@ -461,7 +474,7 @@ class TestEmailOff:
     def test_without_channels_the_error_is_not_left_pending(self, email_off):
         from monitor_service import monitor_service
         query = make_query(email_recipients='a@x.it')
-        with patch('monitor_service.execute_query_source', return_value=ROWS):
+        with edges.source(return_value=ROWS):
             monitor_service.check_query(query, force=True)
         record = ErrorRecord.query.one()
         assert record.notify_pending is False and not record.notify_attempts
@@ -471,14 +484,14 @@ class TestEmailOff:
         query = make_query(email_recipients='a@x.it')
         record = ErrorRecord(id=1, query_id=query.id)
         record.set_error_data({'ID': 1})
-        with patch('monitor_service.email_service.send_error_notification') as send:
+        with edges.emails() as send:
             monitor_service._send_reminders(query, [record], ['ID'])
         assert not send.called
 
     def test_failing_query_alert_only_to_the_channels(self, email_off):
         from monitor_service import monitor_service
         query = make_query(email_recipients='a@x.it')
-        with patch('monitor_service.email_service.send_system_notification') as send:
+        with edges.system_emails() as send:
             monitor_service._send_monitor_alert(query, 'failed', failures=3, message='boom')
         assert not send.called
 
@@ -491,7 +504,7 @@ ERRORS = [{'ID': 'E-1', 'MSG': '<b>bold</b>'}]
 def send_notification(query):
     """Sends the notification with a fake SMTP server; returns (result, HTML of the email sent)."""
     from email_service import email_service
-    with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl, patch('email_service.smtplib.SMTP') as smtp:
+    with edges.smtp_ssl() as smtp_ssl, edges.smtp() as smtp:
         result = email_service.send_error_notification(query, ERRORS, ['ID', 'MSG'], query.get_recipients_list())
     server = (smtp_ssl if smtp_ssl.called else smtp).return_value
     if not server.sendmail.called:
@@ -622,7 +635,7 @@ class TestSampleEmail:
         assert deliver.call_args.args[1] == '[Sample] Errors for {custmer}'
 
     def test_refused_addresses_reported(self, app, client):
-        with patch('email_service.smtplib.SMTP_SSL') as smtp:
+        with edges.smtp_ssl() as smtp:
             smtp.return_value.sendmail.return_value = {'bad@x.it': (550, b'5.1.1 User unknown')}
             answer = client.post('/api/test/sample-email', json={'recipients': 'me@x.it, bad@x.it', 'name': 'Draft'})
         result = answer.get_json()

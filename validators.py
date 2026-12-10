@@ -44,66 +44,6 @@ def validate_email_list(emails_str: str) -> Tuple[bool, str, List[str]]:
     return True, "", validated
 
 
-# Quoted text and comments run nothing: in a single pass, so that '--' in a string is not a comment.
-# MySQL runs what /*! */ holds (MariaDB also /*M! */): only its opening goes, the rest is read as code
-_SQL_NOT_CODE = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|\[[^\]]*\]|`[^`]*`|/\*M?!\d*|/\*.*?\*/|--[^\n]*", re.S)
-# PostgreSQL text also between $$ or $name$, where ' and -- are text, and in E'...', where \' does not close it;
-# not after a letter, digit, _ or $ (a name: x$$). Only there: in SQL Server $x$ and E'\' are code and plain text
-_POSTGRES_NOT_CODE = re.compile(
-    r"(?<![\w$\u0080-\U0010FFFF])(?:\$((?:[^\W\d]\w*)?)\$.*?\$\1\$|[Ee]'(?:[^'\\]|\\.|'')*')|"
-    + _SQL_NOT_CODE.pattern, re.S)
-# Wherever they are: a CTE with DELETE, SELECT ... INTO, a procedure that can write
-_WRITE_WORDS = re.compile(r'\b(INSERT|UPDATE|DELETE|MERGE|UPSERT|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|'
-                          r'RENAME|EXEC|EXECUTE|CALL|INTO)\b')
-# Settings of the session that SQL Server queries often start with, also without ; after them
-_READ_SETTINGS = re.compile(r'\s*SET\s+(?:NOCOUNT\s+(?:ON|OFF)|DATEFORMAT\s+(?:MDY|DMY|YMD|YDM|MYD|DYM)|'
-                            r'TRANSACTION\s+ISOLATION\s+LEVEL\s+'
-                            r'(?:READ\s+UNCOMMITTED|READ\s+COMMITTED|REPEATABLE\s+READ|SNAPSHOT|SERIALIZABLE))\b')
-
-
-# MySQL comment lines at the start of a statement: no other database lets a statement start with #
-_HASH_COMMENTS = re.compile(r'\s*(?:#[^\n]*(?:\n|$)\s*)+')
-
-
-def write_statement_keyword(sql: str, db_type: str = None):
-    """
-    The word that lets the query change data (e.g. 'DELETE'); None for a read query. Every statement
-    must start with SELECT, WITH or DECLARE, after SET NOCOUNT, SET DATEFORMAT and SET TRANSACTION
-    ISOLATION LEVEL, and contain none of those words. A statement that starts with a name in quotes or
-    brackets gives the name: SQL Server runs [dbo].[CleanUp] as it runs dbo.CleanUp. It reads the text: a
-    function that writes, called from a SELECT, still gets through, a database user that can only read does
-    not. db_type, the type of the connection: 'postgres' also knows the text between $$.
-    """
-    not_code = _POSTGRES_NOT_CODE if db_type == 'postgres' else _SQL_NOT_CODE
-    names = []
-
-    def blank(match):
-        # Text and comments run nothing; a name in quotes or brackets stays, as \0, its number and \0: the query
-        # holds no \0 of its own, they are taken out first
-        if match.group()[0] in '"[`':
-            names.append(match.group().upper())
-            return f' \0{len(names) - 1}\0 '
-        return ' '
-
-    text = not_code.sub(blank, (sql or '').replace('\0', ' ')).upper()
-    for statement in text.split(';'):
-        while (skip := _READ_SETTINGS.match(statement) or _HASH_COMMENTS.match(statement)):
-            statement = statement[skip.end():]
-        # The first word also after signs: {CALL ...} runs, as what /*!!! leaves in front of a DROP
-        first = re.search(r'[A-Z]+|\0(\d+)\0', statement)
-        if not first:
-            continue
-        if first.group(1) is not None:
-            return names[int(first.group(1))]
-        # DECLARE: the variables a SQL Server query often starts with
-        if first.group() not in ('SELECT', 'WITH', 'DECLARE'):
-            return first.group()
-        found = _WRITE_WORDS.search(statement)
-        if found:
-            return found.group(1)
-    return None
-
-
 def validate_routing_rule(data: dict) -> Tuple[bool, str]:
     """Validates the data of a routing rule: (is_valid, error_message)."""
     if not isinstance(data, dict):

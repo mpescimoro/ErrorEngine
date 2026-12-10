@@ -5,18 +5,18 @@ import logging
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 from datetime import time
 from sqlalchemy import inspect
-from db_drivers import get_available_drivers, DRIVER_LABELS
+from channels import CHANNEL_TYPES
+from db_drivers import DRIVERS, DRIVER_LABELS, write_keyword
+from form_secrets import ENCRYPTED_TYPED, encrypted_text, headers_from_form, masked_headers, server_of
 from models import (db, MonitoredQuery, ErrorRecord, QueryLog, EmailLog,
                     DatabaseConnection, NotificationChannel, RoutingRule, SOURCE_CLEAR)
-from encryption import PREFIX, decrypt
 from routing_service import get_operators_list
 from utils import local_day_start_utc, server_log_info
 from notification_pause import paused_until
 from email_service import email_service, subject_warning
-from validators import write_statement_keyword, validate_email_list
+from validators import validate_email_list
 
 import json
-from urllib3.util import parse_url
 
 logger = logging.getLogger(__name__)
 main_bp = Blueprint('main', __name__)
@@ -61,47 +61,6 @@ def form_choices(query=None) -> tuple:
     return connections, channels
 
 
-def json_object(text: str):
-    """The JSON object typed in a form field ({} when empty); None when the text is not one."""
-    try:
-        value = json.loads(text) if text else {}
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
-
-
-# In the forms in place of a saved header value, which does not go back to the browser: sent back, it keeps it
-SAVED = '(saved)'
-# A secret typed as ErrorEngine saves it, encrypted (from a backup or the database), would be decrypted and sent
-# to the server of the form: a saved secret is kept with an empty field or (saved), never its encrypted text
-ENCRYPTED_TYPED = 'that is a secret as ErrorEngine saves it, encrypted: type the secret itself'
-
-
-def encrypted_text(value) -> bool:
-    """Whether a value typed in a form is a secret as ErrorEngine saves it (see ENCRYPTED_TYPED)."""
-    return isinstance(value, str) and value.startswith(PREFIX)
-
-
-def masked_headers(headers) -> str:
-    """The saved headers as the form shows them: the names, every value (saved)."""
-    if not isinstance(headers, dict) or not headers:
-        return ''
-    return json.dumps({name: SAVED for name in headers}, ensure_ascii=False)
-
-
-def server_of(url) -> tuple:
-    """
-    Scheme, host and port of an address as requests reads it to connect: a saved secret goes only to the server
-    it was typed for. urlsplit reads some addresses otherwise: http://B\\@A/ is A for it, B for requests.
-    """
-    try:
-        parts = parse_url((url or '').strip())
-    except ValueError:   # a port that is not a number, an address that cannot be read
-        return '', url, None
-    scheme = (parts.scheme or '').lower()
-    return scheme, (parts.host or '').lower(), parts.port or {'http': 80, 'https': 443}.get(scheme)
-
-
 def holds_text(value) -> bool:
     """Whether a saved setting outside the fields in clear holds a text, that is a secret."""
     if isinstance(value, str):
@@ -109,31 +68,6 @@ def holds_text(value) -> bool:
     if isinstance(value, dict):
         value = list(value.values())
     return isinstance(value, list) and any(holds_text(item) for item in value)
-
-
-def headers_from_form(text: str, kept, problems: list, example: str, elsewhere=()):
-    """
-    The headers typed, a JSON object, in which (saved) keeps the value saved under that name, encrypted as it
-    is: kept has the saved ones, elsewhere the names of those left behind as the address went to another
-    server. Text that is not a JSON object: a problem, and the saved headers.
-    """
-    kept = kept if isinstance(kept, dict) else {}
-    headers = json_object(text)
-    if headers is None:
-        problems.append(f'Headers must be a JSON object, e.g. {example}')
-        return kept
-    for name, value in headers.items():
-        if encrypted_text(value):
-            problems.append(f'Header {name}: {ENCRYPTED_TYPED}')
-        if value != SAVED:
-            continue
-        if name in kept:
-            headers[name] = kept[name]
-        elif name in elsewhere:
-            problems.append(f'Header {name}: the address is on another server, type its value again')
-        else:
-            problems.append(f'Header {name}: no value saved under this name, type it')
-    return headers
 
 
 def http_source_config(form, saved: dict, problems: list) -> dict:
@@ -213,7 +147,7 @@ def statement_that_writes(query) -> tuple:
     if query.source_type == 'http':
         return None, None
     connection = db.session.get(DatabaseConnection, query.db_connection_id) if query.db_connection_id else None
-    keyword = connection.write_keyword(query.sql_query) if connection else write_statement_keyword(query.sql_query)
+    keyword = connection.write_keyword(query.sql_query) if connection else write_keyword(query.sql_query)
     return (keyword, connection) if keyword else (None, None)
 
 
@@ -734,7 +668,7 @@ def render_connection_form(conn, form=None):
                                  DatabaseConnection._password).filter_by(id=conn.id).one()
     keeps = (saved is not None and bool(saved[2])
              and ((saved[0] or '').strip().lower(), saved[1]) == database_server(conn))
-    return render_template('connection_form.html', connection=conn, editing=editing, drivers=get_available_drivers(),
+    return render_template('connection_form.html', connection=conn, editing=editing, drivers=DRIVERS,
                            password_hint=secret_hint(form is not None and bool(form.get('password')), keeps))
 
 
@@ -788,32 +722,17 @@ def connection_delete(conn_id):
 
 # --- Notification channels ---
 
-CHANNEL_TYPES = {
-    'webhook': 'Generic webhook',
-    'telegram': 'Telegram',
-    'teams': 'Microsoft Teams',
-    'slack': 'Slack'
-}
-
 @main_bp.route('/channels')
 def channels_list():
     channels = NotificationChannel.query.order_by(NotificationChannel.name).all()
-    return render_template('channels_list.html', channels=channels, channel_types=CHANNEL_TYPES)
-
-
-def saved_server(encrypted_url):
-    """The server of a saved address; None when it cannot be read."""
-    try:
-        return server_of(decrypt(encrypted_url))
-    except ValueError:
-        return None
+    return render_template('channels_list.html', channels=channels)
 
 
 def channel_from_form(channel, form) -> list:
     """
-    The fields of the channel form on the channel, as typed; returns what is wrong with them. The saved
-    addresses, token and header values are not in the form: left empty they stay, (saved) keeps a header
-    for the same server only.
+    The fields of the channel form on the channel, as typed; returns what is wrong with them. Its type reads its
+    own fields: the saved addresses, token and header values are not in the form, left empty they stay, (saved)
+    keeps a header for the same server only.
     """
     problems = []
     # The saved secrets count for the same type only
@@ -823,47 +742,20 @@ def channel_from_form(channel, form) -> list:
         problems.append('Name: required')
     channel.channel_type = form.get('channel_type', '')
     channel.is_active = form.get('is_active') == 'on'
-    # A secret field left empty keeps the saved value, encrypted as it is
-    if channel.channel_type == 'webhook':
-        typed = form.get('webhook_url', '').strip()
-        config = {'url': typed or kept.get('url', ''), 'method': form.get('webhook_method', 'POST')}
-        if not config['url'] or (typed and not typed.startswith(('http://', 'https://'))):
-            problems.append('URL: an address that starts with http:// or https://')
-        saved_headers = kept.get('headers') if isinstance(kept.get('headers'), dict) else {}
-        # A new address on another server: the saved header values do not go there
-        moved = bool(typed) and server_of(typed) != saved_server(kept.get('url'))
-        config['headers'] = headers_from_form(form.get('webhook_headers', '').strip(),
-                                              {} if moved else saved_headers, problems,
-                                              '{"Authorization": "Bearer xxx"}',
-                                              elsewhere=saved_headers if moved else ())
-    elif channel.channel_type == 'telegram':
-        config = {'bot_token': form.get('telegram_bot_token', '').strip() or kept.get('bot_token', ''),
-                  'chat_id': form.get('telegram_chat_id', '').strip()}
-        if not (config['bot_token'] and config['chat_id']):
-            problems.append('Telegram: bot token and chat ID are both required')
-        if encrypted_text(form.get('telegram_bot_token', '').strip()):
-            problems.append(f'Bot token: {ENCRYPTED_TYPED}')
-    elif channel.channel_type in ('teams', 'slack'):
-        typed = form.get(f'{channel.channel_type}_webhook_url', '').strip()
-        config = {'webhook_url': typed or kept.get('webhook_url', '')}
-        if not config['webhook_url'] or (typed and not typed.startswith(('http://', 'https://'))):
-            problems.append(f'{channel.channel_type.capitalize()}: the webhook URL, which starts with https://')
-    else:
+    kind = CHANNEL_TYPES.get(channel.channel_type)
+    if kind is None:
         config = {}
         problems.append('Type: one of those in the list')
+    else:
+        config = kind.read_form(form, kept, problems)
     channel.set_config(config)
     return problems
 
 
-# The field of the form of each secret of a channel that has one, by type and setting
-SECRET_INPUTS = {('webhook', 'url'): 'webhook_url', ('telegram', 'bot_token'): 'telegram_bot_token',
-                 ('teams', 'webhook_url'): 'teams_webhook_url', ('slack', 'webhook_url'): 'slack_webhook_url'}
-
-
 def render_channel_form(channel, form=None):
     """
-    The channel form: empty, or the channel as saved or as just typed (form). Not the saved addresses, token
-    and header values: which of them are saved, and the header names.
+    The channel form: empty, or the channel as saved or as just typed (form). The fields of each type as it
+    declares them; not the saved addresses, token and header values: which of them are saved, and the header names.
     """
     editing = channel is not None and inspect(channel).persistent
     stored = channel.stored_config() if channel is not None and channel.config else {}
@@ -873,15 +765,20 @@ def render_channel_form(channel, form=None):
         saved_type, text = db.session.query(NotificationChannel.channel_type,
                                             NotificationChannel.config).filter_by(id=channel.id).one()
         saved = json.loads(text) if text else {}
-    hints = {name: secret_hint(form is not None and bool(form.get(name, '').strip()),
-                               saved_type == kind and bool(saved.get(field)))
-             for (kind, field), name in SECRET_INPUTS.items()}
-    if form is not None:
-        headers = form.get('webhook_headers', '')
-    else:
-        headers = masked_headers(saved.get('headers')) if saved_type == 'webhook' else ''
-    return render_template('channel_form.html', channel=channel, channel_types=CHANNEL_TYPES, editing=editing,
-                           stored=stored, hints=hints, headers=headers)
+    values, hints = {}, {}
+    for kind in CHANNEL_TYPES.values():
+        for field in kind.fields:
+            name = f'{kind.name}_{field.name}'
+            if field.input == 'headers':
+                values[name] = (form.get(name, '') if form is not None
+                                else masked_headers(saved.get(field.name)) if saved_type == kind.name else '')
+            elif field.secret:
+                hints[name] = secret_hint(form is not None and bool(form.get(name, '').strip()),
+                                          saved_type == kind.name and bool(saved.get(field.name)))
+            else:
+                same = channel is not None and channel.channel_type == kind.name
+                values[name] = stored.get(field.name, field.default) if same else field.default
+    return render_template('channel_form.html', channel=channel, editing=editing, values=values, hints=hints)
 
 
 @main_bp.route('/channels/new', methods=['GET', 'POST'])

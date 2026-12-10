@@ -1,5 +1,5 @@
 # ============================================
-# ErrorEngine - Requirements (Python 3.11 - 3.13)
+# ErrorEngine - Requirements (Python 3.11 - 3.14)
 # ============================================
 # Development and tests: pip install -r requirements-dev.txt
 
@@ -23,7 +23,7 @@ cryptography==50.0.2
 oracledb==26.1.0
 
 # PostgreSQL
-psycopg2-binary==2.9.13
+psycopg[binary]==3.3.9
 
 # MySQL
 PyMySQL==1.2.3

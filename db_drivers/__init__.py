@@ -1,69 +1,48 @@
-"""Database driver factory with conditional imports.
-
-Each driver is loaded only if its library is installed.
-SQLite is always available (Python standard library).
 """
+The database drivers: one line each in REGISTRY. A driver is a module of this folder with its class, which
+declares what the form, the documentation and the check of writes need (see DatabaseDriver). Its library is
+imported only to connect: a driver whose library is missing stays known, and is not offered.
+"""
+import importlib
 import logging
 
 from .base import TooManyRows  # noqa: F401 (for the callers: from db_drivers import TooManyRows)
 
 logger = logging.getLogger(__name__)
 
-DRIVERS = {}
-DRIVER_LABELS = {}
+# The type a connection saves: the module of this folder and the class of its driver
+REGISTRY = {
+    'sqlite': 'sqlite.SQLiteDriver',
+    'oracle': 'oracle.OracleDriver',
+    'postgres': 'postgres.PostgresDriver',
+    'mysql': 'mysql.MySQLDriver',
+    'sqlserver': 'sqlserver.SQLServerDriver',
+    'as400': 'as400.AS400Driver',
+    'ibmi': 'ibmi.IBMiDriver',
+}
 
-# SQLite: always available (standard library)
-from .sqlite import SQLiteDriver
-DRIVERS['sqlite'] = SQLiteDriver
-DRIVER_LABELS['sqlite'] = 'SQLite'
 
-# Oracle (oracledb, thin mode)
-try:
-    from .oracle import OracleDriver
-    DRIVERS['oracle'] = OracleDriver
-    DRIVER_LABELS['oracle'] = 'Oracle'
-except ImportError:
-    logger.debug("Oracle driver not available (pip install oracledb)")
+def _driver_class(path: str):
+    module, name = path.rsplit('.', 1)
+    return getattr(importlib.import_module(f'.{module}', __name__), name)
 
-# PostgreSQL (psycopg2)
-try:
-    from .postgres import PostgresDriver
-    DRIVERS['postgres'] = PostgresDriver
-    DRIVER_LABELS['postgres'] = 'PostgreSQL'
-except ImportError:
-    logger.debug("PostgreSQL driver not available (pip install psycopg2-binary)")
 
-# MySQL / MariaDB (pymysql)
-try:
-    from .mysql import MySQLDriver
-    DRIVERS['mysql'] = MySQLDriver
-    DRIVER_LABELS['mysql'] = 'MySQL / MariaDB'
-except ImportError:
-    logger.debug("MySQL driver not available (pip install pymysql)")
+ALL_DRIVERS = {db_type: _driver_class(path) for db_type, path in REGISTRY.items()}
+# The drivers whose library is installed: the ones a connection can use
+DRIVERS = {db_type: driver for db_type, driver in ALL_DRIVERS.items() if driver.installed()}
+DRIVER_LABELS = {db_type: driver.label for db_type, driver in DRIVERS.items()}
+for _missing in (driver for db_type, driver in ALL_DRIVERS.items() if db_type not in DRIVERS):
+    logger.debug(f"{_missing.label} driver not available (pip install {_missing.package})")
 
-# SQL Server (pymssql)
-try:
-    from .sqlserver import SQLServerDriver
-    DRIVERS['sqlserver'] = SQLServerDriver
-    DRIVER_LABELS['sqlserver'] = 'SQL Server'
-except ImportError:
-    logger.debug("SQL Server driver not available (pip install pymssql)")
 
-# AS/400 - DB2 for i (ibm_db)
-try:
-    from .as400 import AS400Driver
-    DRIVERS['as400'] = AS400Driver
-    DRIVER_LABELS['as400'] = 'AS/400 (DB2)'
-except ImportError:
-    logger.debug("AS/400 driver not available (pip install ibm_db)")
-
-# IBM i (AS/400 via JT400 JDBC) - needs Java and jt400.jar
-try:
-    from .ibmi import IBMiDriver
-    DRIVERS['ibmi'] = IBMiDriver
-    DRIVER_LABELS['ibmi'] = 'IBM i (AS/400)'
-except ImportError as e:
-    logger.debug(f"IBM i driver not available: {e}")
+def write_keyword(sql: str, db_type: str = None):
+    """
+    The word that lets the statement change data, as the database of db_type reads it; None for a read query.
+    Without a known type, as any database could read it: the first word one of the readings finds.
+    """
+    if db_type in ALL_DRIVERS:
+        return ALL_DRIVERS[db_type].reading.write_keyword(sql)
+    return next(filter(None, (driver.reading.write_keyword(sql) for driver in ALL_DRIVERS.values())), None)
 
 
 def driver_timeouts() -> dict:
@@ -101,8 +80,3 @@ def get_driver(db_type: str, connect_timeout: float = None, query_timeout: float
         )
     return driver_class(connect_timeout=connect_timeout, query_timeout=query_timeout, max_rows=max_rows,
                         writes=writes)
-
-
-def get_available_drivers() -> dict:
-    """Returns only the drivers that are actually available."""
-    return DRIVER_LABELS.copy()

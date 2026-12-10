@@ -1,10 +1,9 @@
 """
-Data Sources - Strategy pattern for multiple data sources.
-Supports databases (through db_drivers) and HTTP/REST.
+Where the rows of a query come from: its database connection, or an HTTP address that answers with JSON. A type
+of source reads the rows of a query, and the test of a source shows that read.
 """
 import logging
 import requests
-from abc import ABC, abstractmethod
 from urllib.parse import urljoin
 from flask import current_app
 from db_drivers import TooManyRows, row_limit
@@ -25,26 +24,22 @@ def _default_http_timeout() -> int:
         return 30
 
 
-class DataSource(ABC):
-    """Base interface for all data sources."""
-    
-    @abstractmethod
-    def execute(self, config: dict) -> tuple:
-        """Runs the request; returns (columns, rows as a list of dicts)."""
-        pass
-    
-    @abstractmethod
-    def test(self, config: dict) -> dict:
-        """Tests the configuration; returns {'success', 'message', 'details'}."""
-        pass
+class DatabaseSource:
+    """The SQL of the query, run on its database connection."""
+    tested = 'Valid query'
+
+    @staticmethod
+    def read(query) -> tuple:
+        return _connection(query).execute_query(query.sql_query)
 
 
-class HttpDataSource(DataSource):
-    """
-    Generic HTTP/REST data source.
-    Supports GET/POST with authentication and JSON response parsing.
-    """
-    
+class HttpSource:
+    """An HTTP/REST address, read with GET or POST, its authentication, and the JSON path to the rows."""
+    tested = 'Connection successful'
+
+    def read(self, query) -> tuple:
+        return self.execute(query.get_source_config())
+
     def execute(self, config: dict) -> tuple:
         url = config.get('url')
         if not url:
@@ -127,44 +122,6 @@ class HttpDataSource(DataSource):
             raise ValueError(f"Invalid response: the list holds {kind} values, not objects with fields")
         return data
 
-    def test(self, config: dict) -> dict:
-        try:
-            columns, rows = self.execute(config)
-            return {
-                'success': True,
-                'message': f'Connection successful, {len(rows)} rows returned',
-                'details': {
-                    'columns': columns,
-                    'row_count': len(rows),
-                    'sample_rows': rows[:5]
-                }
-            }
-        except Exception as e:
-            return {
-                'success': False,
-                'message': redact_secrets(str(e))
-            }
-
-
-# === FACTORY ===
-
-class DataSourceFactory:
-    """Factory that creates the right DataSource instance."""
-    
-    _sources = {
-        'http': HttpDataSource,
-    }
-    
-    @classmethod
-    def get_source(cls, source_type: str) -> DataSource:
-        """DataSource instance for a source type ('http')."""
-        source_class = cls._sources.get(source_type.lower())
-        if not source_class:
-            raise ValueError(f"Unsupported source type: {source_type}")
-        return source_class()
-
-
-# === HELPER FUNCTIONS ===
 
 def _connection(query):
     from models import db, DatabaseConnection
@@ -176,31 +133,32 @@ def _connection(query):
     return conn
 
 
+# The types of source, by the source_type of a query: any other type reads its database
+SOURCES = {'database': DatabaseSource(), 'http': HttpSource()}
+
+
+def _source_of(query):
+    return SOURCES.get(query.source_type, SOURCES['database'])
+
+
 def execute_query_source(query) -> tuple:
     """
     Runs the query on its source; returns (columns, rows). The source type decides: an
     HTTP query may still have the connection it had before being switched to HTTP.
     """
-    if query.source_type == 'http':
-        return DataSourceFactory.get_source('http').execute(query.get_source_config())
-    return _connection(query).execute_query(query.sql_query)
+    return _source_of(query).read(query)
 
 
 def test_query_source(query) -> dict:
-    """Tests the source of a query; returns {'success', 'message', 'details'}."""
-    if query.source_type == 'http':
-        try:
-            config = query.get_source_config()
-        except ValueError as e:   # a token saved with another key
-            return {'success': False, 'message': str(e)}
-        return DataSourceFactory.get_source('http').test(config)
+    """Tests the source of a query by reading it; returns {'success', 'message', 'details'}."""
+    source = _source_of(query)
     try:
-        columns, rows = _connection(query).execute_query(query.sql_query)
+        columns, rows = source.read(query)
     except Exception as e:
         return {'success': False, 'message': redact_secrets(str(e))}
     return {
         'success': True,
-        'message': f'Valid query, {len(rows)} rows returned',
+        'message': f'{source.tested}, {len(rows)} rows returned',
         'details': {
             'columns': columns,
             'row_count': len(rows),

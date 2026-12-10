@@ -45,8 +45,30 @@ def test_every_setting_is_documented():
     assert IBMI_SCRIPT <= set(re.findall(r'`(IBMI_[A-Z]+)`', (ROOT / 'docs' / 'ibmi-driver.md').read_text(encoding='utf-8')))
 
 
+def test_the_driver_table_matches_what_the_drivers_declare():
+    """
+    Name, what pip installs (as requirements.txt), port, and the ; refused where the driver joins the fields; and a
+    point for each driver on what stands below the check.
+    """
+    from db_drivers import ALL_DRIVERS
+    requirements = (ROOT / 'requirements.txt').read_text(encoding='utf-8')
+    table = CONFIGURATION.split('| Database | Library | Port | Notes |\n', 1)[1].split('\n\n', 1)[0]
+    rows = {cells[0]: cells[1:] for cells in
+            ([cell.strip() for cell in line.strip('|').split('|')] for line in table.splitlines()[1:])}
+    assert set(rows) == {driver.label for driver in ALL_DRIVERS.values()}
+    for driver in ALL_DRIVERS.values():
+        library, port, notes = rows[driver.label]
+        assert library.startswith(f'`{driver.package}`' if driver.package else 'built in'), driver.label
+        assert not driver.package or re.search(rf'^{re.escape(driver.package)}==', requirements, re.M), driver.label
+        assert port == (str(driver.default_port) if driver.network and driver.port_field else ''), driver.label
+        assert ('`;`' in notes) == bool(driver.semicolon_free), driver.label
+    # And what stands below the check of writes on its database, read-only mode or rollback
+    below = CONFIGURATION.split('Below the check:\n\n', 1)[1].split('\n\n', 1)[0]
+    assert [driver.label for driver in ALL_DRIVERS.values() if f'**{driver.label}**' not in below] == []
+
+
 def test_links_point_to_existing_files_and_headings():
-    for page in [ROOT / 'README.md'] + DOCS:
+    for page in [ROOT / 'README.md', ROOT / 'CONTRIBUTING.md'] + DOCS:
         text = page.read_text(encoding='utf-8')
         for target in re.findall(r'\]\(([^)\s]+)\)', text):
             if target.startswith(('http://', 'https://', 'mailto:')):
@@ -114,6 +136,10 @@ def test_docs_use_the_interface_labels():
     """Buttons and menus named in the docs exist in the templates."""
     templates = ' '.join(p.read_text(encoding='utf-8') for p in (ROOT / 'templates').glob('*.html'))
     templates += (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+    # The types of database, as the connection form shows them, and the fields and guides of the types of channel
+    from db_drivers import ALL_DRIVERS
+    templates += ' '.join(driver.label for driver in ALL_DRIVERS.values())
+    templates += ' '.join(path.read_text(encoding='utf-8') for path in (ROOT / 'channels').glob('*.py'))
     for page in [ROOT / 'README.md'] + DOCS:
         for label in re.findall(r'\*\*([A-Z][A-Za-z ]+?)\*\*', page.read_text(encoding='utf-8')):
             if label in ('Required', 'Log', 'Network access', 'External monitoring', 'Backup',

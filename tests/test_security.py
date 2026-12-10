@@ -18,7 +18,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -28,8 +28,10 @@ from flask_apscheduler import APScheduler
 from config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
 from models import db, MonitoredQuery, DatabaseConnection, NotificationChannel, QueryLog
 from utils import redact_secrets, RedactSecretsFilter
-from validators import write_statement_keyword
+from db_drivers import ALL_DRIVERS, write_keyword
+from db_drivers.reading import Reading
 from tests.helpers import job_result, make_query
+from tests import edges
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -182,45 +184,154 @@ class TestTestQuery:
                                                 json={'sql': 'SELECT * FROM orders'}))
         assert result['valid'] is True
 
-    def test_keyword_check_reads_the_whole_statement(self):
+    def test_what_every_database_reads_alike(self):
         reads = ['select 1', '  WITH x AS (SELECT 1) SELECT * FROM x', "SELECT 'DELETE' AS a, \"UPDATE\" FROM t",
                  "SELECT REPLACE(name, 'a', 'b'), last_update FROM t", 'SELECT 1; -- DROP TABLE t',
-                 "SELECT '--', 1 FROM t", 'SELECT 1;', '(SELECT 1) UNION (SELECT 2)',
-                 # The settings SQL Server queries start with, with or without ;
-                 'SET NOCOUNT ON; SELECT 1', 'set nocount on\nselect 1', 'SET NOCOUNT ON',
+                 "SELECT '--', 1 FROM t", 'SELECT 1;', '(SELECT 1) UNION (SELECT 2)', "SELECT 'it''s' FROM t",
+                 "SELECT 'x''' AS q", 'SELECT 1 /**/ AS a', 'SELECT 1 /*/**/*/ AS a',
+                 'SELECT 1 AS a -- note\r\nFROM t', 'SELECT 1 -- note\r']
+        writes = {'/* note */ -- line\n delete from orders': 'DELETE', 'EXEC proc': 'EXEC', 'CALL proc()': 'CALL',
+                  'WITH gone AS (DELETE FROM t RETURNING *) SELECT * FROM gone': 'DELETE',
+                  'SELECT 1; DROP TABLE orders': 'DROP', 'SELECT * INTO copy FROM orders': 'INTO',
+                  "SELECT '--', 1; DELETE FROM t": 'DELETE', 'REPLACE INTO t VALUES (1)': 'REPLACE',
+                  'SELECT * FROM t FOR UPDATE': 'UPDATE', '{CALL LIB.PROC()}': 'CALL',
+                  'SELECT * /* c */INTO copy FROM orders': 'INTO',
+                  # In doubt it refuses: what is left open could end where the database sees it end
+                  "SELECT 'open": 'an unclosed string', 'SELECT /* open': 'an unclosed comment',
+                  # SQL Server and PostgreSQL end a line at a carriage return too: there DELETE and COMMIT ran
+                  'SELECT 1 --\rDELETE FROM t COMMIT': 'a comment with a line break other than a newline',
+                  'SELECT 1 -- a\x85DELETE FROM t\n': 'a comment with a line break other than a newline'}
+        for db_type in ALL_DRIVERS:
+            assert [write_keyword(sql, db_type) for sql in reads] == [None] * len(reads), db_type
+            assert {sql: write_keyword(sql, db_type) for sql in writes} == writes, db_type
+            # MySQL reads "..." as a string
+            unclosed = 'an unclosed string' if db_type == 'mysql' else 'an unclosed name'
+            assert write_keyword('SELECT "open', db_type) == unclosed, db_type
+
+    def test_every_driver_declares_its_reading(self):
+        assert all(isinstance(driver.reading, Reading) for driver in ALL_DRIVERS.values())
+        # Without a known database, as any of them could read it
+        assert write_keyword("SELECT 1 /* /* */ ' */; DELETE FROM t; --'", 'sqlite') is None
+        assert write_keyword("SELECT 1 /* /* */ ' */; DELETE FROM t; --'") == 'DELETE'
+        assert write_keyword('SELECT 1') is None
+        # Some databases end the text at a NUL, MySQL ends a comment there: in doubt, refused
+        assert write_keyword('SELECT 1 -- a\x00; DELETE FROM t', 'sqlserver') == 'a NUL character'
+
+    def test_mysql(self):
+        """# and -- followed by a space open comments, \\ escapes, "..." is a string, /*! */ holds code."""
+        reads = ['SELECT /*! STRAIGHT_JOIN */ a FROM t', "SELECT '/*! DROP TABLE t */' AS a", '# orders late\nSELECT 1',
+                 '#one\n  # two\nSELECT 1', "SELECT 'Don\\'t delete' AS note", 'SELECT 1 # delete', 'VALUES ROW(1)',
+                 'TABLE t', 'SELECT `a;b` FROM t', 'SELECT "it\\"s" FROM t', 'SELECT 1 --\x01 DELETE FROM t',
+                 'SELECT 1 --', 'SELECT 1 --\x7f DELETE FROM t',
+                 # Code the server runs only if its version fits, with its strings closed: read as code
+                 "SELECT /*!50000 'x' */ 1 AS a", 'SELECT \\N AS a']
+        writes = {'/*!50000 DROP TABLE orders */': 'DROP', 'SELECT 1; /*M!100100 DELETE FROM t */': 'DELETE',
+                  '/*!!! note */ DROP TABLE orders': 'NOTE', '# note\nDROP TABLE orders': 'DROP',
+                  '# note\nSET GLOBAL read_only = 0': 'SET', "SELECT 'x\\'' , 1 INTO OUTFILE '/tmp/x' -- '": 'INTO',
+                  "SELECT 1--1, 1 INTO OUTFILE '/tmp/x'": 'INTO',
+                  'SELECT "x\\"" , 1 INTO OUTFILE \'/tmp/x\' -- "': 'INTO', 'SELECT 1; `proc`': '`PROC`',
+                  # A space past ASCII does not make -- a comment: MySQL reads 1 - -x, and writes the file
+                  "SELECT 1 --\u00a0x, 2 INTO OUTFILE '/tmp/x'\nFROM (SELECT 3 AS `\u00a0x`) t": 'INTO',
+                  # /*! */ and /*M! */ run on the server only if its version fits, and the check cannot know it: an
+                  # apostrophe inside, that the server ignores where the version does not fit, leaves it unclosed
+                  "/*!99999 ' */ DROP TABLE t -- '": 'an unclosed string',
+                  "/*M! ' */ DROP TABLE t -- '": 'an unclosed string',
+                  "SELECT 1 /*!99999 ' */ INTO OUTFILE '/tmp/x' -- '": 'an unclosed string',
+                  # A comment inside ends elsewhere for the server: # and -- at the end of the line, past the */,
+                  # where the version fits; a /* */, also in a string ('/*') or sharing its * with */ (/*/), past
+                  # the first */ where it does not
+                  "/*!50000 # */ '\n DROP TABLE t */ -- '": 'a comment inside /*! */',
+                  "SELECT 1 /*!50000 -- */ '\n INTO OUTFILE '/tmp/x' */ -- '": 'a comment inside /*! */',
+                  "SELECT 1 /*!50000 /*/ ' */ INTO OUTFILE '/tmp/x' */ -- '": 'a comment inside /*! */',
+                  "SELECT 1 /*!99999 '/*' */ ' */ INTO OUTFILE '/tmp/x' -- '": 'a comment inside /*! */',
+                  'SELECT 1 /*!50000 1': 'an unclosed comment',
+                  # Code the server runs if the version fits is still read: a write in it is refused
+                  '/*!50000 TRUNCATE TABLE t */': 'TRUNCATE',
+                  # A write word glued to a number is a word of its own: .1 and INTO, 1e0 and INTO, \\N (NULL) and INTO
+                  "SELECT .1INTO OUTFILE '/tmp/x'": 'INTO', "SELECT 1e0INTO OUTFILE '/tmp/x'": 'INTO',
+                  "SELECT 1.5INTO OUTFILE '/tmp/x'": 'INTO', "SELECT \\NINTO OUTFILE '/tmp/x'": 'INTO'}
+        assert [write_keyword(sql, 'mysql') for sql in reads] == [None] * len(reads)
+        assert {sql: write_keyword(sql, 'mysql') for sql in writes} == writes
+
+    def test_mysql_reads_as_the_session_does(self):
+        """sql_mode of the session: ANSI_QUOTES makes "..." a name, NO_BACKSLASH_ESCAPES the backslash a character."""
+        from db_drivers.mysql import MySQLDriver
+        connection = MagicMock()
+        connection.cursor.return_value.fetchone.return_value = ('ANSI_QUOTES,NO_BACKSLASH_ESCAPES',)
+        sql = "SELECT 'a\\' ; DELETE FROM t; -- '"
+        assert write_keyword(sql, 'mysql') is None
+        with pytest.raises(ValueError, match='contains DELETE, which can change data as this session'):
+            MySQLDriver().run(connection, sql)
+        reading = MySQLDriver().session_reading(connection)
+        assert (reading.double_quotes, reading.backslash) == ('name', False)
+        assert reading.write_keyword('SELECT 1; "proc"') == '"PROC"'
+
+    def test_postgres_reads_as_the_session_does(self):
+        """standard_conforming_strings off: the backslash escapes in '...' too, and what follows \\'' is code."""
+        from db_drivers.postgres import PostgresDriver
+        connection = MagicMock()
+        connection.info.parameter_status.return_value = 'off'
+        sql = "SELECT '\\''; COMMIT; DELETE FROM t; --'"
+        assert write_keyword(sql, 'postgres') is None
+        with pytest.raises(ValueError, match='contains COMMIT, which can change data as this session'):
+            PostgresDriver().run(connection, sql)
+        connection.info.parameter_status.assert_called_with('standard_conforming_strings')
+        connection.info.parameter_status.return_value = 'on'
+        assert PostgresDriver().session_reading(connection).backslash is False
+
+    def test_sql_server(self):
+        """The ; between statements is optional: the words that do not read count wherever they are."""
+        reads = ['SET NOCOUNT ON; SELECT 1', 'set nocount on\nselect 1', 'SET NOCOUNT ON',
                  'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED\nSELECT 1',
                  'SET TRANSACTION ISOLATION LEVEL SNAPSHOT SET NOCOUNT OFF; WITH x AS (SELECT 1) SELECT * FROM x',
                  'SET DATEFORMAT dmy; SELECT 1', 'set dateformat ymd select 1',
                  'DECLARE @since date = GETDATE(); SELECT * FROM t WHERE d > @since',
                  'DECLARE @since date = GETDATE()\nSELECT * FROM t WHERE d > @since',
-                 # MySQL runs what /*! */ holds: a hint, here
-                 'SELECT /*! STRAIGHT_JOIN */ a FROM t', "SELECT '/*! DROP TABLE t */' AS a",
-                 '# orders late\nSELECT 1', '#one\n  # two\nSELECT 1']
-        assert [write_statement_keyword(sql) for sql in reads] == [None] * len(reads)
-        writes = {'/* note */ -- line\n delete from orders': 'DELETE', 'EXEC proc': 'EXEC', 'CALL proc()': 'CALL',
-                  'WITH gone AS (DELETE FROM t RETURNING *) SELECT * FROM gone': 'DELETE',
-                  'SELECT 1; DROP TABLE orders': 'DROP', 'SELECT * INTO copy FROM orders': 'INTO',
-                  "SELECT '--', 1; DELETE FROM t": 'DELETE', 'SET NOCOUNT ON DELETE FROM t': 'DELETE',
-                  'SET NOCOUNT ON; UPDATE t SET a = 1': 'UPDATE', 'SET ROWCOUNT 10; SELECT 1': 'SET',
-                  'SET NOCOUNT ONE; SELECT 1': 'SET', 'SET @since = 1; SELECT 1': 'SET',
-                  'REPLACE INTO t VALUES (1)': 'REPLACE', 'SELECT * FROM t FOR UPDATE': 'UPDATE',
-                  '/*!50000 DROP TABLE orders */': 'DROP', 'SELECT 1; /*M!100100 DELETE FROM t */': 'DELETE',
+                 'SELECT [DELETE], "UPDATE" FROM [t]; WITH "x" AS (SELECT 1) SELECT 1', 'SELECT [a]]b] FROM t']
+        writes = {'SET NOCOUNT ON DELETE FROM t': 'DELETE', 'SET NOCOUNT ON; UPDATE t SET a = 1': 'UPDATE',
+                  'SET ROWCOUNT 10; SELECT 1': 'SET', 'SET NOCOUNT ONE; SELECT 1': 'SET',
+                  'SET @since = 1; SELECT 1': 'SET',
                   'DECLARE @n int DELETE FROM t': 'DELETE', 'SET DATEFORMAT xyz; SELECT 1': 'SET',
-                  # A statement that starts with a sign: its first word still counts
-                  '/*!!! note */ DROP TABLE orders': 'NOTE', '{CALL LIB.PROC()}': 'CALL',
-                  '# note\nDROP TABLE orders': 'DROP', '# note\nSET GLOBAL read_only = 0': 'SET'}
-        assert {sql: write_statement_keyword(sql) for sql in writes} == writes
+                  '[dbo].[CleanUp]': '[DBO]', 'SET NOCOUNT ON; "Clean Up"': '"CLEAN UP"',
+                  'SELECT 1 COMMIT': 'COMMIT', 'BEGIN TRAN SELECT 1': 'BEGIN', 'SELECT 1 KILL 52': 'KILL',
+                  # A word glued to a number is a word of its own: 1 and KILL
+                  'SELECT 1KILL 52': 'KILL',
+                  # ]] is a ] inside the name; comments nest
+                  "SELECT 1 AS [a]]'] DELETE FROM t COMMIT --'": 'COMMIT',
+                  "SELECT 1 /* /* */ ' */ DELETE FROM t --'": 'DELETE'}
+        assert [write_keyword(sql, 'sqlserver') for sql in reads] == [None] * len(reads)
+        assert {sql: write_keyword(sql, 'sqlserver') for sql in writes} == writes
+        # ſ is a letter of a name, not an S: SQL Server would run the procedure ſelect
+        assert write_keyword('\u017felect', 'sqlserver') is not None
+        for word in ('BEGIN', 'COMMIT', 'ROLLBACK', 'SAVE', 'KILL', 'SHUTDOWN', 'BACKUP', 'RESTORE', 'DBCC',
+                     'RECONFIGURE'):
+            assert write_keyword(f'SELECT 1 {word} x', 'sqlserver') == word
 
-    def test_a_name_in_quotes_or_brackets_at_the_start(self):
-        """SQL Server runs [dbo].[CleanUp] as it runs dbo.CleanUp: refused in every dialect, named as written."""
-        for db_type in (None, 'postgres', 'sqlserver', 'mysql'):
-            assert write_statement_keyword('[dbo].[CleanUp]', db_type) == '[DBO]'
-            assert write_statement_keyword('SET NOCOUNT ON; "Clean Up"', db_type) == '"CLEAN UP"'
-            assert write_statement_keyword('SELECT 1; `proc`', db_type) == '`PROC`'
-            assert write_statement_keyword('SELECT [DELETE], "UPDATE" FROM [t]; WITH "x" AS (SELECT 1) SELECT 1',
-                                           db_type) is None
-        assert write_statement_keyword('dbo.CleanUp') == 'DBO'
-        assert write_statement_keyword('\x009\x00') is None   # its own marks are taken out of the text first
+    def test_oracle_sqlite_and_db2(self):
+        assert write_keyword("SELECT q'[don't delete]' AS note FROM dual", 'oracle') is None
+        assert write_keyword("SELECT nq'{it's}' FROM dual", 'oracle') is None
+        assert write_keyword("SELECT q'!x!' FROM dual; DELETE FROM t", 'oracle') == 'DELETE'
+        assert write_keyword("SELECT q'[]' AS e FROM dual", 'oracle') is None
+        assert write_keyword("SELECT ']',q'[x]' FROM dual", 'oracle') is None
+        assert write_keyword("SELECT q'[a]'INTO x FROM dual", 'oracle') == 'INTO'
+        assert write_keyword("SELECT q'", 'oracle') == 'an unclosed string'
+        assert write_keyword("SELECT xq'[' FROM t; DELETE FROM t --]'", 'oracle') == 'DELETE'
+        assert write_keyword('VALUES 1', 'oracle') == 'VALUES'
+        assert write_keyword('SELECT [a] FROM t; VALUES (1)', 'sqlite') is None
+        # SQLite reads [...] as a name, where ' is a letter
+        assert write_keyword("SELECT [it's] FROM t; DELETE FROM t --'", 'sqlite') == 'DELETE'
+        assert write_keyword('SELECT [DELETE] FROM [t]', 'sqlite') is None
+        assert write_keyword('SELECT `a;b` FROM t', 'sqlite') is None
+        assert write_keyword('SELECT [a]]; DELETE FROM t; --]', 'sqlite') == 'DELETE'
+        assert write_keyword('SELECT 1 AS [] FROM t', 'sqlite') is None
+        assert write_keyword('SELECT [a]INTO b', 'sqlite') == 'INTO'
+        for db_type in ('as400', 'ibmi'):
+            assert write_keyword('DECLARE GLOBAL TEMPORARY TABLE t (a INT)', db_type) == 'DECLARE'
+            # Db2 nests comments: what follows the outer one runs
+            assert write_keyword("SELECT 1 /* /* */ ' */; DELETE FROM t; --'", db_type) == 'DELETE'
+            assert write_keyword('VALUES 1', db_type) is None
+            # A function with effects called from a SELECT gets through: only a user that can only read stops it
+            assert write_keyword("SELECT QSYS2.QCMDEXC('DLTF X') FROM SYSIBM.SYSDUMMY1", db_type) is None
 
     def test_postgres_text_between_dollars(self):
         """PostgreSQL quotes text between $$: what they hold is text, what follows them is code."""
@@ -230,11 +341,17 @@ class TestTestQuery:
                     # After a letter, of any alphabet, $$ is part of a name
                     "SELECT 1 AS x$$; DELETE FROM t; --'$$": 'DELETE',
                     "SELECT 1 AS \u20ac$$; DELETE FROM t; --'$$": 'DELETE',
+                    "SELECT 1 AS _$$; DELETE FROM t; --'$$": 'DELETE',
                     "SELECT '$$'; DELETE FROM t": 'DELETE',
-                    'SELECT $$DELETE$$ AS label, $x$ -- $x$ AS b FROM t': None, "SELECT $$it's$$ AS a": None}
-        assert {sql: write_statement_keyword(sql, 'postgres') for sql in postgres} == postgres
+                    # Any character past ASCII in the tag, as a letter: $×$ quotes as $a$ does
+                    "SELECT $\u00d7$ ' $\u00d7$; DELETE FROM t; --'": 'DELETE',
+                    "SELECT $\u0663\u00d7$ ' $\u0663\u00d7$; DELETE FROM t; --'": 'DELETE',
+                    'SELECT $$DELETE$$ AS label, $x$ -- $x$ AS b FROM t': None, "SELECT $$it's$$ AS a": None,
+                    # Comments nest: what follows the outer one runs
+                    "SELECT 1 /* /* */ ' */; DELETE FROM t; --'": 'DELETE', 'VALUES (1)': None, 'TABLE t': None}
+        assert {sql: write_keyword(sql, 'postgres') for sql in postgres} == postgres
         # Elsewhere $$ quotes nothing: in SQL Server $x$ is an amount and a name, and what is between them runs
-        assert write_statement_keyword('SELECT $x$; DELETE FROM t; SELECT $x$', 'sqlserver') == 'DELETE'
+        assert write_keyword('SELECT $x$; DELETE FROM t; SELECT $x$', 'sqlserver') == 'DELETE'
 
     def test_postgres_escape_text(self):
         """In E'...' of PostgreSQL \\' is a quote inside the text: what follows the closing quote is code."""
@@ -243,9 +360,9 @@ class TestTestQuery:
                     "SELECT E'it''s \\' DELETE' AS a": None,
                     # After a letter the E is part of a name, and the text that follows is plain: \ is a character
                     "SELECT nameE'\\'; DELETE FROM t; --'": 'DELETE'}
-        assert {sql: write_statement_keyword(sql, 'postgres') for sql in postgres} == postgres
+        assert {sql: write_keyword(sql, 'postgres') for sql in postgres} == postgres
         # In SQL Server E'\' is a name and a plain text, and what follows runs
-        assert write_statement_keyword("SELECT E'\\'; DELETE FROM t; --'", 'sqlserver') == 'DELETE'
+        assert write_keyword("SELECT E'\\'; DELETE FROM t; --'", 'sqlserver') == 'DELETE'
 
     def test_the_connection_gives_the_check_its_type(self, app, client):
         """The test of a query on PostgreSQL refuses, or asks, before running it."""
@@ -297,9 +414,8 @@ class TestSecrets:
         response = requests.Response()
         response.status_code, response.url = 401, 'https://api.example.com/items?apikey=TOPSECRET-123'
         from monitor_service import monitor_service
-        with patch('data_sources.requests.request', return_value=response), \
-             patch('monitor_service.email_service.send_system_notification',
-                   return_value={'success': True}) as alert:
+        with edges.http_request(return_value=response), \
+             edges.system_emails(return_value={'success': True}) as alert:
             monitor_service.check_query(query, force=True)
         log = QueryLog.query.filter_by(query_id=query.id).first()
         assert '401' in log.error_message and 'TOPSECRET' not in log.error_message
@@ -307,12 +423,14 @@ class TestSecrets:
         assert alert.called and 'TOPSECRET' not in json.dumps(alert.call_args.args, default=str)
 
     def test_telegram_error_does_not_show_the_token(self, app):
-        from notification_service import notification_service
+        from channels import CHANNEL_TYPES
+        from channels.base import Message
         error = requests.ConnectionError("HTTPSConnectionPool(host='api.telegram.org', port=443): "
                                          "Max retries exceeded with url: /bot123456:SECRETtokenSECRETtoken123/sendMessage")
-        with patch('notification_service.requests.post', side_effect=error):
-            result = notification_service._post_telegram('123456:SECRETtokenSECRETtoken123', '42', 'hi')
-        assert result['success'] is False and 'SECRET' not in result['message']
+        with edges.http_post(side_effect=error):
+            result = CHANNEL_TYPES['telegram']().send({'bot_token': '123456:SECRETtokenSECRETtoken123', 'chat_id': '4'},
+                                                      Message(MonitoredQuery(name='Q'), 'monitor_failed', title='hi'))
+        assert result.success is False and 'SECRET' not in result.message
 
     @pytest.mark.parametrize('path, secret', [('/hooks/catch/1234567/abcde12/', 'abcde12'),
                                               ('/api/webhook/allarme_unità', 'allarme')])
@@ -330,9 +448,9 @@ class TestSecrets:
         query = make_query(channels=[channel])
         moved = requests.Response()
         moved.status_code, moved.headers['Location'] = 301, url.replace('http:', 'https:')
-        with patch('notification_service.requests.request', return_value=moved):
-            redirect = notification_service.send_to_channel(channel, query, [{'ID': 1}])['message']
-        no_answer = notification_service.test_channel(channel)['message']
+        with edges.http_request(return_value=moved):
+            redirect = notification_service.send_to_channel(channel, query, [{'ID': 1}]).message
+        no_answer = notification_service.test_channel(channel).message
         notification_service.send_system_message(query, 'query_failing', 'Failing', ['x'])
         assert 'https://127.0.0.1' in redirect and '127.0.0.1' in no_answer and '/***' in no_answer
         assert not [text for text in (redirect, no_answer, channel.last_error, caplog.text) if secret in text]

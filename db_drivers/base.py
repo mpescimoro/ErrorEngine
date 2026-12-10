@@ -2,6 +2,7 @@
 from abc import ABC, abstractmethod
 from datetime import date, datetime, time
 from decimal import Decimal
+import importlib.util
 import logging
 import math
 import threading
@@ -102,10 +103,27 @@ class TooManyRows(Exception):
 
 
 class DatabaseDriver(ABC):
-    """Common interface for all databases."""
+    """
+    Common interface for all databases. Each driver declares what the form, the documentation and the check of
+    writes need to know of it: the attributes below, every one where its database differs from the default.
+    """
 
     name = "base"
+    label = ''
     default_port = None
+    # The fields of the connection form: host (and port, unless port_field is False), username and password
+    network = True
+    port_field = True
+    credentials = True
+    database_label = 'Database'
+    database_help = 'Database name'
+    # The module it connects with, imported only to connect, and what pip installs for it ('' if nothing)
+    library = ''
+    package = ''
+    # The fields the driver joins into the text of the connection: a ; there would add a setting of its own
+    semicolon_free = ()
+    # How its database reads the text of a query (reading.Reading): every driver declares it
+    reading = None
     # True where the connection saves each statement as it runs: then run has nothing to commit or roll back
     autocommit = False
 
@@ -128,13 +146,21 @@ class DatabaseDriver(ABC):
         """Runs a query and returns (columns, rows), rows a list of Row. Oracle, IBM i and AS/400 read their own way."""
         cursor = connection.cursor()
         try:
-            cursor.execute(sql)
+            self.send(connection, cursor, sql)
             if not cursor.description:
                 return [], []   # nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
             columns = [desc[0] for desc in cursor.description]
             return columns, [self._row(columns, row) for row in self._fetch_rows(cursor)]
         finally:
             cursor.close()
+
+    def send(self, connection, cursor, sql: str):
+        """Runs the statement on the cursor of execute_query, where the driver sends it its own way."""
+        cursor.execute(sql)
+
+    @classmethod
+    def installed(cls) -> bool:
+        return not cls.library or importlib.util.find_spec(cls.library) is not None
 
     def run(self, connection, sql: str) -> tuple:
         """
@@ -143,6 +169,11 @@ class DatabaseDriver(ABC):
         to refuse it where the driver can (read_only). Every driver goes through here, autocommit ones too.
         """
         if not self.writes:
+            # The text again, as this session reads it: MySQL reads " and \ as its sql_mode says
+            keyword = self.session_reading(connection).write_keyword(sql)
+            if keyword:
+                raise ValueError(f"The query contains {keyword}, which can change data as this session of the "
+                                 "database reads it, and the connection does not allow it")
             self.read_only(connection)
         columns, rows = self.execute_query(connection, sql)
         # Two columns with the same name would be one in the rows, with the value of the last: say it instead
@@ -164,18 +195,23 @@ class DatabaseDriver(ABC):
         data, where the driver can. Here nothing, and the rollback of run undoes what gets through.
         """
 
-    @staticmethod
-    def check_fields(host: str, database: str, username: str):
+    def session_reading(self, connection):
+        """How this session of the database reads the text, where a setting of the server can change it."""
+        return self.reading
+
+    def check_fields(self, host: str, database: str, username: str):
         """
-        For the drivers that join the fields into the text of the connection: a ; there would add a setting of
-        its own, as another host where the saved password goes. Refused, also for a connection saved before.
+        A ; in a field joined into the text of the connection would add a setting of its own, as another host
+        where the saved password goes. Refused before connecting, also for a connection saved before.
         """
-        for label, value in (('Host', host), ('Database', database), ('Username', username)):
+        fields = {'host': ('Host', host), 'database': ('Database', database), 'username': ('Username', username)}
+        for label, value in (fields[name] for name in self.semicolon_free):
             if value and ';' in str(value):
                 raise ValueError(f"{label}: the character ; is not allowed")
 
     def open(self, host: str, port: int, database: str, username: str, password: str):
         """connect() with a guaranteed time limit for the whole connection phase."""
+        self.check_fields(host, database, username)
         # A connection saved without a port uses the driver's, as the test in the form does
         port = port or self.default_port
         if not self.connect_timeout:
@@ -196,13 +232,19 @@ class DatabaseDriver(ABC):
             pass
 
     def test_connection(self, host: str, port: int, database: str, username: str, password: str) -> dict:
-        """Tests the connection, whatever the driver."""
+        """Tests the connection, whatever the driver; the error with the secrets of its text hidden."""
         try:
             conn = self.open(host, port, database, username, password)
-            self.close(conn)
+            try:
+                self.probe(conn)
+            finally:
+                self.close(conn)
             return {'status': 'ok', 'message': 'Connection successful'}
         except Exception as e:
             return {'status': 'error', 'message': redact_secrets(str(e))}
+
+    def probe(self, connection):
+        """What the test of a connection runs once connected, where connecting alone proves little."""
 
     def _fetch_rows(self, cursor) -> list:
         """The rows of a DB-API cursor: past max_rows TooManyRows, without reading the rest."""
