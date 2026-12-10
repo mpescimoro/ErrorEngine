@@ -211,6 +211,17 @@ class TestTestQuery:
                   '# note\nDROP TABLE orders': 'DROP', '# note\nSET GLOBAL read_only = 0': 'SET'}
         assert {sql: write_statement_keyword(sql) for sql in writes} == writes
 
+    def test_a_name_in_quotes_or_brackets_at_the_start(self):
+        """SQL Server runs [dbo].[CleanUp] as it runs dbo.CleanUp: refused in every dialect, named as written."""
+        for db_type in (None, 'postgres', 'sqlserver', 'mysql'):
+            assert write_statement_keyword('[dbo].[CleanUp]', db_type) == '[DBO]'
+            assert write_statement_keyword('SET NOCOUNT ON; "Clean Up"', db_type) == '"CLEAN UP"'
+            assert write_statement_keyword('SELECT 1; `proc`', db_type) == '`PROC`'
+            assert write_statement_keyword('SELECT [DELETE], "UPDATE" FROM [t]; WITH "x" AS (SELECT 1) SELECT 1',
+                                           db_type) is None
+        assert write_statement_keyword('dbo.CleanUp') == 'DBO'
+        assert write_statement_keyword('\x009\x00') is None   # its own marks are taken out of the text first
+
     def test_postgres_text_between_dollars(self):
         """PostgreSQL quotes text between $$: what they hold is text, what follows them is code."""
         postgres = {"SELECT $$'$$; DELETE FROM t; COMMIT; --'": 'DELETE',
@@ -267,6 +278,16 @@ class TestSecrets:
             'with url: /bot***/sendMessage'
         assert 'sig=***' in redact_secrets('https://prod.logic.azure.com/workflows/0123456789abcdef0123456789abcdef/x?sig=Abc')
         assert redact_secrets('no such table: shipments') == 'no such table: shipments'
+
+    def test_redact_a_password_with_at_signs(self):
+        # The host is after the last @: what comes before is all user and password
+        assert redact_secrets('https://admin:p@ss@w0rd@db.example.com/x') == 'https://***@db.example.com/x'
+
+    def test_long_path_segments_count_as_tokens_from_24_characters(self):
+        token = 'a1' * 12
+        assert redact_secrets(f'https://hooks.example.com/in/{token}/x') == 'https://hooks.example.com/in/***/x'
+        assert redact_secrets(f'https://hooks.example.com/in/{token[:23]}/x') == \
+            f'https://hooks.example.com/in/{token[:23]}/x'
 
     def test_http_source_failure_does_not_spread_the_key(self, app):
         app.config['MONITOR_FAILURE_THRESHOLD'] = 1
@@ -397,30 +418,23 @@ class TestStartup:
         assert 'python serve.py' in content
         assert 'app.py' not in content
 
-    def test_settings_that_do_not_work_are_named_at_startup(self, caplog, monkeypatch):
+    def test_a_time_zone_that_does_not_exist_is_named_at_startup(self, caplog, monkeypatch):
         import config
         from app import create_app
-        warnings = ("is not a time zone", "MAIL_USE_TLS is no longer used", "NOTIFY_RETRY_HOURS is no longer used",
-                    "SECRET_KEY is no longer used")
-        for name in ('MAIL_USE_TLS', 'NOTIFY_RETRY_HOURS', 'SECRET_KEY'):
-            monkeypatch.delenv(name, raising=False)
         with caplog.at_level(logging.WARNING, logger='app'):
             app = create_app('testing')
         with app.app_context():
             db.engine.dispose()
-        assert not any(w in caplog.text for w in warnings)
+        assert 'is not a time zone' not in caplog.text
         monkeypatch.setattr(config.TestingConfig, 'TIMEZONE', 'Europe/Rom')
-        monkeypatch.setenv('MAIL_USE_TLS', 'true')
-        monkeypatch.setenv('NOTIFY_RETRY_HOURS', '24')
-        monkeypatch.setenv('SECRET_KEY', 'k' * 64)
         with caplog.at_level(logging.WARNING, logger='app'):
             app = create_app('testing')
         with app.app_context():
             db.engine.dispose()
-        assert all(w in caplog.text for w in warnings)
+        assert "TIMEZONE='Europe/Rom' is not a time zone" in caplog.text
 
     def test_the_session_key_is_new_at_every_start(self):
-        """Not read from .env: SECRET_KEY of older versions, still there, only gets the warning above."""
+        """Not read from .env: a SECRET_KEY there changes nothing."""
         def key():
             return subprocess.run([sys.executable, '-c', 'import config; print(config.Config.SECRET_KEY)'],
                                   cwd=ROOT, env=dict(os.environ, SECRET_KEY='k' * 64), capture_output=True,
@@ -454,6 +468,22 @@ class TestStartup:
         with pytest.raises(SystemExit):
             flag('ERRORENGINE_HTTPS')
         assert 'ERRORENGINE_HTTPS=yes in .env is not true or false' in caplog.text
+
+    def test_the_limits_of_a_setting_are_allowed(self, monkeypatch):
+        from config import whole_number
+        for value in ('1', '65535'):
+            monkeypatch.setenv('ERRORENGINE_PORT', value)
+            assert whole_number('ERRORENGINE_PORT', 5000, (1, 65535)) == int(value)
+        # 0 turns the alert for failing queries off
+        monkeypatch.setenv('MONITOR_FAILURE_THRESHOLD', '0')
+        assert whole_number('MONITOR_FAILURE_THRESHOLD', 3, (0, 1000)) == 0
+
+    def test_attempts_and_threads_are_at_least_one(self):
+        # 0, or less, works as 1 and does not stop ErrorEngine
+        code = 'import config; print(config.Config.NOTIFY_ATTEMPTS, config.Config.SCHEDULER_MAX_WORKERS)'
+        result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, text=True,
+                                env=dict(os.environ, NOTIFY_ATTEMPTS='0', SCHEDULER_MAX_WORKERS='-3'))
+        assert result.stdout.split() == ['1', '1'], result.stderr
 
     def test_listening_beyond_this_computer_is_told_apart(self):
         # Without HTTPS, serve.py warns for the first four: the password would cross the network in clear

@@ -1,8 +1,7 @@
 """
-The identity of an error, version 2: the hash of the key values as a JSON list. A value containing | no longer
-merges two errors, NULL is told apart from an empty value, two columns with the same name are refused instead
-of being reduced to one. Migration 2 recomputes the hashes of the open errors, so that an upgrade notifies
-nothing again.
+The identity of an error: the hash of the key values as a JSON list. A value containing | does not merge two
+errors, NULL is told apart from an empty value, two columns with the same name are refused instead of being
+reduced to one, and there is one active error per identity.
 """
 import hashlib
 import sqlite3
@@ -11,10 +10,12 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
-import migrations
-from models import db, DatabaseConnection, ErrorRecord, SchemaMigration
-from tests.helpers import make_query
+from models import db, DatabaseConnection, ErrorRecord
+from tests.helpers import make_query, read
 from utils import get_utc_now
 
 
@@ -22,92 +23,27 @@ def h(data, keys=('ID', 'CODE')):
     return ErrorRecord.calculate_hash(data, list(keys))
 
 
-def v1(data, keys):
-    """The formula of 2.5.1, as the hashes of a database of before were computed."""
-    values = []
-    for field in keys:
-        value = next((v for k, v in data.items() if k.upper() == field.upper()), None)
-        values.append(str(value) if value is not None else '')
-    return hashlib.sha256('|'.join(values).encode()).hexdigest()
-
-
 class TestTheHash:
 
     def test_a_value_with_the_separator_stays_apart(self):
         assert h({'ID': 'a|b', 'CODE': 'c'}) != h({'ID': 'a', 'CODE': 'b|c'})
-        assert v1({'ID': 'a|b', 'CODE': 'c'}, ['ID', 'CODE']) == v1({'ID': 'a', 'CODE': 'b|c'}, ['ID', 'CODE'])
 
-    def test_null_is_not_an_empty_value(self):
-        assert h({'ID': '1', 'CODE': None}) != h({'ID': '1', 'CODE': ''})
-        assert h({'ID': '1', 'CODE': None}) == h({'ID': '1'})       # missing: as NULL
+    def test_only_the_key_fields_count(self):
+        """Their names in any case, a missing one as NULL, not as empty. Another formula would make every open
+        error look new: the hash of a row is fixed here."""
+        assert h({'ID': '001', 'CODE': 'ERR001'}) == hashlib.sha256(b'["001","ERR001"]').hexdigest()
+        assert h({'id': '001', 'code': 'ERR001', 'MESSAGE': 'B'}) == h({'ID': '001', 'CODE': 'ERR001', 'MESSAGE': 'A'})
+        assert h({'ID': '001'}) == h({'ID': '001', 'CODE': None}) != h({'ID': '001', 'CODE': ''})
+        assert h({'ID': '002', 'CODE': 'ERR001'}) != h({'ID': '001', 'CODE': 'ERR001'})
 
     def test_the_same_from_the_row_and_from_the_saved_data(self):
-        """Migration 2 computes the hashes from the saved data: they must be those of the rows."""
+        """Other key fields saved: the hashes come from the saved data, and must be those of the rows."""
         rows = [{'ID': 'ORD-1', 'CODE': None}, {'ID': 7, 'CODE': 2.5}, {'ID': True, 'CODE': 'Pescimoro à 日本'},
                 {'ID': {'a': 1, 'b': [1, 2]}, 'CODE': ''}, {'id': '9', 'code': 'x', 'OTHER': 'y'}]
         for row in rows:
             saved = ErrorRecord(error_hash='x')
             saved.set_error_data(row)
             assert h(saved.get_error_data()) == h(row), row
-
-    def test_the_migration_computes_it_as_the_model(self):
-        for row in ({'ID': '1', 'CODE': None}, {'ID': 'a|b', 'CODE': ''}, {'ID': 3}):
-            assert migrations._identity_v2(row, ['ID', 'CODE']) == h(row)
-
-
-class TestTheMigration:
-
-    def database_of_before(self, query, rows):
-        """Active errors with the hashes of 2.5.1, and migration 2 not yet run."""
-        for row in rows:
-            error = ErrorRecord(query_id=query.id, error_hash=v1(row, query.get_key_fields_list()))
-            error.set_error_data(row)
-            db.session.add(error)
-        db.session.query(SchemaMigration).filter(SchemaMigration.number >= 2).delete()
-        db.session.commit()
-
-    def check(self, query, rows):
-        from monitor_service import monitor_service
-        with patch('monitor_service.execute_query_source', return_value=(['ID', 'CODE'], rows)), \
-                patch('monitor_service.email_service.send_error_notification',
-                      return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
-            return monitor_service.check_query(query, force=True), send
-
-    def test_an_upgrade_notifies_nothing_again(self, app):
-        query = make_query(email_recipients='ops@example.com', key_fields='ID,CODE')
-        rows = [{'ID': '1', 'CODE': 'E1'}, {'ID': '2', 'CODE': None}, {'ID': '3', 'CODE': ''}]
-        self.database_of_before(query, rows)
-        resolved = ErrorRecord(query_id=query.id, error_hash='old', resolved_at=get_utc_now())
-        resolved.set_error_data({'ID': '0', 'CODE': 'E0'})
-        db.session.add(resolved)
-        db.session.commit()
-        assert migrations.run_migrations() == ['002 error identity v2']
-        db.session.expire_all()
-        assert sorted(e.error_hash for e in ErrorRecord.query.filter_by(resolved_at=None)) == sorted(map(h, rows))
-        assert db.session.get(ErrorRecord, resolved.id).error_hash == 'old'    # history as it was
-        result, send = self.check(query, rows)
-        assert (result['new_errors'], result['resolved_errors']) == (0, 0) and not send.called
-
-    def test_key_fields_changed_before_the_upgrade(self, app):
-        """Open errors saved with other key fields can share the new identity: the oldest stays, the others
-        are resolved, and ErrorEngine still starts."""
-        query = make_query(email_recipients='ops@example.com', key_fields='ID,CODE')
-        self.database_of_before(query, [{'ID': '1', 'CODE': 'a'}, {'ID': '1', 'CODE': 'b'}])
-        query.key_fields = 'ID'
-        db.session.commit()
-        assert migrations.run_migrations() == ['002 error identity v2']
-        active = ErrorRecord.query.filter_by(resolved_at=None).all()
-        assert [error.get_error_data() for error in active] == [{'ID': '1', 'CODE': 'a'}]
-        result, _ = self.check(query, [{'ID': '1', 'CODE': 'c'}])
-        assert (result['new_errors'], result['resolved_errors']) == (0, 0)
-
-    def test_an_error_hidden_by_the_old_hash_shows_up(self, app):
-        """('a|b', 'c') and ('a', 'b|c') were one error: after the upgrade the second is an error of its own."""
-        query = make_query(email_recipients='ops@example.com', key_fields='ID,CODE')
-        self.database_of_before(query, [{'ID': 'a|b', 'CODE': 'c'}])
-        migrations.run_migrations()
-        result, _ = self.check(query, [{'ID': 'a|b', 'CODE': 'c'}, {'ID': 'a', 'CODE': 'b|c'}])
-        assert (result['new_errors'], result['resolved_errors']) == (1, 0)
 
 
 class TestColumnsWithTheSameName:
@@ -165,7 +101,7 @@ class TestColumnsWithTheSameName:
                 return Statement()
 
         with pytest.raises(ValueError, match='more than one column named ID'):
-            ibmi.IBMiDriver().run(Connection(), 'SELECT 1 AS ID, 2 AS ID FROM SYSIBM.SYSDUMMY1', False)
+            ibmi.IBMiDriver().run(Connection(), 'SELECT 1 AS ID, 2 AS ID FROM SYSIBM.SYSDUMMY1')
 
     def test_refused_by_ibm_db_too(self):
         pytest.importorskip('ibm_db')
@@ -176,7 +112,7 @@ class TestColumnsWithTheSameName:
             ibm_db.field_name.side_effect = lambda statement, i: 'ID'
             ibm_db.fetch_assoc.side_effect = [{'ID': 2}, False]
             with pytest.raises(ValueError, match='more than one column named ID'):
-                AS400Driver().run('connection', 'SELECT 1 AS ID, 2 AS ID FROM SYSIBM.SYSDUMMY1', False)
+                AS400Driver().run('connection', 'SELECT 1 AS ID, 2 AS ID FROM SYSIBM.SYSDUMMY1')
 
     def test_the_check_says_so(self, app, tmp_path):
         from monitor_service import monitor_service
@@ -213,13 +149,6 @@ class TestOneFormForEveryDriver:
         from db_drivers.base import plain_value
         assert plain_value(value) == plain and type(plain_value(value)) is type(plain)
 
-    def test_a_row_keeps_the_old_text_of_what_reads_differently(self):
-        from db_drivers.sqlite import SQLiteDriver
-        row = SQLiteDriver()._row(['A', 'B', 'C', 'D'], (Decimal('12.000'), 'x', 5, datetime(2026, 11, 27, 10)))
-        assert row == {'A': 12, 'B': 'x', 'C': 5, 'D': '2026-11-27T10:00:00'}
-        assert row.legacy == {'A': '12.000', 'D': '2026-11-27 10:00:00'}
-        assert SQLiteDriver()._row(['A'], ('x',)).legacy is None
-
     def test_ibm_db_decimals_read_as_numbers(self):
         """ibm_db gives DECIMAL, NUMERIC and DECFLOAT as text; a CHAR that reads as a number stays text."""
         pytest.importorskip('ibm_db')
@@ -232,9 +161,8 @@ class TestOneFormForEveryDriver:
             ibm_db.field_type.side_effect = lambda statement, i: list(types.values())[i]
             ibm_db.fetch_assoc.side_effect = [{'AMOUNT': '12.000', 'RATE': '1.50', 'CODE': '12.000',
                                                'COMMA': '12,5'}, False]
-            columns, rows = AS400Driver().run('connection', 'SELECT * FROM T', False)
+            columns, rows = AS400Driver().run('connection', 'SELECT * FROM T')
         assert rows == [{'AMOUNT': 12, 'RATE': 1.5, 'CODE': '12.000', 'COMMA': '12,5'}]
-        assert rows[0].legacy == {'AMOUNT': '12.000', 'RATE': '1.50'}
 
     def test_jt400_timestamps_read_as_dates(self, monkeypatch):
         from db_drivers import ibmi
@@ -277,9 +205,8 @@ class TestOneFormForEveryDriver:
         statement = type('Statement', (), {'execute': lambda self, sql: True, 'getResultSet': lambda self: Rows(),
                                            'close': lambda self: None})()
         connection = type('Connection', (), {'createStatement': lambda self: statement})()
-        columns, rows = ibmi.IBMiDriver().run(connection, 'SELECT AT FROM T', False)
+        columns, rows = ibmi.IBMiDriver().run(connection, 'SELECT AT FROM T')
         assert rows == [{'AT': '2026-11-27T10:00:00.123456'}]
-        assert rows[0].legacy == {'AT': '2026-11-27 10:00:00.123456789012'}
 
 
 class TestBinaryKeyFields:
@@ -325,40 +252,6 @@ def run_check(query):
         return monitor_service.check_query(query, force=True), send
 
 
-class TestErrorsSavedWhileEveryValueWasText:
-    """Their identity is the text of the values: the first check finds them by it, and nothing is notified again."""
-
-    def test_numbers_that_read_differently(self, app, tmp_path):
-        connection = sqlite_source(tmp_path, [(12.0, 'a'), (7.5, 'b')])
-        query = make_query(db_connection_id=connection.id, sql_query='SELECT ID, NAME FROM T',
-                           email_recipients='ops@example.com')
-        for row in ({'ID': '12.0', 'NAME': 'a'}, {'ID': '7.5', 'NAME': 'b'}):   # as they were saved
-            error = ErrorRecord(query_id=query.id, error_hash=h(row, ['ID']), notify_pending=False, email_sent=True)
-            error.set_error_data(row)
-            db.session.add(error)
-        db.session.commit()
-        for _ in range(2):
-            result, send = run_check(query)
-            assert (result['new_errors'], result['resolved_errors']) == (0, 0) and not send.called
-        errors = ErrorRecord.query.filter_by(resolved_at=None).order_by(ErrorRecord.id).all()
-        assert [e.get_error_data() for e in errors] == [{'ID': 12, 'NAME': 'a'}, {'ID': 7.5, 'NAME': 'b'}]
-        assert [e.error_hash for e in errors] == [h({'ID': 12}, ['ID']), h({'ID': 7.5}, ['ID'])]
-
-    def test_an_old_identity_another_row_has_now_stays_with_it(self, app):
-        from db_drivers.base import Row
-        query = make_query(email_recipients='ops@example.com')
-        error = ErrorRecord(query_id=query.id, error_hash=h({'ID': '12'}, ['ID']), notify_pending=False)
-        error.set_error_data({'ID': '12'})
-        db.session.add(error)
-        db.session.commit()
-        moved = Row({'ID': 'A'})
-        moved.legacy = {'ID': '12'}
-        with patch('monitor_service.execute_query_source', return_value=(['ID'], [moved, {'ID': '12'}])):
-            result, _ = run_check(query)
-        assert (result['new_errors'], result['resolved_errors']) == (1, 0)
-        assert db.session.get(ErrorRecord, error.id).error_hash == h({'ID': '12'}, ['ID'])
-
-
 class TestKeyFieldsChanged:
     """Saving other key fields: the open errors keep being the same errors, nothing is notified again."""
 
@@ -381,6 +274,13 @@ class TestKeyFieldsChanged:
         assert client.post(f'/queries/{query.id}/edit', data=self.form(query, connection, 'ID,NAME')).status_code == 302
         result, send = run_check(query)
         assert (result['new_errors'], result['resolved_errors']) == (0, 0) and not send.called
+
+    def test_the_same_key_fields_say_nothing(self, app, client, tmp_path):
+        query, connection = self.query_with_errors(tmp_path, [(1, 'a'), (2, 'a')])
+        page = client.post(f'/queries/{query.id}/edit', data=self.form(query, connection, 'ID'),
+                           follow_redirects=True).get_data(as_text=True)
+        assert 'Query updated!' in page and 'With the new key fields' not in page
+        assert ErrorRecord.query.filter_by(resolved_at=None).count() == 2
 
     def test_errors_that_become_one(self, app, client, tmp_path):
         query, connection = self.query_with_errors(tmp_path, [(1, 'a'), (2, 'a')])
@@ -414,3 +314,49 @@ class TestKeyFieldsChanged:
         assert ErrorRecord.query.filter_by(resolved_at=None).one().error_hash == h({'ID': 1}, ['ID'])
         result, send = run_check(query)
         assert (result['new_errors'], result['resolved_errors']) == (1, 1) and send.called
+
+
+def add_error(query, error_hash, resolved=False, data=None):
+    error = ErrorRecord(query_id=query.id, error_hash=error_hash)
+    error.set_error_data(data or {'ID': 1})
+    if resolved:
+        error.resolved_at = get_utc_now()
+    db.session.add(error)
+    db.session.commit()
+    return error
+
+
+class TestOneActiveErrorPerIdentity:
+
+    def test_refused_by_the_database(self, app):
+        query = make_query()
+        add_error(query, 'h', resolved=True)
+        add_error(query, 'h')                   # resolved before, back now: a new error, allowed
+        with pytest.raises(IntegrityError):
+            add_error(query, 'h')
+        db.session.rollback()
+        add_error(make_query('Other'), 'h')     # the same identity in another query
+
+    def test_a_check_that_meets_another_one_stops_and_says_so(self, app):
+        """Two checks of the same query at the same time (a lock taken over): the second one to save stops."""
+        query = make_query(email_recipients='')
+        done = []
+
+        def the_other_check_saved_it_first(session, flush_context, instances):
+            new = [item for item in session.new if isinstance(item, ErrorRecord)]
+            if new and not done:
+                done.append(True)
+                session.add(ErrorRecord(query_id=new[0].query_id, error_hash=new[0].error_hash,
+                                        error_data=new[0].error_data))
+        event.listen(Session, 'before_flush', the_other_check_saved_it_first)
+        try:
+            with patch('monitor_service.execute_query_source', return_value=read(['ID'], [{'ID': '1'}])):
+                from monitor_service import monitor_service
+                result = monitor_service.check_query(query, force=True)
+        finally:
+            event.remove(Session, 'before_flush', the_other_check_saved_it_first)
+        assert result['status'] == 'error'
+        assert result['error_message'].startswith(
+            'Another check of this query saved the same errors at the same time')
+        assert 'INSERT' not in result['error_message']
+        assert ErrorRecord.query.count() == 0 and query.locked_at is None

@@ -110,5 +110,31 @@ def test_http_query_with_a_leftover_connection_reads_http(app):
     db.session.commit()
     with patch('data_sources.requests.request', return_value=http_response([{'ID': 1}])) as get, \
             patch('models.DatabaseConnection.execute_query') as sql:
-        assert execute_query_source(query) == (['ID'], [{'ID': 1}])
+        columns, rows = execute_query_source(query)
     assert get.called and not sql.called
+    # Rows as a database gives them: no binary column, as JSON has none
+    assert (columns, rows, rows[0].binary) == (['ID'], [{'ID': 1}], ())
+
+
+def test_bearer_token_from_the_form_is_sent(app):
+    """In the request, not in the settings: they stay as saved."""
+    from data_sources import HttpDataSource
+    config = {'url': 'https://api.x.com/items', 'auth_type': 'bearer', 'auth_token': 'T-1',
+              'headers': {'Accept': 'application/json'}}
+    with patch('data_sources.requests.request', return_value=http_response([{'ID': 1}])) as req:
+        HttpDataSource().execute(config)
+    assert req.call_args.kwargs['headers'] == {'Accept': 'application/json', 'Authorization': 'Bearer T-1'}
+    assert config['headers'] == {'Accept': 'application/json'}
+
+
+def test_the_timeout_without_flask_and_with_it(app):
+    # scripts/check_ibmi.py and the tests use the sources without the app: the default of config.py
+    import threading
+    from data_sources import _default_http_timeout
+    app.config['HTTP_TIMEOUT_SECONDS'] = 12
+    assert _default_http_timeout() == 12
+    outside = []
+    thread = threading.Thread(target=lambda: outside.append(_default_http_timeout()))
+    thread.start()
+    thread.join()
+    assert outside == [30]

@@ -6,7 +6,6 @@ import ast
 import re
 from pathlib import Path
 
-from config import RETIRED_SETTINGS
 from version import __version__
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,16 +34,12 @@ def test_every_setting_is_documented():
     documented = {name for pair in documented for name in pair if name}
     example_text = (ROOT / '.env.example').read_text(encoding='utf-8')
     example = set(re.findall(r'^#? ?([A-Z_]{3,})=', example_text, re.M))
-    # Settings of older versions are read only to warn that they are no longer used
-    code = variables_read_by_the_code() - NOT_DOCUMENTED - IBMI_SCRIPT - set(RETIRED_SETTINGS)
+    code = variables_read_by_the_code() - NOT_DOCUMENTED - IBMI_SCRIPT
 
     assert code - documented == set(), 'read by the code, missing from docs/configuration.md'
     assert documented - code == set(), 'in docs/configuration.md, never read by the code'
     # .env.example keeps only what most installations need, and points to the full list
     assert example - code == set(), 'in .env.example, never read by the code'
-    # Settings of older versions: no longer in the table or in .env.example, only named as retired
-    assert not set(RETIRED_SETTINGS) & (documented | example)
-    assert all(f'`{name}`' in CONFIGURATION for name in RETIRED_SETTINGS)
     assert {'ERRORENGINE_PASSWORD_HASH', 'ERRORENGINE_ENCRYPTION_KEY', 'TIMEZONE', 'MAIL_SERVER'} <= example
     assert 'docs/configuration.md' in example_text
     assert IBMI_SCRIPT <= set(re.findall(r'`(IBMI_[A-Z]+)`', (ROOT / 'docs' / 'ibmi-driver.md').read_text(encoding='utf-8')))

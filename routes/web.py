@@ -196,21 +196,62 @@ def form_recipients(form, field: str, label: str, problems: list) -> str:
     return text
 
 
-def form_number(text, lowest: int, highest: int = None):
-    """A whole number typed in a form, within the limits; None otherwise."""
+def form_number(text, lowest: int = None, highest: int = None):
+    """A whole number typed in a form, within the limits if given; None otherwise."""
     text = (text or '').strip()
     if not text.lstrip('-').isdigit():
         return None
     value = int(text)
-    return value if value >= lowest and (highest is None or value <= highest) else None
+    return value if (lowest is None or value >= lowest) and (highest is None or value <= highest) else None
 
 
 def statement_that_writes(query) -> tuple:
-    """(keyword, connection) when the query reads a database with a statement that can change data."""
-    keyword = write_statement_keyword(query.sql_query) if query.source_type != 'http' else None
-    if not keyword:
+    """
+    (keyword, connection) when the query reads a database with a statement that can change data, as the database
+    of its connection reads it (without one, as any database could).
+    """
+    if query.source_type == 'http':
         return None, None
-    return keyword, db.session.get(DatabaseConnection, query.db_connection_id) if query.db_connection_id else None
+    connection = db.session.get(DatabaseConnection, query.db_connection_id) if query.db_connection_id else None
+    keyword = connection.write_keyword(query.sql_query) if connection else write_statement_keyword(query.sql_query)
+    return (keyword, connection) if keyword else (None, None)
+
+
+def query_problems(query, write_confirmed: bool) -> list:
+    """
+    What keeps a query from being saved, whatever set its fields: its rules, apart from reading the form (as
+    validate_routing_rule for a routing rule). A statement that can change data also needs write_confirmed.
+    """
+    problems = []
+    if not query.name:
+        problems.append('Name: required')
+    elif MonitoredQuery.query.filter(MonitoredQuery.name == query.name, MonitoredQuery.id != query.id).first():
+        problems.append(f'Name: another query is already called {query.name}')
+    if not query.get_key_fields_list():
+        problems.append('Key fields: at least one column name')
+    if not 1 <= (query.resolve_after_checks or 0) <= 100:
+        problems.append('Resolved after: a whole number of checks, from 1 to 100')
+    # One that divides the day: every day has the same times, from First run at
+    if (query.check_interval_minutes or 0) < 1 or 1440 % query.check_interval_minutes:
+        problems.append('Interval: one that divides the day, as 5, 10, 15, 20, 30 or 45 minutes, '
+                        'or 1, 2, 3, 4, 6, 8, 12 or 24 hours')
+    days = [day.strip() for day in (query.schedule_days or '').split(',') if day.strip()]
+    if not all(day in ('1', '2', '3', '4', '5', '6', '7') for day in days):
+        problems.append('Days: numbers from 1 (Monday) to 7 (Sunday)')
+    first, start, end = query.schedule_reference_time, query.schedule_start_time, query.schedule_end_time
+    # After the end of a window that does not cross midnight, no day would ever reach its first check
+    if first and end and not (start and start > end) and first > end:
+        problems.append('First run at: within the time window or before it, as after To the query would never run')
+    if (query.reminder_interval_minutes or 0) < 1 or (query.reminder_max_count or 0) < 1:
+        problems.append('Reminders: whole numbers from 1')
+    keyword, connection = statement_that_writes(query)
+    if keyword and connection is None:
+        problems.append(f'The query contains {keyword}, which can change data: choose a connection that allows it')
+    elif keyword and not connection.allow_writes:
+        problems.append(connection.write_refusal(query.sql_query))
+    elif keyword and not write_confirmed:
+        problems.append(f'The query contains {keyword}, which can change data: confirm it below the query to save it')
+    return problems
 
 
 def query_from_form(query, form) -> list:
@@ -222,10 +263,6 @@ def query_from_form(query, form) -> list:
                 for field, choices in FORM_CHOICES.items() if field in form and form[field] not in choices]
     saved_config = query.stored_source_config()
     query.name = form.get('name', '').strip()
-    if not query.name:
-        problems.append('Name: required')
-    elif MonitoredQuery.query.filter(MonitoredQuery.name == query.name, MonitoredQuery.id != query.id).first():
-        problems.append(f'Name: another query is already called {query.name}')
     query.description = form.get('description', '')
     query.source_type = form.get('source_type', 'database')
     # An HTTP query has no database connection: a leftover one would hide the HTTP source
@@ -233,14 +270,7 @@ def query_from_form(query, form) -> list:
     query.db_connection_id = int(connection_id) if connection_id.isdigit() and query.source_type != 'http' else None
     query.sql_query = form.get('sql_query', '')
     query.key_fields = form.get('key_fields', '')
-    if not query.get_key_fields_list():
-        problems.append('Key fields: at least one column name')
-    # Not in the form (a page opened before the upgrade): the saved value stays
-    checks = form_number(form.get('resolve_after_checks', str(query.resolve_after_checks or 1)), 1, 100)
-    if checks:
-        query.resolve_after_checks = checks
-    else:
-        problems.append('Resolved after: a whole number of checks, from 1 to 100')
+    query.resolve_after_checks = form_number(form.get('resolve_after_checks', '1'))
     query.is_active = form.get('is_active') == 'on'
     # Changed in its form: a query whose source was failing is read again at the next round
     query.failure_retry_at = None
@@ -251,39 +281,22 @@ def query_from_form(query, form) -> list:
     query.email_recipients = form_recipients(form, 'email_recipients', 'Recipients', problems)
     query.email_template = form.get('email_template', '')
 
-    interval = form_number(form.get('check_interval_value', '15'), 1)
-    if interval and form.get('check_interval_unit') == 'hours':
-        interval *= 60
-    # One that divides the day: every day has the same times, from First run at
-    if interval and interval <= 1440 and 1440 % interval == 0:
-        query.check_interval_minutes = interval
-    else:
-        problems.append('Interval: one that divides the day, as 5, 10, 15, 20, 30 or 45 minutes, '
-                        'or 1, 2, 3, 4, 6, 8, 12 or 24 hours')
+    # Not a number: 0, which query_problems refuses; None would break the page that shows the form again
+    interval = form_number(form.get('check_interval_value', '15')) or 0
+    query.check_interval_minutes = interval * 60 if form.get('check_interval_unit') == 'hours' else interval
     query.schedule_start_time = form_time(form, 'schedule_start_time', 'From', problems)
     query.schedule_end_time = form_time(form, 'schedule_end_time', 'To', problems)
-    days = form.get('schedule_days', '')
-    if all(day.strip() in ('1', '2', '3', '4', '5', '6', '7') for day in days.split(',') if day.strip()):
-        query.schedule_days = days
-    else:
-        problems.append('Days: numbers from 1 (Monday) to 7 (Sunday)')
+    query.schedule_days = form.get('schedule_days', '')
     query.schedule_reference_time = form_time(form, 'schedule_reference_time', 'First run at', problems)
-    first, start, end = query.schedule_reference_time, query.schedule_start_time, query.schedule_end_time
-    # After the end of a window that does not cross midnight, no day would ever reach its first check
-    if first and end and not (start and start > end) and first > end:
-        problems.append('First run at: within the time window or before it, as after To the query would never run')
-
     query.reminder_enabled = form.get('reminder_enabled') == 'on'
-    every = form_number(form.get('reminder_interval_minutes', '60'), 1)
-    count = form_number(form.get('reminder_max_count', '5'), 1)
-    if every and count:
-        query.reminder_interval_minutes, query.reminder_max_count = every, count
-    else:
-        problems.append('Reminders: whole numbers from 1')
+    query.reminder_interval_minutes = form_number(form.get('reminder_interval_minutes', '60'))
+    query.reminder_max_count = form_number(form.get('reminder_max_count', '5'))
 
-    # Basic routing, only in the form of a saved query (the rules are managed through the API)
+    # Basic routing, only in the form of a saved query (the rules are managed through the API): routing_section
+    # says its section was in the form
     query.routing_enabled = form.get('routing_enabled') == 'on'
-    if 'routing_default_recipients' in form:
+    routing = 'routing_section' in form
+    if routing:
         query.routing_default_recipients = form_recipients(form, 'routing_default_recipients',
                                                            'Default recipients', problems)
     for field in ('routing_aggregation', 'routing_no_match_action'):
@@ -293,22 +306,13 @@ def query_from_form(query, form) -> list:
     channel_ids = [int(i) for i in form.getlist('notification_channels') if i.isdigit()]
     query.notification_channels = NotificationChannel.query.filter(
         NotificationChannel.id.in_(channel_ids)).all() if channel_ids else []
-    if 'routing_default_recipients' in form:
+    if routing:
         # Only channels of the query: one taken off the query stops being a default one too
         own = {channel.id for channel in query.notification_channels}
         query.routing_default_channel_ids = ','.join(
             i for i in dict.fromkeys(form.getlist('routing_default_channels')) if i.isdigit() and int(i) in own)
     query.tags = form.get('tags', '')
-
-    keyword, connection = statement_that_writes(query)
-    if keyword and connection is None:
-        problems.append(f'The query contains {keyword}, which can change data: choose a connection that allows it')
-    elif keyword and not connection.allow_writes:
-        problems.append(connection.write_refusal(query.sql_query))
-    elif keyword and form.get('confirm_write') != 'on':
-        problems.append(f'The query contains {keyword}, which can change data: confirm it below the query to save it')
-
-    return problems
+    return problems + query_problems(query, write_confirmed=form.get('confirm_write') == 'on')
 
 
 def secret_hint(typed: bool, saved: bool):

@@ -69,19 +69,32 @@ def write_statement_keyword(sql: str, db_type: str = None):
     """
     The word that lets the query change data (e.g. 'DELETE'); None for a read query. Every statement
     must start with SELECT, WITH or DECLARE, after SET NOCOUNT, SET DATEFORMAT and SET TRANSACTION
-    ISOLATION LEVEL, and contain none of those words. It reads the text: a function that writes, called
-    from a SELECT, still gets through, a database user that can only read does not. db_type, the type of
-    the connection: 'postgres' also knows the text between $$.
+    ISOLATION LEVEL, and contain none of those words. A statement that starts with a name in quotes or
+    brackets gives the name: SQL Server runs [dbo].[CleanUp] as it runs dbo.CleanUp. It reads the text: a
+    function that writes, called from a SELECT, still gets through, a database user that can only read does
+    not. db_type, the type of the connection: 'postgres' also knows the text between $$.
     """
     not_code = _POSTGRES_NOT_CODE if db_type == 'postgres' else _SQL_NOT_CODE
-    text = not_code.sub(' ', sql or '').upper()
+    names = []
+
+    def blank(match):
+        # Text and comments run nothing; a name in quotes or brackets stays, as \0, its number and \0: the query
+        # holds no \0 of its own, they are taken out first
+        if match.group()[0] in '"[`':
+            names.append(match.group().upper())
+            return f' \0{len(names) - 1}\0 '
+        return ' '
+
+    text = not_code.sub(blank, (sql or '').replace('\0', ' ')).upper()
     for statement in text.split(';'):
         while (skip := _READ_SETTINGS.match(statement) or _HASH_COMMENTS.match(statement)):
             statement = statement[skip.end():]
         # The first word also after signs: {CALL ...} runs, as what /*!!! leaves in front of a DROP
-        first = re.search(r'[A-Z]+', statement)
+        first = re.search(r'[A-Z]+|\0(\d+)\0', statement)
         if not first:
             continue
+        if first.group(1) is not None:
+            return names[int(first.group(1))]
         # DECLARE: the variables a SQL Server query often starts with
         if first.group() not in ('SELECT', 'WITH', 'DECLARE'):
             return first.group()

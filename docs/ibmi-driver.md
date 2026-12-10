@@ -62,12 +62,12 @@ ErrorEngine/
 - Type: **IBM i (AS/400)**
 - Host: IP address or host name
 - Port: leave it empty, JT400 finds the ports by itself
-- Database: the library, or several separated by commas (e.g. `MYLIB`)
+- Database: the library, or several separated by commas (e.g. `MYLIB`). A `;` in the host, the database or the user is refused: it would add settings of its own to the connection
 - Username and password of the IBM i user
 
 ### 5. Check from the command line (optional)
 
-`scripts/check_ibmi.py` tests the connection with the same driver. It reads `IBMI_HOST`, `IBMI_USER`, `IBMI_PASSWORD` and `IBMI_LIBRARY` from the environment, and asks for what is missing:
+`scripts/check_ibmi.py` tests the connection with the same driver. It reads `IBMI_HOST`, `IBMI_USER`, `IBMI_PASSWORD` and `IBMI_LIBRARY` from the environment, and asks for what is missing. Then it tries what a connection without **Allow statements that change data** does, and says whether each went as expected: an INSERT and a CALL refused by the driver (SQLSTATE 42505), and a SELECT that hides an INSERT, which reaches IBM i, as only the check of the text stops it in ErrorEngine. They change nothing: the table and the procedure they name do not exist.
 
 ```bash
 venv/bin/python scripts/check_ibmi.py      # Windows: venv\Scripts\python.exe scripts\check_ibmi.py

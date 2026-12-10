@@ -29,17 +29,3 @@ class PostgresDriver(DatabaseDriver):
         the reason. Asked for the transaction and not for the session, so it holds through PgBouncer too.
         """
         connection.set_session(readonly=True)
-
-    def execute_query(self, connection, sql: str) -> tuple:
-        cursor = connection.cursor()
-        try:
-            cursor.execute(sql)
-            if not cursor.description:
-                return [], []   # nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
-            columns = [desc[0] for desc in cursor.description]
-            rows = []
-            for row in self._fetch_rows(cursor):
-                rows.append(self._row(columns, row))
-            return columns, rows
-        finally:
-            cursor.close()

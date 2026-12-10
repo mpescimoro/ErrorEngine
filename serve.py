@@ -16,11 +16,7 @@ rotated at 10 MB with 5 old files kept.
 Ctrl+C, or SIGTERM (kill, systemctl stop, docker stop), stops it once the queries still
 running have finished.
 
-Optional settings (in .env):
-    ERRORENGINE_HOST     default 0.0.0.0 (all interfaces)
-    ERRORENGINE_PORT     default 5000
-    ERRORENGINE_THREADS  default 4: requests handled at the same time
-    ERRORENGINE_TRUSTED_PROXY  address of the reverse proxy, if there is one
+Address, port, threads and reverse proxy: settings in .env, see docs/configuration.md.
 """
 import ipaddress
 import logging

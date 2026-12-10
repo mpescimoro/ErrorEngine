@@ -1,13 +1,14 @@
 """
 Numbered migrations of ErrorEngine's database: each runs once, in order, at the start, with the record that it
-ran in the same transaction; a new database runs them too. The first one leaves one active error per identity.
+ran in the same transaction. A new database records those of the versions before as done; one of an older
+version stops ErrorEngine before anything changes.
 """
+import logging
+import sqlite3
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import event, inspect, text
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 import migrations
 from models import db, ErrorRecord, SchemaMigration
@@ -16,10 +17,6 @@ from tests.helpers import make_query
 
 def applied():
     return [number for (number,) in db.session.query(SchemaMigration.number).order_by(SchemaMigration.number)]
-
-
-def active_identity_index():
-    return 'ix_error_records_active_identity' in {index['name'] for index in inspect(db.engine).get_indexes('error_records')}
 
 
 def add_error(query, error_hash, resolved=False, data=None):
@@ -34,79 +31,62 @@ def add_error(query, error_hash, resolved=False, data=None):
 
 
 def test_a_new_database_has_them_all(app):
-    assert applied() == [number for number, _, _ in migrations.MIGRATIONS]
-    assert active_identity_index()
+    """The migrations of before are recorded as done, and their numbers are not used again."""
+    assert applied() == [number for number, _ in migrations.BASELINE] == [1, 2]
+    assert not {number for number, _, _ in migrations.MIGRATIONS} & set(applied())
     assert migrations.run_migrations() == []
 
 
-def test_a_database_of_before_runs_them_once(app):
-    """2.5.1: no record of migrations, no index, and the same active error twice from overlapping checks."""
-    query = make_query()
-    with db.engine.begin() as connection:
-        connection.execute(text('DELETE FROM schema_migrations'))
-        connection.execute(text('DROP INDEX ix_error_records_active_identity'))
-    first, copy = add_error(query, 'same'), add_error(query, 'same')
-    add_error(query, 'other', data={'ID': 2})
-    assert migrations.run_migrations() == ['001 active errors unique', '002 error identity v2']
-    db.session.expire_all()
-    assert first.resolved_at is None and copy.resolved_at is not None and copy.notify_pending is False
-    assert ErrorRecord.query.filter_by(resolved_at=None).count() == 2
-    assert active_identity_index()
-    assert applied() == [1, 2]
-    assert migrations.run_migrations() == []
+def file_database(tmp_path, monkeypatch):
+    """The app at every create_app on the same SQLite file, as at each start of ErrorEngine."""
+    import config
+    monkeypatch.setattr(config.TestingConfig, 'SQLALCHEMY_DATABASE_URI',
+                        f"sqlite:///{(tmp_path / 'errorengine.db').as_posix()}")
+
+
+def stop(app):
+    with app.app_context():
+        db.session.remove()
+        db.engine.dispose()
+
+
+def test_a_database_of_an_older_version_stops_errorengine(tmp_path, monkeypatch, caplog):
+    """Tables without migrations 1 and 2: it has to go through 2.6.1 first, and nothing is changed."""
+    from app import create_app
+    file_database(tmp_path, monkeypatch)
+    stop(create_app('testing'))
+    app = create_app('testing')
+    with app.app_context():
+        assert applied() == [1, 2]
+        with db.engine.begin() as connection:
+            connection.execute(text('DROP TABLE schema_migrations'))
+            connection.execute(text('ALTER TABLE error_records DROP COLUMN notified_to'))
+    stop(app)
+    with caplog.at_level(logging.CRITICAL, logger='migrations'), pytest.raises(SystemExit):
+        create_app('testing')
+    assert 'The database is of an older version: update to 2.6.1 first' in caplog.text
+    with sqlite3.connect(tmp_path / 'errorengine.db') as connection:
+        tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        error_columns = {row[1] for row in connection.execute('PRAGMA table_info(error_records)')}
+    connection.close()
+    assert 'schema_migrations' not in tables and 'notified_to' not in error_columns
 
 
 def test_in_order_and_all_or_nothing(app):
     query = make_query()
     ran = []
 
-    def second(session):
-        ran.append(2)
+    def works(session):
+        ran.append(3)
 
-    def third(session):
+    def fails(session):
         session.execute(text("UPDATE error_records SET error_hash = 'changed'"))
         raise ValueError('the database refused it')
 
     add_error(query, 'h')
-    last = migrations.MIGRATIONS[-1][0]
-    with patch.object(migrations, 'MIGRATIONS',
-                      migrations.MIGRATIONS + [(last + 2, 'third', third), (last + 1, 'second', second)]):
+    with patch.object(migrations, 'MIGRATIONS', [(4, 'fails', fails), (3, 'works', works)]):
         with pytest.raises(ValueError, match='refused'):
             migrations.run_migrations()
     db.session.expire_all()
-    assert ran == [2] and applied()[-1] == last + 1               # the second ran and stays
-    assert ErrorRecord.query.one().error_hash == 'h'              # the third left nothing behind
-
-
-def test_one_active_error_per_identity(app):
-    query = make_query()
-    add_error(query, 'h', resolved=True)
-    add_error(query, 'h')                   # resolved before, back now: a new error, allowed
-    with pytest.raises(IntegrityError):
-        add_error(query, 'h')
-    db.session.rollback()
-    add_error(make_query('Other'), 'h')     # the same identity in another query
-
-
-def test_a_check_that_meets_another_one_stops_and_says_so(app):
-    """Two checks of the same query at the same time (a lock taken over): the second one to save stops."""
-    query = make_query(email_recipients='')
-    done = []
-
-    def the_other_check_saved_it_first(session, flush_context, instances):
-        new = [item for item in session.new if isinstance(item, ErrorRecord)]
-        if new and not done:
-            done.append(True)
-            session.add(ErrorRecord(query_id=new[0].query_id, error_hash=new[0].error_hash,
-                                    error_data=new[0].error_data))
-    event.listen(Session, 'before_flush', the_other_check_saved_it_first)
-    try:
-        with patch('monitor_service.execute_query_source', return_value=(['ID'], [{'ID': '1'}])):
-            from monitor_service import monitor_service
-            result = monitor_service.check_query(query, force=True)
-    finally:
-        event.remove(Session, 'before_flush', the_other_check_saved_it_first)
-    assert result['status'] == 'error'
-    assert result['error_message'].startswith('Another check of this query saved the same errors at the same time')
-    assert 'INSERT' not in result['error_message']
-    assert ErrorRecord.query.count() == 0 and query.locked_at is None
+    assert ran == [3] and applied() == [1, 2, 3]       # 3 ran first, though listed after 4, and stays
+    assert ErrorRecord.query.one().error_hash == 'h'   # 4 left nothing behind

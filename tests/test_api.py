@@ -105,6 +105,10 @@ class TestRoutingRules:
         # Edited without channel_ids, the rule keeps them
         assert client.put(f'{url}/{rule_id}', json={**self.RULE, 'priority': 3}).status_code == 200
         assert client.get(url).get_json()['rules'][0]['channel_ids'] == [mine.id]
+        # A rule that cannot be saved stays refused when its channels are fine
+        response = client.put(f'{url}/{rule_id}', json={**self.RULE, 'priority': 5000, 'channel_ids': [mine.id]})
+        assert response.status_code == 400 and response.get_json()['message'] == 'Priority must be between 0 and 1000'
+        assert client.get(url).get_json()['rules'][0]['priority'] == 3
 
     def test_numbers_are_kept_as_the_page_sends_them(self, client, sample_query):
         url = f'/api/queries/{sample_query.id}/routing/rules'
@@ -172,6 +176,12 @@ class TestTestEndpoints:
             assert response.status_code == 400 and response.get_json()['success'] is False
         response = client.post('/api/test/email', data='not json', content_type='text/plain')
         assert response.status_code == 400 and response.get_json()['success'] is False
+
+    def test_the_test_email_goes_to_the_recipient(self, client):
+        from unittest.mock import patch
+        with patch('routes.api.email_service.test_email', return_value={'success': True, 'message': 'Sent'}) as send:
+            response = client.post('/api/test/email', json={'recipient': ' ops@example.com '})
+        assert response.status_code == 200 and send.call_args.args[0] == 'ops@example.com'
 
     def test_the_sql_test_needs_the_sql(self, client, sample_connection):
         response = client.post(f'/api/connections/{sample_connection.id}/test-query', json={})

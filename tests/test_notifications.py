@@ -10,14 +10,14 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from models import db, RoutingRule, ErrorRecord, NotificationChannel
 from utils import get_utc_now
-from tests.helpers import make_query
+from tests.helpers import make_query, read
 
 CHANNELS_OK = {'total': 1, 'success': 1, 'failed': 0, 'results': []}
 
 
 def emails_sent(mock_send):
     """[(recipients, error IDs)] for each email sent, in order."""
-    return [(tuple(c.kwargs['recipients_override']), [e['ID'] for e in c.kwargs['errors']])
+    return [(tuple(c.kwargs['recipients']), [e['ID'] for e in c.kwargs['errors']])
             for c in mock_send.call_args_list]
 
 
@@ -46,6 +46,15 @@ def make_old_error(query):
     return error
 
 
+def remind(query, errors=ERRORS):
+    """The reminders of these errors, as records not saved with ids from 11: (emails, channel deliveries)."""
+    from monitor_service import monitor_service
+    records = [ErrorRecord(id=error_id, query_id=query.id) for error_id in range(11, 11 + len(errors))]
+    for record, error in zip(records, errors):
+        record.set_error_data(error)
+    return monitor_service._send_reminders(query, records, ['ID'])
+
+
 @pytest.fixture
 def channel(app):
     channel = NotificationChannel(name='Telegram', channel_type='telegram', config='{}')
@@ -72,19 +81,15 @@ class TestEmailDelivery:
     """Emails: one for everyone with routing off, one per recipient with routing on, or per error."""
 
     def test_routing_off_one_email_to_everyone(self, app, send_email, send_channels):
-        from monitor_service import monitor_service
         query = make_query(email_recipients='a@x.it, b@x.it')
 
-        emails, channels, _ = monitor_service._send_notifications(query, ERRORS, ['ID'])
-        assert (emails, channels) == (1, 0)
+        assert remind(query) == (1, 0)
         assert emails_sent(send_email) == [(('a@x.it', 'b@x.it'), [1, 2, 3])]
 
     def test_routing_one_email_per_recipient(self, app, send_email, send_channels):
-        from monitor_service import monitor_service
         query = make_query(**ROUTING_HELPDESK)
 
-        emails, _, _ = monitor_service._send_notifications(query, ERRORS, ['ID'])
-        assert emails == 4
+        assert remind(query) == (4, 0)
         assert sorted(emails_sent(send_email)) == [
             (('helpdesk@x.it',), [1, 2, 3]),
             (('user.ped@x.it',), [1, 3]),
@@ -93,11 +98,9 @@ class TestEmailDelivery:
         ]
 
     def test_per_error_one_email_per_error_and_recipient(self, app, send_email, send_channels):
-        from monitor_service import monitor_service
         query = make_query(routing_aggregation='per_error', **ROUTING_HELPDESK)
 
-        emails, _, _ = monitor_service._send_notifications(query, ERRORS, ['ID'])
-        assert emails == 7   # helpdesk 3 + PED user 2 + 2 IT users x 1
+        assert remind(query) == (7, 0)   # helpdesk 3 + PED user 2 + 2 IT users x 1
 
 
 class TestRecordedRecipients:
@@ -107,7 +110,7 @@ class TestRecordedRecipients:
     def test_each_error_has_its_recipients(self, mock_execute, app, send_email, send_channels):
         from monitor_service import monitor_service
         query = make_query(**ROUTING_HELPDESK)
-        mock_execute.return_value = (['ID', 'TEAM'], ERRORS)
+        mock_execute.return_value = read(['ID', 'TEAM'], ERRORS)
 
         monitor_service.check_query(query, force=True)
 
@@ -128,7 +131,7 @@ class TestRecordedRecipients:
             ('anna@x.it, luca@x.it, helpdesk@x.it', [('USER', 'USER01')]),
             ('giulia@x.it, anna@x.it, helpdesk@x.it', [('USER', 'USER01')]),
         ])
-        mock_execute.return_value = (['ID', 'USER'], [{'ID': 1, 'USER': 'USER01'}])
+        mock_execute.return_value = read(['ID', 'USER'], [{'ID': 1, 'USER': 'USER01'}])
 
         monitor_service.check_query(query, force=True)
 
@@ -139,7 +142,7 @@ class TestRecordedRecipients:
     def test_routing_off_all_recipients_in_configuration_order(self, mock_execute, app, send_email, send_channels):
         from monitor_service import monitor_service
         query = make_query(email_recipients='b@x.it, a@x.it, c@x.it')
-        mock_execute.return_value = (['ID', 'TEAM'], [ERRORS[0]])
+        mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
         monitor_service.check_query(query, force=True)
 
@@ -150,10 +153,10 @@ class TestRecordedRecipients:
     def test_failed_email_recipient_not_recorded(self, mock_execute, app, send_channels):
         from monitor_service import monitor_service
         query = make_query(**ROUTING_HELPDESK)
-        mock_execute.return_value = (['ID', 'TEAM'], [ERRORS[1]])
+        mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[1]])
 
         def send(**kwargs):
-            return {'success': kwargs['recipients_override'] != ['user2.it@x.it']}
+            return {'success': kwargs['recipients'] != ['user2.it@x.it']}
 
         with patch('monitor_service.email_service.send_error_notification', side_effect=send):
             monitor_service.check_query(query, force=True)
@@ -167,7 +170,7 @@ class TestRecordedRecipients:
         from monitor_service import monitor_service
         query = make_query(reminder_enabled=True, reminder_interval_minutes=60, reminder_max_count=3,
                            **ROUTING_HELPDESK)
-        mock_execute.return_value = (['ID', 'TEAM'], [ERRORS[0]])
+        mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
         monitor_service.check_query(query, force=True)
         error = ErrorRecord.query.filter_by(query_id=query.id).one()
         assert error.get_notified_to() == ['user.ped@x.it', 'helpdesk@x.it']
@@ -187,7 +190,7 @@ class TestRecordedRecipients:
     def test_channel_only_no_address(self, mock_execute, app, channel, send_email, send_channels):
         from monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='')
-        mock_execute.return_value = (['ID', 'TEAM'], [ERRORS[0]])
+        mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
         monitor_service.check_query(query, force=True)
 
@@ -203,33 +206,27 @@ class TestChannels:
     """
 
     def test_channel_sent_once_with_several_recipients(self, app, channel, send_email, send_channels):
-        from monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='a@x.it, b@x.it')
 
-        emails, channels, _ = monitor_service._send_notifications(query, ERRORS, ['ID'])
-        assert (emails, channels) == (1, 1)
+        assert remind(query) == (1, 1)
         assert send_channels.call_count == 1
         assert send_channels.call_args.args[1] == ERRORS
 
     def test_with_routing_a_channel_gets_the_errors_of_its_rules(self, app, channel, send_email, send_channels):
         """In no rule it gets nothing; named by the PED rule, the PED errors."""
-        from monitor_service import monitor_service
         query = make_query(channels=[channel], **ROUTING_HELPDESK)
-        assert monitor_service._send_notifications(query, ERRORS, ['ID'])[:2] == (4, 0)
+        assert remind(query) == (4, 0)
         assert send_channels.call_count == 0
 
         query.routing_rules[0].channel_ids = str(channel.id)
-        emails, channels, _ = monitor_service._send_notifications(query, ERRORS, ['ID'], error_ids=[11, 12, 13])
-        assert (emails, channels) == (4, 1)
+        assert remind(query) == (4, 1)
         assert send_channels.call_args.args[1] == [ERRORS[0], ERRORS[2]]
         assert send_channels.call_args.kwargs['error_ids'] == [11, 13]
 
     def test_channel_only_without_email_recipients(self, app, channel, send_email, send_channels):
-        from monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='')
 
-        emails, channels, _ = monitor_service._send_notifications(query, ERRORS, ['ID'])
-        assert (emails, channels) == (0, 1)
+        assert remind(query) == (0, 1)
         assert send_email.call_count == 0
         assert send_channels.call_count == 1
 
@@ -238,7 +235,7 @@ class TestChannels:
         """If the channel fails, the error is not marked as notified."""
         from monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='')
-        mock_execute.return_value = (['ID', 'TEAM'], [ERRORS[0]])
+        mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
         with patch('notification_service.notification_service.send_to_all_channels',
                    return_value={'total': 1, 'success': 0, 'failed': 1, 'results': []}):
@@ -279,7 +276,7 @@ class TestChannels:
     def test_new_errors_reach_the_channels_with_their_ids(self, app, channel, send_email, send_channels):
         from monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='')
-        with patch('monitor_service.execute_query_source', return_value=(['ID', 'TEAM'], ERRORS[:2])):
+        with patch('monitor_service.execute_query_source', return_value=read(['ID', 'TEAM'], ERRORS[:2])):
             monitor_service.check_query(query, force=True)
         ids = [e.id for e in ErrorRecord.query.filter_by(query_id=query.id).order_by(ErrorRecord.id)]
         assert send_channels.call_args.kwargs['error_ids'] == ids
@@ -428,7 +425,7 @@ class TestChannelMessages:
         assert 'http' not in received_by('telegram', query)
         assert 'http' not in json.dumps(received_by('teams', query)['sections'])
         with patch.object(email_service, '_deliver') as deliver:
-            email_service.send_error_notification(query, ERRORS[:1], ['ID', 'TEAM'], recipients_override=['a@x.it'])
+            email_service.send_error_notification(query, ERRORS[:1], ['ID', 'TEAM'], ['a@x.it'])
         assert 'href=' not in deliver.call_args.args[2]
 
     def test_reminders_reach_the_channels_as_reminders(self, app, channel, send_email, send_channels):
@@ -454,7 +451,7 @@ class TestEmailFromTheScheduler:
         with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl, patch('email_service.smtplib.SMTP') as smtp:
             result = email_service.send_error_notification(
                 query=query, errors=ERRORS, columns=['ID', 'TEAM'],
-                recipients_override=['a@x.it', 'b@x.it'])
+                recipients=['a@x.it', 'b@x.it'])
 
         assert result['success'], result.get('message')
         server = (smtp_ssl if smtp_ssl.called else smtp).return_value
@@ -462,7 +459,18 @@ class TestEmailFromTheScheduler:
 
 
 class TestReminders:
-    """Reminders to channels only."""
+    """Reminders to channels only, and what they count."""
+
+    def test_a_reminder_that_reaches_nobody_is_not_counted(self, app):
+        """It goes out at the next check."""
+        from monitor_service import monitor_service
+        query = make_query(email_recipients='ops@x.it', reminder_enabled=True,
+                           reminder_interval_minutes=60, reminder_max_count=3)
+        error = make_old_error(query)
+        with patch('monitor_service.email_service.send_error_notification',
+                   return_value={'success': False, 'message': 'Connection refused'}):
+            assert monitor_service._process_reminders(query, ['ID']) == (0, 0)
+        assert (error.reminder_count, error.last_reminder_at) == (0, None)
 
     def test_channel_only_reminder_updates_the_counters(self, app, channel, send_email, send_channels):
         """Without updating the counters the reminder would go out at every check."""
@@ -485,7 +493,7 @@ class TestReminders:
         query = make_query(channels=[channel], email_recipients='a@x.it', reminder_enabled=True,
                            reminder_interval_minutes=60, reminder_max_count=3)
         make_old_error(query)
-        mock_execute.return_value = (['ID', 'TEAM'], [ERRORS[0]])
+        mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
         result = monitor_service.check_query(query, force=True)
 
@@ -501,3 +509,57 @@ class TestReminders:
             smtp.return_value.sendmail.return_value = {'bad@x.it': (550, b'5.1.1 User unknown')}
             monitor_service._process_reminders(query, ['ID'])
         assert error.get_notified_to() == ['ops@x.it']
+
+
+class TestMessageLimits:
+    """What the channels cut to their limits, the limit itself excluded, and what the sending counts."""
+
+    def test_telegram_and_teams_previews_are_cut_past_their_limit(self, app):
+        query = make_query()
+        # The preview of an error is "ID: ..."; Telegram keeps 80 characters, Teams 60, with "..." past them
+        telegram = received_by('telegram', query, errors=[{'ID': 'a' * 76}, {'ID': 'b' * 77}])
+        lines = telegram.split('\n')
+        assert f"• ID: {'a' * 76}" in lines and f"• ID: {'b' * 73}..." in lines
+        facts = received_by('teams', query, errors=[{'ID': 'c' * 56}, {'ID': 'd' * 57}])['sections'][0]['facts']
+        values = {fact['name']: fact['value'] for fact in facts}
+        assert values['Error 1'] == f"ID: {'c' * 56}" and values['Error 2'] == f"ID: {'d' * 53}..."
+
+    def test_slack_title_is_cut_at_150(self, app):
+        from notification_service import notification_service
+        query = make_query()
+        query.notification_channels.append(NotificationChannel(
+            name='Slack', channel_type='slack', config=json.dumps(CHANNEL_CONFIGS['slack'])))
+        db.session.commit()
+        title = 'T' * 149 + 'xyz'
+        with patch('notification_service.requests.post') as post:
+            post.return_value.status_code = 200
+            notification_service.send_system_message(query, 'monitor_failed', title, ['Last error: x'])
+        header = json.loads(post.call_args.kwargs['data'])['blocks'][0]['text']['text']
+        assert header == 'T' * 149 + 'x'
+
+    def test_the_sending_counts_the_channels_reached(self, app):
+        from notification_service import notification_service
+        good, also_good, down = (NotificationChannel(name=name, channel_type='webhook',
+                                                     config=json.dumps({'url': f'https://example.invalid/{name}'}))
+                                 for name in ('good', 'also-good', 'down'))
+        query = make_query(channels=[good, also_good, down])
+        with patch('notification_service.requests.request') as request:
+            request.side_effect = lambda method, url, **kwargs: MagicMock(status_code=500 if 'down' in url else 200)
+            result = notification_service.send_to_all_channels(query, ERRORS[:1])
+        assert (result['total'], result['success'], result['failed']) == (3, 2, 1)
+        assert [(r['channel_name'], r['success']) for r in result['results']] == [
+            ('good', True), ('also-good', True), ('down', False)]
+
+    def test_a_service_message_to_a_webhook_uses_its_method_address_and_headers(self, app):
+        from notification_service import notification_service
+        config = {'url': 'https://example.invalid/alerts', 'method': 'put', 'headers': {'X-Team': 'ops'}}
+        query = make_query(channels=[NotificationChannel(name='Hook', channel_type='webhook',
+                                                         config=json.dumps(config))])
+        with patch('notification_service.requests.request') as request:
+            request.return_value.status_code = 200
+            result = notification_service.send_system_message(query, 'monitor_failed', 'Failing', ['Last error: x'])
+        assert result == {'total': 1, 'success': 1}
+        method, url = request.call_args.args
+        headers = request.call_args.kwargs['headers']
+        assert (method, url) == ('PUT', 'https://example.invalid/alerts')
+        assert headers == {'X-Team': 'ops', 'Content-Type': 'application/json'}

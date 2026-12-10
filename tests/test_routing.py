@@ -74,23 +74,23 @@ class TestRules:
     def test_each_rule_sends_its_errors(self, app):
         critical, warning, closed = self.ERRORS
         result = routed(self.ERRORS, ('critical@x.it', CRITICAL), ('warning@x.it', [('SEVERITY', 'WARNING')]))
-        assert result == {'critical@x.it': [critical, closed], 'warning@x.it': [warning]}
+        assert result == {('critical@x.it',): [critical, closed], ('warning@x.it',): [warning]}
 
     def test_without_a_match(self, app):
         """send_default: to the default recipients; skip: nowhere."""
         critical, warning, closed = self.ERRORS
         result = routed(self.ERRORS, ('critical@x.it', CRITICAL), routing_default_recipients='default@x.it',
                         routing_no_match_action='send_default')
-        assert result == {'critical@x.it': [critical, closed], 'default@x.it': [warning]}
+        assert result == {('critical@x.it',): [critical, closed], ('default@x.it',): [warning]}
         assert routed([warning], ('critical@x.it', CRITICAL), routing_default_recipients='default@x.it',
                       routing_no_match_action='skip') == {}
 
     def test_conditions_with_or_and_with_and(self, app):
         open_or_critical = [('SEVERITY', 'CRITICAL'), ('STATUS', 'OPEN')]
-        assert routed(self.ERRORS, ('any@x.it', open_or_critical)) == {'any@x.it': self.ERRORS}
+        assert routed(self.ERRORS, ('any@x.it', open_or_critical)) == {('any@x.it',): self.ERRORS}
         both = routed(self.ERRORS, ('both@x.it', open_or_critical, {'condition_logic': 'AND'}),
                       routing_no_match_action='skip')
-        assert both == {'both@x.it': [self.ERRORS[0]]}
+        assert both == {('both@x.it',): [self.ERRORS[0]]}
         assert routed([{'ID': '4', 'SEVERITY': 'WARNING', 'STATUS': 'CLOSED'}], ('any@x.it', open_or_critical),
                       routing_no_match_action='skip') == {}
 
@@ -98,10 +98,10 @@ class TestRules:
         """Without conditions a rule takes every error; the lowest priority value goes first, and a rule that
         stops keeps the later ones out."""
         error = [{'ID': '1'}]
-        assert set(routed(error, ('first@x.it', []), ('second@x.it', []))) == {'first@x.it', 'second@x.it'}
-        assert set(routed(error, ('first@x.it', [], {'stop_on_match': True}), ('second@x.it', []))) == {'first@x.it'}
+        assert set(routed(error, ('first@x.it', []), ('second@x.it', []))) == {('first@x.it',), ('second@x.it',)}
+        assert set(routed(error, ('first@x.it', [], {'stop_on_match': True}), ('second@x.it', []))) == {('first@x.it',)}
         assert set(routed(error, ('late@x.it', [], {'priority': 10, 'stop_on_match': True}),
-                          ('early@x.it', [], {'priority': 0, 'stop_on_match': True}))) == {'early@x.it'}
+                          ('early@x.it', [], {'priority': 0, 'stop_on_match': True}))) == {('early@x.it',)}
 
     def test_a_rule_turned_off_does_not_count(self, app):
         assert routed([{'ID': '1'}], ('off@x.it', [], {'is_active': False}), routing_no_match_action='skip') == {}
@@ -135,7 +135,7 @@ class TestChannels:
                                   ('', [('TEAM', 'IT')], {'channel_ids': str(it.id)})])
         assert channels_for(query, self.ERRORS) == [[ped.id], [it.id]]
         # The IT error matched a rule with a channel only: no email, and not one for the default recipients
-        assert apply_routing_rules(query, self.ERRORS) == {'ped@x.it': [self.ERRORS[0]]}
+        assert apply_routing_rules(query, self.ERRORS) == {('ped@x.it',): [self.ERRORS[0]]}
         assert [(route['rules'], route['recipients'], route['channels']) for route in route_each(query, self.ERRORS)] \
             == [(['Rule 0'], ['ped@x.it'], ['PED room']), (['Rule 1'], [], ['IT room'])]
 
@@ -146,7 +146,7 @@ class TestChannels:
                            routing_default_recipients='help@x.it', routing_default_channel_ids=f'{it.id},{off.id}',
                            rules=[('', [('TEAM', 'PED')], {'channel_ids': str(ped.id)})])
         assert channels_for(query, self.ERRORS) == [[ped.id], [it.id]]
-        assert apply_routing_rules(query, self.ERRORS) == {'help@x.it': [self.ERRORS[1]]}
+        assert apply_routing_rules(query, self.ERRORS) == {('help@x.it',): [self.ERRORS[1]]}
         assert route_each(query, self.ERRORS)[1]['channels'] == ['IT room']
         query.routing_no_match_action = 'skip'
         assert channels_for(query, self.ERRORS) == [[ped.id], []]
@@ -168,3 +168,33 @@ def test_the_summary(app):
     query = make_query(name='Routed', routing_enabled=True, routing_no_match_action='skip',
                        rules=[('x@x.it', [('SEVERITY', 'IMPOSSIBLE')])])
     assert get_routing_summary(query, [{'ID': '1', 'SEVERITY': 'WARNING'}])['unmatched'] == 1
+
+
+@pytest.mark.parametrize('operator, result', [('is_empty', True), ('is_not_empty', False), ('equals', False),
+                                              ('not_equals', True)])
+def test_a_field_missing_or_null(app, operator, result):
+    # NULL from the database, or a column the query no longer returns: an empty value
+    condition = RoutingCondition(field_name='OWNER', operator=operator, value='x', case_sensitive=True)
+    assert evaluate_condition({'ID': 1, 'OWNER': None}, condition) is result
+    assert evaluate_condition({'ID': 1}, condition) is result
+
+
+def test_conditions_that_cannot_be_evaluated_do_not_match(app):
+    # Saved before the form checked them, or an operator that fails: no match, and the check goes on
+    broken = RoutingCondition(field_name='CODE', operator='regex', value='([a-z', case_sensitive=False)
+    assert evaluate_condition({'CODE': 'abc'}, broken) is False
+    failing = {'fn': lambda *args: 1 / 0, 'label': 'fails'}
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(OPERATORS, 'fails', failing)
+        assert evaluate_condition({'CODE': 'abc'}, RoutingCondition(field_name='CODE', operator='fails',
+                                                                    value='x')) is False
+
+
+def test_the_rule_tester_names_a_rule_without_name_by_its_place(app):
+    query = make_query(name='Unnamed rules', routing_enabled=True,
+                       rules=[('a@x.it', CRITICAL), ('b@x.it', [('SEVERITY', 'LOW')]), ('c@x.it', CRITICAL)])
+    for rule in query.routing_rules:
+        rule.name = ''
+    db.session.commit()
+    route = route_each(query, [{'ID': 1, 'SEVERITY': 'CRITICAL'}])[0]
+    assert route['rules'] == ['Rule 1', 'Rule 3']

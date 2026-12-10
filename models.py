@@ -7,6 +7,9 @@ from encryption import encrypt, decrypt, encrypt_fields, decrypt_fields, unreada
 from flask_sqlalchemy import SQLAlchemy
 import hashlib
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 db = SQLAlchemy()
 
@@ -15,9 +18,6 @@ db = SQLAlchemy()
 SOURCE_CLEAR = ('url', 'method', 'auth_type', 'api_key_name', 'api_key_in', 'response_path')
 # Those of a channel:
 CHANNEL_CLEAR = ('method', 'chat_id')
-# The fields of each type of channel that let anyone send to it: never sent back to the browser by its form
-CHANNEL_SECRETS = {'webhook': ('url', 'headers'), 'telegram': ('bot_token',), 'teams': ('webhook_url',),
-                   'slack': ('webhook_url',)}
 
 
 class MonitoredQuery(db.Model):
@@ -136,7 +136,6 @@ class MonitoredQuery(db.Model):
         """Returns the list of active days (ISO weekday: 1=Mon, 7=Sun)"""
         if not self.schedule_days:
             return [1, 2, 3, 4, 5, 6, 7]  # Every day if not specified
-        # Days saved before the form checked them may be anything: those are left out
         days = (d.strip() for d in self.schedule_days.split(','))
         return [int(d) for d in days if d in ('1', '2', '3', '4', '5', '6', '7')]
     
@@ -221,9 +220,6 @@ class MonitoredQuery(db.Model):
         so does one after midnight in a window past it: 00:00, the default, does not cut 22:00-06:00 at midnight.
         """
         from utils import local_to_utc
-        # An interval that does not divide the day shifts its times from day to day: First run at sets the rhythm
-        if 1440 % self.check_interval_minutes:
-            return False
         first = self.schedule_reference_time or time(0, 0)
         opening = self.schedule_start_time or time(0, 0)
         if not self._in_window(first) or first < opening:
@@ -244,7 +240,7 @@ class MonitoredQuery(db.Model):
           that comes twice they run the first time round, and a time the clock skips (02:30, when it jumps from
           02:00 to 03:00) comes an hour later.
         - The next slot is the first one after now, also when the next day begins before the last slot plus the
-          interval (every 7 hours, or a day of 23 or 25 hours).
+          interval (a day of 23 or 25 hours).
 
         In the hour that comes twice the local times carry fold, Python's mark for the second time round, which
         local_to_utc reads: compare them in UTC.
@@ -293,6 +289,9 @@ class MonitoredQuery(db.Model):
                 target_slot = next_slot
             else:
                 target_slot = current_slot
+        elif self.should_run_now(now)[0]:
+            # Never run, and within its days and hours: the scheduler runs it at its next round
+            return now
         else:
             target_slot = current_slot if local_to_utc(current_slot) >= local_to_utc(now) else next_slot
         
@@ -300,8 +299,10 @@ class MonitoredQuery(db.Model):
         if self.failure_retry_at is not None and self.failure_retry_at > local_to_utc(target_slot):
             target_slot = self._utc_to_local(self.failure_retry_at)
 
-        # Move forward until the slot falls inside the active days and the time window, from First run at
-        for _ in range(1000):  # at most 1000 iterations, for safety
+        # Move forward until the slot falls inside the active days and the time window, from First run at. A
+        # query that can run finds it within 8 days: a week of days off, and the day it starts from
+        searched_from, last = target_slot, target_slot + timedelta(days=8)
+        while target_slot <= last:
             if self._window_contains(target_slot):
                 if not self._before_first_run(target_slot):
                     return target_slot
@@ -315,8 +316,9 @@ class MonitoredQuery(db.Model):
                 target_slot = datetime.combine(target_slot.date() + timedelta(days=1), start)
             else:
                 target_slot = self._next_day_start(target_slot)
-
-        return None  # Should never get here
+        logger.error(f"Query {self.name}: no time to run it in the 8 days after {searched_from:%d/%m/%Y %H:%M}, "
+                     "with its days and time window")
+        return None
 
     def _next_day_start(self, dt):
         """Returns the start of the next day at reference_time."""
@@ -397,9 +399,9 @@ class DatabaseConnection(db.Model):
         self._password = encrypt(value)
 
     def get_driver(self):
-        """Returns the driver for this DB type, with the configured timeouts and row limit."""
+        """The driver for this DB type, with the configured timeouts and row limit, and whether it may write."""
         from db_drivers import get_driver, driver_timeouts, row_limit
-        return get_driver(self.db_type, max_rows=row_limit(), **driver_timeouts())
+        return get_driver(self.db_type, max_rows=row_limit(), writes=bool(self.allow_writes), **driver_timeouts())
 
     def test_connection(self) -> dict:
         try:
@@ -408,11 +410,15 @@ class DatabaseConnection(db.Model):
             return {'status': 'error', 'message': str(e)}
         return self.get_driver().test_connection(self.host, self.port, self.database, self.username, password)
 
-    def write_refusal(self, sql: str) -> str:
-        """Why this connection does not run the statement, one that can change data; empty when it does."""
+    def write_keyword(self, sql: str):
+        """The word that lets the statement change data, as the database of the connection reads it; None for a read."""
         # Here and not at the top: validators imports routing_service, which imports this module
         from validators import write_statement_keyword
-        keyword = write_statement_keyword(sql, self.db_type)
+        return write_statement_keyword(sql, self.db_type)
+
+    def write_refusal(self, sql: str) -> str:
+        """Why this connection does not run the statement, one that can change data; empty when it does."""
+        keyword = self.write_keyword(sql)
         if keyword and not self.allow_writes:
             return (f"The query contains {keyword}, which can change data, and the connection {self.name} does not "
                     "allow it: change the query, or allow statements that change data in the connection")
@@ -427,7 +433,7 @@ class DatabaseConnection(db.Model):
             self.host, self.port, self.database, self.username, self.password
         )
         try:
-            return driver.run(conn, sql, bool(self.allow_writes))
+            return driver.run(conn, sql)
         finally:
             # driver.close: not every connection has close() (e.g. ibm_db)
             driver.close(conn)
@@ -612,7 +618,7 @@ class ErrorRecord(db.Model):
         db.Index('ix_error_records_resolved_at', 'resolved_at'),
         # The statistics and the errors page, by time of detection
         db.Index('ix_error_records_first_seen_at', 'first_seen_at'),
-        # One active error per identity; on an upgraded database, migration 1 resolves the copies first
+        # One active error per identity
         db.Index('ix_error_records_active_identity', 'query_id', 'error_hash', unique=True,
                  sqlite_where=db.text('resolved_at IS NULL')),
     )
@@ -652,6 +658,16 @@ class ErrorRecord(db.Model):
         """Who the notification was given up for: the addresses, then the channels ({id: name})."""
         given = self.get_undeliverable()
         return given['recipients'] + [channel_names.get(c, f'deleted channel {c}') for c in given['channels']]
+
+    def missing_recipients(self, intended: list) -> list:
+        """The intended recipients who have neither received the notification nor been given up."""
+        done = {r.lower() for r in self.get_notified_to() + self.get_undeliverable()['recipients']}
+        return [r for r in intended if r.lower() not in done]
+
+    def missing_channels(self, routed: list) -> list:
+        """The ids of the routed channels the notification has neither reached nor been given up for."""
+        done = set(self.get_notified_channels()) | set(self.get_undeliverable()['channels'])
+        return [channel_id for channel_id in routed if channel_id not in done]
 
     def add_undeliverable(self, channels=(), recipients=()):
         """Gives up the notification towards these channels and recipients."""
@@ -834,57 +850,35 @@ class SchemaMigration(db.Model):
     applied_at = db.Column(db.DateTime, default=get_utc_now)
 
 
-# Columns added after the tables were created, in the order to add them
-NEW_COLUMNS = [
-    ('error_records', 'notified_to'),
-    ('error_records', 'notify_pending'),
-    ('error_records', 'notified_channels'),
-    ('error_records', 'notify_attempts'),
-    ('error_records', 'last_notify_error'),
-    ('monitored_queries', 'consecutive_failures'),
-    ('monitored_queries', 'failing_since'),
-    ('monitored_queries', 'failure_alerted_at'),
-    ('monitored_queries', 'last_failure_message'),
-    ('error_records', 'notify_retry_at'),
-    ('error_records', 'undeliverable'),
-    ('database_connections', 'allow_writes'),
-    ('monitored_queries', 'failure_retry_at'),
-    ('monitored_queries', 'resolve_after_checks'),
-    ('error_records', 'missing_checks'),
-    ('error_records', 'state'),
-    ('error_records', 'assigned_to'),
-    ('error_records', 'state_changed_at'),
-    ('error_records', 'held_until'),
-    ('routing_rules', 'channel_ids'),
-    ('monitored_queries', 'routing_default_channel_ids'),
-]
-
-
 def ensure_schema() -> list:
     """
-    Adds the columns introduced after the tables were created (db.create_all() only
-    creates missing tables) and returns them. Type and default come from the model.
+    Adds the columns of the models that the existing tables lack, all or none, and returns them: the rows already
+    there get 0, false or nothing, and a column that cannot be empty and would get nothing stops ErrorEngine.
     """
     from sqlalchemy import inspect, text, false
 
-    added = []
     inspector = inspect(db.engine)
     dialect = db.engine.dialect
-    for table, column_name in NEW_COLUMNS:
-        existing = {c['name'] for c in inspector.get_columns(table)}
-        if column_name in existing:
-            continue
-        column = db.metadata.tables[table].c[column_name]
-        ddl = f'ALTER TABLE {table} ADD COLUMN {column_name} {column.type.compile(dialect=dialect)}'
-        # Existing rows start at 0 / false (e.g. no delivery to retry)
-        if isinstance(column.type, db.Boolean):
-            ddl += f' DEFAULT {false().compile(dialect=dialect)}'
-        elif isinstance(column.type, db.Integer):
-            ddl += ' DEFAULT 0'
+    statements = {}
+    for table in db.metadata.sorted_tables:
+        existing = {c['name'] for c in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            ddl = f'ALTER TABLE {table.name} ADD COLUMN {column.name} {column.type.compile(dialect=dialect)}'
+            if isinstance(column.type, db.Boolean):
+                ddl += f' DEFAULT {false().compile(dialect=dialect)}'
+            elif isinstance(column.type, db.Integer):
+                ddl += ' DEFAULT 0'
+            elif not column.nullable:
+                raise RuntimeError(f"The new column {table.name}.{column.name} cannot be empty and has no value for "
+                                   "the rows already there: make it a number or true/false, or let it be empty")
+            statements[f'{table.name}.{column.name}'] = ddl
+    if statements:
         with db.engine.begin() as connection:
-            connection.execute(text(ddl))
-        added.append(f'{table}.{column_name}')
-    return added
+            for ddl in statements.values():
+                connection.execute(text(ddl))
+    return list(statements)
 
 
 def ensure_indexes() -> list:
@@ -903,21 +897,3 @@ def ensure_indexes() -> list:
                 index.create(bind=db.engine)
                 added.append(index.name)
     return added
-
-
-def allow_writes_where_queries_write() -> list:
-    """
-    Once, when allow_writes arrives in a database of 2.4.2 or earlier, off everywhere: the connections
-    with a saved query that can change data keep running it. Returns [(connection, query, keyword)].
-    """
-    from validators import write_statement_keyword
-    allowed = []
-    for query in MonitoredQuery.query.filter(MonitoredQuery.db_connection_id.isnot(None)).order_by(MonitoredQuery.id):
-        connection = query.db_connection
-        keyword = query.source_type != 'http' and connection is not None and write_statement_keyword(
-            query.sql_query, connection.db_type)
-        if keyword and not connection.allow_writes:
-            connection.allow_writes = True
-            allowed.append((connection.name, query.name, keyword))
-    db.session.commit()
-    return allowed

@@ -38,8 +38,7 @@ TOKEN_ACTIONS = {'api.api_run_query', 'api.api_test_query', 'api.api_test_routin
                  'api.api_connection_test', 'api.api_channel_test'}
 # The API token: a shorter one is too easy to guess
 MIN_TOKEN_LENGTH = 32
-# After LOGIN_ATTEMPTS wrong passwords, an address waits LOGIN_BLOCK_SECONDS before the next try; after
-# LOGIN_FORGET_SECONDS without wrong passwords it starts again from zero. Short waits: without
+# Short waits after LOGIN_ATTEMPTS wrong passwords, forgotten after LOGIN_FORGET_SECONDS: without
 # ERRORENGINE_TRUSTED_PROXY every attempt seems to come from the reverse proxy, the administrator's included
 LOGIN_ATTEMPTS = 5
 LOGIN_BLOCK_SECONDS = 60

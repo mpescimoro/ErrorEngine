@@ -1,8 +1,4 @@
 """
-Scheduler for the periodic checks.
-Uses APScheduler integrated with Flask.
-Time windows are handled by MonitorService.
-
 Every minute the job picks the queries to run and hands them to a thread
 pool: a slow or stuck source takes a single thread and does not stop the others.
 A query that is still running is not started a second time. Notifications that
@@ -32,7 +28,7 @@ def _get_executor(app) -> ThreadPoolExecutor:
     global _executor
     with _lock:
         if _executor is None:
-            workers = max(1, int(app.config.get('SCHEDULER_MAX_WORKERS', 4)))
+            workers = app.config['SCHEDULER_MAX_WORKERS']
             _executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='query')
             _state['max_workers'] = workers
         return _executor

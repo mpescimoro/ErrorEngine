@@ -89,8 +89,9 @@ def row_limit():
     return limit or None
 
 
-def get_driver(db_type: str, connect_timeout: float = None, query_timeout: float = None, max_rows: int = None):
-    """Returns an instance of the requested driver."""
+def get_driver(db_type: str, connect_timeout: float = None, query_timeout: float = None, max_rows: int = None,
+               writes: bool = False):
+    """An instance of the requested driver; writes: whether its connections may change data."""
     driver_class = DRIVERS.get(db_type.lower())
     if not driver_class:
         available = ', '.join(DRIVERS.keys())
@@ -98,7 +99,8 @@ def get_driver(db_type: str, connect_timeout: float = None, query_timeout: float
             f"Driver not supported or not installed: {db_type}. "
             f"Available: {available}"
         )
-    return driver_class(connect_timeout=connect_timeout, query_timeout=query_timeout, max_rows=max_rows)
+    return driver_class(connect_timeout=connect_timeout, query_timeout=query_timeout, max_rows=max_rows,
+                        writes=writes)
 
 
 def get_available_drivers() -> dict:

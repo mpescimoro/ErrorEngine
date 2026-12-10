@@ -8,10 +8,6 @@ from datetime import timedelta
 
 logger = logging.getLogger(__name__)
 
-# Settings of older versions, no longer read: still in an .env, they get a warning at startup
-# (retired_settings_warnings) instead of being ignored without a word
-RETIRED_SETTINGS = ('MAIL_USE_TLS', 'NOTIFY_RETRY_HOURS', 'SECRET_KEY')
-
 
 def whole_number(name: str, default: int, between: tuple = None) -> int:
     """
@@ -68,36 +64,6 @@ def _mail_security():
 def _mail_port(security: str) -> int:
     """MAIL_PORT, or the usual port of that encryption."""
     return whole_number('MAIL_PORT', {'ssl': 465, 'none': 25}.get(security, 587), between=(1, 65535))
-
-
-def retired_settings_warnings() -> list:
-    """
-    What the log says at startup about the settings of older versions still in .env. Up to 2.4.1,
-    MAIL_USE_TLS=true meant STARTTLS and any other value SSL, whatever the port: where today's rule
-    gives the other one, the warning says so, with the MAIL_SECURITY that keeps email as it was.
-    """
-    warnings = []
-    use_tls = (os.environ.get('MAIL_USE_TLS') or '').strip().lower()
-    if use_tls and (os.environ.get('MAIL_SECURITY') or '').strip():
-        warnings.append("MAIL_USE_TLS is no longer used, and MAIL_SECURITY decides, as before: remove it from .env")
-    elif use_tls:
-        before = 'starttls' if use_tls == 'true' else 'ssl'
-        now = _mail_security()
-        if now == before:
-            warnings.append(f"MAIL_USE_TLS is no longer used: replace it with MAIL_SECURITY={before} in .env. "
-                            f"Email goes out as before, with {before} on port {_mail_port(before)}")
-        else:
-            warnings.append(f"MAIL_USE_TLS is no longer used: email now goes out with {now} on port "
-                            f"{_mail_port(now)}, until now with {before} on port {_mail_port(before)}. "
-                            f"To keep it as it was, replace MAIL_USE_TLS with MAIL_SECURITY={before} in .env")
-    if (os.environ.get('NOTIFY_RETRY_HOURS') or '').strip():
-        warnings.append("NOTIFY_RETRY_HOURS is no longer used: a notification that cannot be delivered gets "
-                        "NOTIFY_ATTEMPTS attempts (5 by default), then it is shown as not delivered. "
-                        "Remove it from .env")
-    if (os.environ.get('SECRET_KEY') or '').strip():
-        warnings.append("SECRET_KEY is no longer used: ErrorEngine makes a new one at every start. "
-                        "Remove it from .env")
-    return warnings
 
 
 class Config:
@@ -157,8 +123,8 @@ class Config:
     # Scheduler: the Flask-APScheduler REST API stays off (it would allow registering
     # jobs with arbitrary Python functions); the app has its own APIs in routes/api.py
     SCHEDULER_API_ENABLED = False
-    # Queries run in parallel: a slow source does not block the others
-    SCHEDULER_MAX_WORKERS = whole_number('SCHEDULER_MAX_WORKERS', 4)
+    # Queries run in parallel: a slow source does not block the others (0 or less: 1)
+    SCHEDULER_MAX_WORKERS = max(1, whole_number('SCHEDULER_MAX_WORKERS', 4))
 
     # HTTP/API timeout for external sources
     HTTP_TIMEOUT_SECONDS = whole_number('HTTP_TIMEOUT_SECONDS', 30, between=(1, 3600))
@@ -170,10 +136,9 @@ class Config:
     # nothing, instead of filling memory, the database and the emails (a JOIN gone wrong); 0 = no limit
     MAX_ROWS = whole_number('MAX_ROWS', 10000, between=(0, 10000000))
 
-    # Attempts to deliver a notification: the first, then after 1, 5, 15 and 60 minutes, and every
-    # 60 minutes beyond the fifth. Then it is marked as not delivered; 1 = no retries. An email service
-    # or a channel that does not answer does not use them up: the notification waits for it
-    NOTIFY_ATTEMPTS = whole_number('NOTIFY_ATTEMPTS', 5)
+    # Attempts before a notification is given up (waits of 1, 5, 15, 60 minutes, then hourly); 1 = no retries.
+    # An email service or a channel that does not answer does not use them up: the notification waits for it
+    NOTIFY_ATTEMPTS = max(1, whole_number('NOTIFY_ATTEMPTS', 5))
 
     # Alert when a query cannot read its source N times in a row (after a failure the scheduler tries
     # again at the next round, then after 1, 2, 4... minutes, up to an hour); 0 = no alert

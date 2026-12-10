@@ -27,7 +27,7 @@ from flask import current_app
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from datetime import datetime, timezone
 from models import db, EmailLog
-from utils import format_local_now, utc_to_local, redact_secrets
+from utils import format_local, format_local_now, redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -183,17 +183,10 @@ class RecipientsRefused(Exception):
         self.refused = refused
 
 
-def _localtime_filter(dt, fmt='%d/%m/%Y %H:%M'):
-    if dt is None:
-        return None
-    local_dt = utc_to_local(dt)
-    return local_dt.strftime(fmt) if local_dt else ''
-
-
 # Email templates can also be written in the query form: they run in a
 # sandbox, with no access to Python objects, configuration or server files
 _email_env = ImmutableSandboxedEnvironment(autoescape=True)
-_email_env.filters['localtime'] = _localtime_filter
+_email_env.filters['localtime'] = format_local
 
 
 def render_email_template(template: str, **context) -> str:
@@ -316,7 +309,7 @@ class GraphMailer:
 
     def send(self, config, sender: str, recipients: list, subject: str, html: str, attachment=None):
         """Sends one email, with attachment (name, bytes) if any; raises EmailUnavailable when none can go out now."""
-        timeout = config.get('MAIL_TIMEOUT_SECONDS', 30)
+        timeout = config['MAIL_TIMEOUT_SECONDS']
         credentials = (config['M365_TENANT_ID'], config['M365_CLIENT_ID'], config['M365_CLIENT_SECRET'], timeout)
         payload = {'message': {
             'subject': subject,
@@ -357,10 +350,7 @@ graph_mailer = GraphMailer()
 
 
 class EmailService:
-    """
-    Sends notification emails.
-    Supports conditional routing through recipients_override.
-    """
+    """Sends notification emails."""
 
     def __init__(self, app=None):
         self.app = app
@@ -431,7 +421,7 @@ class EmailService:
         not block the checks) and signs in when MAIL_USERNAME is set.
         """
         cfg = current_app.config
-        timeout = cfg.get('MAIL_TIMEOUT_SECONDS', 30)
+        timeout = cfg['MAIL_TIMEOUT_SECONDS']
         security = (cfg.get('MAIL_SECURITY') or 'starttls').lower()
         username = cfg.get('MAIL_USERNAME') or ''
         server = None
@@ -559,11 +549,11 @@ class EmailService:
         Past EMAIL_MAX_ROWS errors the email lists the first ones, says how many more there are and
         attaches them all as CSV, (name, bytes); None when it lists them all, or the file would be too large.
         """
-        limit = current_app.config.get('EMAIL_MAX_ROWS', 100)
+        limit = current_app.config['EMAIL_MAX_ROWS']
         listed = errors[:limit] if limit else errors
         attachment = None
         if len(listed) < len(errors):
-            data = errors_csv(errors, columns, current_app.config.get('CSV_SEPARATOR', ','))
+            data = errors_csv(errors, columns, current_app.config['CSV_SEPARATOR'])
             if len(data) <= CSV_MAX_BYTES:
                 attachment = (attachment_name(query.name), data)
         context = dict(
@@ -587,95 +577,49 @@ class EmailService:
 
         return html_content, notification_text(query, errors, listed, columns, email_type, attachment), attachment
 
-    def send_error_notification(self, query, errors: list, columns: list,
-                                recipients_override: list = None,
+    def send_error_notification(self, query, errors: list, columns: list, recipients: list,
                                 email_type: str = 'new_errors', quiet: bool = False) -> dict:
         """
-        Notification email for these errors, to recipients_override or else the query's
-        recipients. email_type: 'new_errors' or 'reminder'. quiet: the caller writes the
-        outcome in the log, one line for all the emails of a delivery attempt.
+        Notification email for these errors to these recipients. email_type: 'new_errors' or 'reminder'.
+        quiet: the caller writes the outcome in the log, one line for all the emails of a delivery attempt.
         Returns {'success', 'message', 'recipients', 'refused'} (plus 'email_off' / 'email_unavailable'):
         'refused' {address: reason} are the addresses the server refused, 'recipients' when sent those who got it.
         """
-        if recipients_override:
-            recipients = recipients_override
-        else:
-            recipients = query.get_recipients_list()
-        
         if not recipients:
-            return {
-                'success': False,
-                'message': 'No recipients configured',
-                'recipients': []
-            }
-        
+            return {'success': False, 'message': 'No recipients configured', 'recipients': []}
         if not errors:
-            return {
-                'success': True,
-                'message': 'No errors to notify',
-                'recipients': []
-            }
-
+            return {'success': True, 'message': 'No errors to notify', 'recipients': []}
         if not self.is_enabled():
             # Not a failure to record: there is no way to send emails
             return {'success': False, 'message': EMAIL_OFF_MESSAGE, 'recipients': recipients, 'email_off': True}
 
         subject = notification_subject(query, len(errors), email_type)
-
+        failure = None
         try:
             html_content, plain_text, attachment = self.render_notification(query, errors, columns, email_type)
             refused = self._deliver(recipients, subject, html_content, plain_text, attachment=attachment)
-            reached = [r for r in recipients if r not in refused]
-
-            email_log = EmailLog(
-                query_id=query.id,
-                recipients=', '.join(recipients),
-                subject=subject,
-                error_count=len(errors),
-                email_type=email_type,
-                status='sent',
-                error_message=refusal_text(refused)
-            )
-            db.session.add(email_log)
-            db.session.commit()
-            
-            if not quiet:
-                logger.log(logging.WARNING if refused else logging.INFO,
-                           f"Email {email_type} sent for {query.name} to {len(reached)} recipients"
-                           + (f"; {refusal_text(refused)}" if refused else ""))
-            
-            return {
-                'success': True,
-                'message': f'Email sent to {len(reached)} recipients',
-                'recipients': reached,
-                'refused': refused
-            }
-            
         except Exception as e:
-            message = redact_secrets(str(e))
-            email_log = EmailLog(
-                query_id=query.id,
-                recipients=', '.join(recipients),
-                subject=subject,
-                error_count=len(errors),
-                email_type=email_type,
-                status='failed',
-                error_message=message
-            )
-            db.session.add(email_log)
-            db.session.commit()
-            
+            failure = e
+            refused = e.refused if isinstance(e, RecipientsRefused) else {}
+        message = redact_secrets(str(failure)) if failure else None
+        db.session.add(EmailLog(query_id=query.id, recipients=', '.join(recipients), subject=subject,
+                                error_count=len(errors), email_type=email_type, status='failed' if failure else 'sent',
+                                error_message=message if failure else refusal_text(refused)))
+        db.session.commit()
+
+        if failure:
             if not quiet:
                 logger.error(f"Error sending email for {query.name}: {message}")
-
-            return {
-                'success': False,
-                'message': message,
-                'recipients': recipients,
-                'refused': e.refused if isinstance(e, RecipientsRefused) else {},
-                # Email service unreachable: no point trying the other emails of this round
-                'email_unavailable': isinstance(e, EmailUnavailable)
-            }
+            return {'success': False, 'message': message, 'recipients': recipients, 'refused': refused,
+                    # Email service unreachable: no point trying the other emails of this round
+                    'email_unavailable': isinstance(failure, EmailUnavailable)}
+        reached = [r for r in recipients if r not in refused]
+        if not quiet:
+            logger.log(logging.WARNING if refused else logging.INFO,
+                       f"Email {email_type} sent for {query.name} to {len(reached)} recipients"
+                       + (f"; {refusal_text(refused)}" if refused else ""))
+        return {'success': True, 'message': f'Email sent to {len(reached)} recipients', 'recipients': reached,
+                'refused': refused}
 
     def send_sample(self, query, errors: list, columns: list, recipients: list) -> dict:
         """

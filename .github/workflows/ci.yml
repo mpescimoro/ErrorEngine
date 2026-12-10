@@ -24,6 +24,8 @@ jobs:
       - run: pip install -r requirements-dev.txt
       # Syntax errors, undefined names, unused imports and variables
       - run: flake8 --select=E9,F --exclude=venv,.venv,static .
+      # Syntax errors in the script of the pages
+      - run: node --check static/js/app.js
       - run: pytest
 
   dependency-audit:

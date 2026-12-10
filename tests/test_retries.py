@@ -27,7 +27,7 @@ DOWN = {'success': False, 'message': 'Connection refused', 'email_unavailable': 
 def run(query, rows=ROWS, email=None):
     """Runs a check with a simulated source and email delivery."""
     from monitor_service import monitor_service
-    with patch('monitor_service.execute_query_source', return_value=rows), \
+    with patch('monitor_service.execute_query_source', return_value=helpers.read(*rows)), \
          patch('monitor_service.email_service.send_error_notification',
                **({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
         result = monitor_service.check_query(query, force=True)
@@ -86,7 +86,7 @@ class TestRetriedNotifications:
         rows = (['ID', 'TEAM'], [{'ID': 2, 'TEAM': 'IT'}])
 
         def user2_rejected(**kwargs):
-            if kwargs['recipients_override'] == ['user2@x.it']:
+            if kwargs['recipients'] == ['user2@x.it']:
                 return {'success': False, 'message': '450 mailbox busy'}
             return OK
         run(query, rows=rows, email=user2_rejected)
@@ -96,7 +96,7 @@ class TestRetriedNotifications:
 
         wait_for_retry(query)
         _, send = run(query, rows=rows, email=OK)
-        assert [c.kwargs['recipients_override'] for c in send.call_args_list] == [['user2@x.it']]
+        assert [c.kwargs['recipients'] for c in send.call_args_list] == [['user2@x.it']]
         error = records(query)[2]
         assert error.notify_pending is False
         assert error.get_notified_to() == ['user1@x.it', 'user2@x.it', 'it@x.it']
@@ -166,8 +166,7 @@ REFUSED_RESULT = {'success': False, 'message': 'Refused by the mail server: ops@
 def run_check(query, email_result=None, channel_result=None):
     """A check that finds one error; email and channels answer as given."""
     from monitor_service import monitor_service
-    rows = (['ID'], [{'ID': 1}])
-    with patch('monitor_service.execute_query_source', return_value=rows), \
+    with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}])), \
          patch('monitor_service.email_service.send_error_notification',
                return_value=email_result or {'success': True}), \
          patch('notification_service.notification_service.send_to_channel',
@@ -184,7 +183,7 @@ class TestDeliveries:
         for status in (408, 429, 500, 502, 503):
             assert NotificationService._http_failure(status)['permanent'] is False
 
-    def test_channel_that_refuses_is_not_retried(self, app, client):
+    def test_channel_that_refuses_is_not_retried(self, app, client, caplog):
         teams = NotificationChannel(name='Old Teams', channel_type='teams', config='{}', is_active=True)
         db.session.add(teams)
         query = make_query(email_recipients='ops@x.it')
@@ -195,6 +194,8 @@ class TestDeliveries:
         assert error.notify_pending is False
         assert error.get_undeliverable()['channels'] == [teams.id]
         assert 'HTTP 410' in error.last_notify_error
+        assert any(record.levelno == logging.ERROR and 'refused for good by Old Teams' in record.getMessage()
+                   for record in caplog.records)
         html = client.get('/errors').get_data(as_text=True)
         assert 'Not delivered</span>' in html and not re.search(r'badge-warning[^>]*>\s*Delivery pending', html)
 
@@ -410,7 +411,7 @@ def delivery_log(caplog):
             and not r.getMessage().startswith('Running query') and ' done: ' not in r.getMessage()]
 
 
-FIFTY = (['ID'], [{'ID': i} for i in range(1, 51)])
+FIFTY = helpers.read(['ID'], [{'ID': i} for i in range(1, 51)])
 
 
 class TestOneLogLinePerAttempt:
@@ -561,7 +562,7 @@ def five_minute_query(minutes, errors_from, server_up_from, app, pool):
 
     def source(query):
         events.append((minute(), 'check'))
-        return ['ID'], [{'ID': i} for i, since in errors_from.items() if minute() >= since]
+        return helpers.read(['ID'], [{'ID': i} for i, since in errors_from.items() if minute() >= since])
 
     def send(**kwargs):
         up = minute() >= server_up_from
@@ -623,7 +624,7 @@ class TestRefusedRecipients:
 
     def check(self, query, refused):
         from monitor_service import monitor_service
-        with patch('monitor_service.execute_query_source', return_value=(['ID'], [{'ID': 1}])), \
+        with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}])), \
              patch('email_service.smtplib.SMTP_SSL') as smtp:
             smtp.return_value.sendmail.return_value = refused
             monitor_service.check_query(query, force=True)

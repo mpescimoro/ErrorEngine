@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.6.2
+
+**Check before upgrading.** Upgrade from 2.6.1 only: started on the database of a version before 2.6.0, ErrorEngine stops, says so in the log and leaves the database as it was. On 2.6.1, before upgrading, run once with **Run now** every query that has open errors, active or not, with its source answering: an open error that this check does not find, still open because of **Resolved after**, may keep the identity of before 2.6.1, and if it comes back it is notified again, so resolve it by hand if it should not be. A query saved before 2.6.1 with an interval that does not divide the day, as every 7 hours, now starts every day at its **First run at**, as the others do, and its times change: save it with an interval that divides the day. `MAIL_USE_TLS`, `NOTIFY_RETRY_HOURS` and `SECRET_KEY`, left in `.env` by older versions, are no longer named at startup: they were not read, and are not.
+
+**Added**
+- `scripts/check_ibmi.py` also tries, on your IBM i, what a connection without **Allow statements that change data** does with an INSERT, a SELECT that hides one and a CALL, and says whether each went as expected. It is safe: the table and the procedure it names do not exist, so nothing is written
+- A line in the log when the days and the time window of a query leave it no time to run in the next 8 days
+
+**Changed**
+- On SQLite and IBM i a connection without **Allow statements that change data** is also read-only below the check of the text. SQLite refuses what changes data, temporary tables too, and attaches no other file: a function that writes, called from a SELECT, now fails with the reason SQLite gives, where it was rolled back. The IBM i driver (JT400) sends only the statements that start with SELECT, WITH or VALUES and refuses the others, CALL included (SQLSTATE 42505): on IBM i, which commits every statement, one that got past the check of the text was saved
+- The check of statements that change data refuses a statement that starts with a name in quotes or brackets, as `[dbo].[CleanUp]`, which SQL Server runs as it runs `dbo.CleanUp`: it passed as a read. The message names it, as it names `dbo.CleanUp`
+- On AS/400 and IBM i a `;` in the host, the database or the user is refused, in the test of a connection and at every check, also of a connection saved before: these fields go into the text of the connection, where on AS/400 `LIB;HOSTNAME=another` sent the saved user and password to another server
+- A query never run, within its days and hours, shows **Now** as the **Next check** of the dashboard: the scheduler runs it at its next round, within a minute. It showed the next time of its interval, as 10:20 at 10:17
+- In the list of channels the type of every channel has the same badge, in the color of the type, Webhook too
+
+**Fixed**
+- On PostgreSQL the query form read the text between `$$` as any database would: `SELECT $$delete$$` could not be saved, with an empty error, and with statements that change data allowed it asked to confirm a DELETE that is not there. The form now reads the query as the database of its connection does, as the test of the query did
+- The query form showed no icon for Slack channels
+- The query form said that channels receive the notifications "in addition to email", and the documentation that routing rules apply to email only: since 2.6.1 the rules choose channels too
+- The help of the connection form for Oracle was in Italian
+- A query form refused for its interval, as every 25 minutes, came back with the interval the query had before instead of the one typed
+
 ## 2.6.1
 
 **Check before upgrading.** A program that reads the webhooks or the API gets numbers as numbers and dates in ISO 8601, where it got text; one that runs or tests a query through the API gets a job, whose result `/api/jobs/{id}` gives. A query without a time window and with **First run at** after midnight starts at that time every day, where it ran all day. With routing on, a channel receives only the errors of the rules that name it, or those that match no rule if it is a default channel: name your channels in the rules or among the default channels.

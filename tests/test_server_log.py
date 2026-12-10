@@ -38,6 +38,7 @@ def log_file(tmp_path):
 def test_sizes_are_readable():
     assert format_size(0) == '0 B'
     assert format_size(512) == '512 B'
+    assert (format_size(1023), format_size(1024)) == ('1023 B', '1.0 KB')
     assert format_size(1536) == '1.5 KB'
     assert format_size(250_000) == '244 KB'
     assert format_size(10 * 1024 * 1024) == '10 MB'
@@ -86,3 +87,16 @@ def test_log_level_from_env_is_applied():
     out = subprocess.run([sys.executable, '-c', 'import serve, logging; print(logging.getLogger().level)'],
                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
     assert out.stdout.strip().splitlines()[-1] == '30', out.stderr
+
+
+def test_a_size_limit_without_old_files_does_not_rotate(tmp_path):
+    # RotatingFileHandler rotates only with both a size and a number of old files
+    handler = RotatingFileHandler(tmp_path / 'server.log', maxBytes=1024 * 1024, backupCount=0, encoding='utf-8')
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        info = server_log_info()
+    finally:
+        root.removeHandler(handler)
+        handler.close()
+    assert info['rotation'] == 'no rotation, the file keeps growing'

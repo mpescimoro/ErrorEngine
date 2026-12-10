@@ -59,3 +59,9 @@ def test_text_from_the_forms(text, clean):
 
 def test_text_cut_to_the_maximum_length():
     assert sanitize_string('a' * 1000, max_length=100) == 'a' * 100
+
+
+@pytest.mark.parametrize('priority, ok', [(0, True), (1000, True), (-1, False), (1001, False)])
+def test_rule_priority_from_0_to_1000(priority, ok):
+    valid, message = validate_routing_rule({'recipients': 'a@x.it', 'priority': priority})
+    assert valid is ok and (ok or message == 'Priority must be between 0 and 1000')

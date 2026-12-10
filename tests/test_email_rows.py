@@ -22,7 +22,8 @@ def notify(query, rows, email_type='new_errors'):
     """Sends the notification without a mail server; returns (result, subject, HTML)."""
     from email_service import email_service
     with patch.object(email_service, '_deliver', return_value={}) as deliver:
-        result = email_service.send_error_notification(query, rows, ['ID', 'MSG'], email_type=email_type)
+        result = email_service.send_error_notification(query, rows, ['ID', 'MSG'], query.get_recipients_list(),
+                                                       email_type)
     _, subject, html, _ = deliver.call_args.args
     return result, subject, html
 
@@ -81,7 +82,8 @@ def sent_by_smtp(query, rows, email_type='new_errors'):
     """The email as the SMTP server gets it: (message, plain text, CSV attached or None, its file name)."""
     from email_service import email_service
     with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
-        assert email_service.send_error_notification(query, rows, ['ID', 'MSG'], email_type=email_type)['success']
+        assert email_service.send_error_notification(query, rows, ['ID', 'MSG'], query.get_recipients_list(),
+                                                     email_type)['success']
     message = email.message_from_string(smtp_ssl.return_value.sendmail.call_args.args[2])
     parts = {part.get_content_type(): part for part in message.walk()}
     text = parts['text/plain'].get_payload(decode=True).decode('utf-8')
@@ -166,8 +168,8 @@ class TestAttachment:
             body = next(answers)
             return type('Answer', (), {'status_code': 200 if body else 202, 'json': lambda self: body or {}})()
         with patch('email_service.requests.post', side_effect=post) as sent:
-            assert email_service.send_error_notification(make_query(email_recipients='ops@example.com'),
-                                                         errors(10), ['ID', 'MSG'])['success']
+            assert email_service.send_error_notification(make_query(), errors(10), ['ID', 'MSG'],
+                                                         ['ops@example.com'])['success']
         graph_mailer._token = None
         attachment, = sent.call_args.kwargs['json']['message']['attachments']
         assert attachment['name'] == 'Orders.csv' and attachment['contentType'] == 'text/csv'

@@ -3,6 +3,7 @@ Database drivers: connections closed through the driver, the default port for a 
 saved without one, what a statement changes kept only where writes are allowed, the IBM i JVM
 started once, big DECIMAL values kept exact.
 """
+import importlib.util
 import re
 import sys
 import threading
@@ -29,7 +30,7 @@ class FakeDriver:
     def open(self, *args):
         return WithoutClose()
 
-    def run(self, connection, sql, writes):
+    def run(self, connection, sql):
         return ['X'], [{'X': '1'}]
 
     def close(self, connection):
@@ -107,6 +108,12 @@ class Transaction:
     def set_session(self, readonly):
         """psycopg2: the transaction that follows is BEGIN READ ONLY."""
 
+    def execute(self, sql):
+        """sqlite3: PRAGMA query_only."""
+
+    def setlimit(self, category, limit):
+        """sqlite3: no database attached."""
+
     def commit(self):
         self.ends.append('commit')
 
@@ -122,9 +129,9 @@ class TestWrites:
         from db_drivers import DRIVERS
         if db_type not in DRIVERS:
             pytest.skip(f'{db_type} driver not installed')
-        driver, connection = DRIVERS[db_type](), Transaction()
-        assert driver.run(connection, 'INSERT INTO t VALUES (1)', writes=True) == ([], [])
-        driver.run(connection, 'SELECT writes_something()', writes=False)
+        connection = Transaction()
+        assert DRIVERS[db_type](writes=True).run(connection, 'INSERT INTO t VALUES (1)') == ([], [])
+        DRIVERS[db_type]().run(connection, 'SELECT writes_something()')
         assert connection.ends == ['commit', 'rollback']
 
     def test_postgres_asks_the_database_to_refuse_changes(self):
@@ -136,25 +143,29 @@ class TestWrites:
         connection.set_session = lambda readonly: events.append(('read only', readonly))
         connection.cursor = lambda: types.SimpleNamespace(execute=lambda sql: events.append(('run', sql)),
                                                           description=None, close=lambda: None)
-        DRIVERS['postgres']().run(connection, 'SELECT 1', writes=False)
-        DRIVERS['postgres']().run(connection, 'INSERT INTO t VALUES (1)', writes=True)
+        DRIVERS['postgres']().run(connection, 'SELECT 1')
+        DRIVERS['postgres'](writes=True).run(connection, 'INSERT INTO t VALUES (1)')
         assert events == [('read only', True), ('run', 'SELECT 1'), ('run', 'INSERT INTO t VALUES (1)')]
         assert connection.ends == ['rollback', 'commit']
 
     def test_sqlite_file(self, tmp_path):
+        """Where writes are not allowed SQLite itself refuses them, temporary tables and other files too."""
         import sqlite3
         from contextlib import closing
         from db_drivers.sqlite import SQLiteDriver
         path = tmp_path / 'source.db'
         with closing(sqlite3.connect(path)) as c, c:
             c.execute('CREATE TABLE t (id INTEGER)')
-        driver = SQLiteDriver()
-        for writes, id_ in ((False, 1), (True, 2)):
-            with closing(driver.open(None, None, str(path), None, None)) as connection:
-                assert driver.run(connection, f'INSERT INTO t VALUES ({id_}) RETURNING id', writes) == \
-                    (['id'], [{'id': id_}])
-        with closing(sqlite3.connect(path)) as c:
-            assert c.execute('SELECT id FROM t').fetchall() == [(2,)]
+        writer, reader = SQLiteDriver(writes=True), SQLiteDriver()
+        with closing(writer.open(None, None, str(path), None, None)) as connection:
+            assert writer.run(connection, 'INSERT INTO t VALUES (2) RETURNING id') == (['id'], [{'id': 2}])
+        for sql in ('INSERT INTO t VALUES (1) RETURNING id', 'DELETE FROM t', 'DROP TABLE t', 'CREATE TEMP TABLE x (a)',
+                    f"ATTACH DATABASE '{tmp_path / 'other.db'}' AS other"):
+            with closing(reader.open(None, None, str(path), None, None)) as connection:
+                with pytest.raises(sqlite3.OperationalError, match='readonly|too many attached databases'):
+                    reader.run(connection, sql)
+                assert reader.run(connection, 'SELECT id FROM t') == (['id'], [{'id': 2}])
+        assert not (tmp_path / 'other.db').exists()
 
     def test_ibm_i_jt400_keeps_autocommit_and_reads_nothing_after_an_insert(self, monkeypatch):
         from db_drivers import ibmi
@@ -175,9 +186,8 @@ class TestWrites:
             def createStatement(self):
                 return Statement()
 
-        driver = ibmi.IBMiDriver()
         for writes in (True, False):
-            assert driver.run(Connection(), 'INSERT INTO t VALUES (1)', writes) == ([], [])
+            assert ibmi.IBMiDriver(writes=writes).run(Connection(), 'INSERT INTO t VALUES (1)') == ([], [])
 
     def test_ibm_i_ibm_db_keeps_autocommit_and_reads_nothing_after_an_insert(self):
         pytest.importorskip('ibm_db')
@@ -185,13 +195,62 @@ class TestWrites:
         with patch('db_drivers.as400.ibm_db') as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
             ibm_db.num_fields.return_value = 0
-            driver = AS400Driver()
             for writes in (True, False):
-                assert driver.run('connection', 'INSERT INTO t VALUES (1)', writes) == ([], [])
+                assert AS400Driver(writes=writes).run('connection', 'INSERT INTO t VALUES (1)') == ([], [])
             ibm_db.autocommit.assert_not_called()
             ibm_db.commit.assert_not_called()
             ibm_db.rollback.assert_not_called()
             ibm_db.fetch_assoc.assert_not_called()
+
+
+@pytest.fixture
+def jt400(monkeypatch):
+    """IBM i without Java: the URLs JT400 is asked to connect to."""
+    from db_drivers import ibmi
+    urls = []
+    java_sql = types.ModuleType('java.sql')
+    java_sql.DriverManager = types.SimpleNamespace(getConnection=lambda url, user, password: urls.append(url))
+    monkeypatch.setitem(sys.modules, 'java', types.ModuleType('java'))
+    monkeypatch.setitem(sys.modules, 'java.sql', java_sql)
+    monkeypatch.setattr(ibmi, '_ensure_jvm', lambda: None)
+    monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
+    return urls
+
+
+class TestFieldsOfAS400AndIBMi:
+    """Joined into the text of the connection: a ; would add a setting of its own, as another host."""
+
+    @pytest.mark.parametrize('field', ['host', 'database', 'username'])
+    def test_a_semicolon_is_refused_before_connecting(self, jt400, field):
+        from db_drivers.ibmi import IBMiDriver
+        fields = {'host': 'erp.local', 'port': 446, 'database': 'LIB', 'username': 'USER', 'password': 'pass;word'}
+        fields[field] += ';HOSTNAME=elsewhere'
+        says = f"{'Username' if field == 'username' else field.capitalize()}: the character ; is not allowed"
+        assert IBMiDriver().test_connection(**fields) == {'status': 'error', 'message': says}
+        assert jt400 == []
+        if importlib.util.find_spec('ibm_db'):
+            from db_drivers.as400 import AS400Driver
+            with patch('db_drivers.as400.ibm_db') as ibm_db:
+                assert AS400Driver().test_connection(**fields)['message'] == says
+                ibm_db.connect.assert_not_called()
+
+    def test_a_saved_connection_too(self, app, jt400):
+        connection = DatabaseConnection(name='IBM i', db_type='ibmi', host='erp.local', database='LIB;proxy server=x')
+        db.session.add(connection)
+        db.session.commit()
+        with pytest.raises(ValueError, match='Database: the character ; is not allowed'):
+            connection.execute_query('SELECT 1 FROM SYSIBM.SYSDUMMY1')
+        assert jt400 == []
+
+    def test_jt400_reads_only_where_writes_are_not_allowed(self, jt400):
+        """Its properties after the fields, read only last: where a property comes twice, the last one counts."""
+        from db_drivers.ibmi import IBMiDriver
+        for writes in (False, True):
+            IBMiDriver(connect_timeout=15, query_timeout=30, writes=writes).connect('erp.local', None, 'LIB', 'USER',
+                                                                                   'pw')
+        assert jt400[0].startswith('jdbc:as400://erp.local;libraries=LIB;naming=sql;')
+        assert jt400[0].endswith(';query timeout mechanism=cancel;access=read only')
+        assert jt400[1] == jt400[0][:-len(';access=read only')]
 
 
 def test_jvm_started_once_with_threads_in_parallel(monkeypatch):

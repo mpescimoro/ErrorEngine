@@ -20,7 +20,7 @@ class NotificationService:
     
     def init_app(self, app):
         self.app = app
-        self.timeout = app.config.get('HTTP_TIMEOUT_SECONDS', 30)
+        self.timeout = app.config['HTTP_TIMEOUT_SECONDS']
     
     def send_to_channel(self, channel, query, errors: list, reminder: bool = False,
                         error_ids: list = None) -> dict:

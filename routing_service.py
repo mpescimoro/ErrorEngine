@@ -184,8 +184,8 @@ def matching_rules(rules: list, error: dict) -> list:
 
 def apply_routing_rules(query: MonitoredQuery, errors: list) -> dict:
     """
-    Groups the errors by recipient, applying the rules.
-    Routing off: {tuple(recipients): all errors}; on: {recipient: [errors]}.
+    Groups the errors by recipient, applying the rules: {(recipients): [errors]}. Routing off, one key with all
+    the recipients of the query; on, a key for each recipient.
     """
     if not query.routing_enabled:
         # Classic behaviour: every error to every recipient
@@ -219,7 +219,7 @@ def apply_routing_rules(query: MonitoredQuery, errors: list) -> dict:
                 f"Query {query.name}: {len(unmatched_errors)} errors without a routing match (skipped)"
             )
     
-    return dict(recipient_errors)
+    return {(recipient,): routed for recipient, routed in recipient_errors.items()}
 
 
 def channels_for(query: MonitoredQuery, errors: list) -> list:
@@ -252,8 +252,7 @@ def route_each(query: MonitoredQuery, errors: list) -> list:
     routes = []
     for error, channel_ids in zip(errors, channels_for(query, errors)):
         matched = matching_rules(rules, error)
-        recipients = [r for key, routed in by_recipient.items() if any(e is error for e in routed)
-                      for r in (key if isinstance(key, tuple) else (key,))]
+        recipients = [r for key, routed in by_recipient.items() if any(e is error for e in routed) for r in key]
         routes.append({
             'error': error,
             'rules': [rule.name or f'Rule {position}' for position, rule in enumerate(rules, 1) if rule in matched],
@@ -275,8 +274,8 @@ def get_routing_summary(query: MonitoredQuery, errors: list) -> dict:
         'unmatched': 0
     }
     by_recipient = apply_routing_rules(query, errors)
-    for recipient, recipient_errors in by_recipient.items():
-        for r in (recipient if isinstance(recipient, tuple) else (recipient,)):
+    for recipients, recipient_errors in by_recipient.items():
+        for r in recipients:
             summary['recipients'][r] = len(recipient_errors)
     if query.routing_enabled:
         reached = {id(error) for routed in by_recipient.values() for error in routed}

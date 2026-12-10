@@ -7,7 +7,6 @@ import email
 import json
 import logging
 import os
-import re
 import ssl
 import subprocess
 import sys
@@ -26,7 +25,7 @@ from tests import helpers
 make_query = partial(helpers.make_query, email_recipients='ops@x.it')
 
 ROOT = Path(__file__).resolve().parent.parent
-ROWS = (['ID'], [{'ID': 1}])
+ROWS = helpers.read(['ID'], [{'ID': 1}])
 
 
 def config_from_env(**env):
@@ -54,27 +53,7 @@ class TestSettings:
         assert config_from_env(MAIL_SECURITY='ssl')['MAIL_PORT'] == 465
         assert config_from_env(MAIL_SECURITY='NONE')['MAIL_PORT'] == 25
         assert config_from_env(MAIL_SECURITY='none', MAIL_PORT='2525')['MAIL_PORT'] == 2525
-        # MAIL_USE_TLS of older versions is no longer read: without MAIL_SECURITY the port decides
-        assert config_from_env(MAIL_USE_TLS='false', MAIL_PORT='587')['MAIL_SECURITY'] == 'starttls'
-
-    def test_mail_use_tls_left_in_env_says_how_to_keep_the_encryption(self, monkeypatch):
-        import config
-        # Until 2.4.1, without MAIL_SECURITY: MAIL_USE_TLS=true STARTTLS, any other value SSL, whatever the port
-        before = {('false', ''): ('ssl', 465), ('false', '587'): ('ssl', 587), ('false', '465'): ('ssl', 465),
-                  ('true', ''): ('starttls', 587), ('TRUE', '465'): ('starttls', 465), ('true', '25'): ('starttls', 25)}
-        monkeypatch.delenv('MAIL_SECURITY', raising=False)
-        for (use_tls, port), was in before.items():
-            monkeypatch.setenv('MAIL_USE_TLS', use_tls)
-            monkeypatch.setenv('MAIL_PORT', port)
-            [warning] = [w for w in config.retired_settings_warnings() if w.startswith('MAIL_USE_TLS')]
-            now = config_from_env(MAIL_USE_TLS=use_tls, MAIL_PORT=port)
-            # It says whether email goes out as before, and the MAIL_SECURITY that keeps it so
-            assert ('until now' in warning) == ((now['MAIL_SECURITY'], now['MAIL_PORT']) != was), warning
-            kept = config_from_env(MAIL_SECURITY=re.search(r'MAIL_SECURITY=(\w+)', warning)[1], MAIL_PORT=port)
-            assert (kept['MAIL_SECURITY'], kept['MAIL_PORT']) == was
-        # With MAIL_SECURITY set, MAIL_USE_TLS was not read before either
-        monkeypatch.setenv('MAIL_SECURITY', 'ssl')
-        assert 'MAIL_SECURITY decides, as before' in ' '.join(config.retired_settings_warnings())
+        assert config_from_env(MAIL_PORT='1')['MAIL_PORT'] == 1
 
     def test_sender_defaults_to_the_user_name(self):
         assert config_from_env(MAIL_USERNAME='alerts@x.it')['MAIL_DEFAULT_SENDER'] == 'alerts@x.it'
@@ -166,9 +145,9 @@ class TestSmtp:
 
     def test_notification_reports_the_server_down(self, app):
         from email_service import email_service
-        query = make_query(email_recipients='ops@x.it')
+        query = make_query()
         with patch('email_service.smtplib.SMTP_SSL', side_effect=OSError('Connection refused')):
-            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['ops@x.it'])
         assert result['success'] is False and result['email_unavailable'] is True
 
     def test_every_address_refused(self, app):
@@ -238,11 +217,11 @@ class TestSubject:
         from email_service import email_service
         query = make_query(email_subject='[ErrorEngine] {query}: {error_count} errors on {query_name} {')
         with patch('email_service.EmailService._deliver', return_value={}) as deliver:
-            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['ops@x.it'])
             assert result['success']
             assert deliver.call_args.args[1] == '[ErrorEngine] {query}: 1 errors on Orders {'
             query.email_subject = ''
-            email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['ops@x.it'])
             assert deliver.call_args.args[1] == '[ErrorEngine] New errors: Orders'
 
 
@@ -254,7 +233,7 @@ class TestOneConnectionPerCheck:
         from monitor_service import monitor_service
         query = make_query(routing_enabled=True, routing_aggregation='per_error',
                            routing_default_recipients='a@x.it, b@x.it')
-        with patch('monitor_service.execute_query_source', return_value=(['ID'], [{'ID': 1}, {'ID': 2}])), \
+        with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}, {'ID': 2}])), \
              patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
             monitor_service.check_query(query, force=True)
         server = smtp_ssl.return_value
@@ -265,7 +244,7 @@ class TestOneConnectionPerCheck:
         from monitor_service import monitor_service
         query = make_query(email_recipients='a@x.it', routing_enabled=True, routing_aggregation='per_error',
                            routing_default_recipients='a@x.it')
-        with patch('monitor_service.execute_query_source', return_value=(['ID'], [{'ID': 1}, {'ID': 2}])), \
+        with patch('monitor_service.execute_query_source', return_value=helpers.read(['ID'], [{'ID': 1}, {'ID': 2}])), \
              patch('email_service.smtplib.SMTP_SSL', side_effect=OSError('Connection refused')):
             monitor_service.check_query(query, force=True)
         for error in ErrorRecord.query.filter_by(query_id=query.id):
@@ -341,11 +320,11 @@ class TestMicrosoft365:
 
     def test_sends_through_graph(self, m365):
         from email_service import email_service
-        query = make_query(email_recipients='a@x.it, b@x.it')
+        query = make_query()
         fake = FakeMicrosoft()
         with patch('email_service.requests.post', side_effect=fake), \
              patch('email_service.smtplib.SMTP') as smtp, patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
-            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it', 'b@x.it'])
         assert result['success'], result
         assert not smtp.called and not smtp_ssl.called
 
@@ -383,9 +362,9 @@ class TestMicrosoft365:
         fake = FakeMicrosoft(token_answer=answer(401, {
             'error': 'invalid_client',
             'error_description': 'AADSTS7000215: Invalid client secret provided.\r\nTrace ID: 1234'}))
-        query = make_query(email_recipients='a@x.it')
+        query = make_query()
         with patch('email_service.requests.post', side_effect=fake):
-            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it'])
         assert result['email_unavailable'] is True and not fake.send_calls
         assert result['message'] == 'Microsoft 365 sign-in failed: AADSTS7000215: Invalid client secret provided.'
 
@@ -393,9 +372,9 @@ class TestMicrosoft365:
         from email_service import email_service
         fake = FakeMicrosoft(send_answers=[answer(403, {'error': {'code': 'ErrorAccessDenied',
                                                                    'message': 'Access is denied.'}})])
-        query = make_query(email_recipients='a@x.it')
+        query = make_query()
         with patch('email_service.requests.post', side_effect=fake):
-            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it'])
         assert result['email_unavailable'] is True
         assert result['message'] == 'Microsoft 365: HTTP 403 ErrorAccessDenied: Access is denied.'
 
@@ -403,9 +382,9 @@ class TestMicrosoft365:
         from email_service import email_service
         fake = FakeMicrosoft(send_answers=[answer(400, {'error': {'code': 'ErrorInvalidRecipients',
                                                                    'message': 'At least one recipient is not valid.'}})])
-        query = make_query(email_recipients='not-an-address')
+        query = make_query()
         with patch('email_service.requests.post', side_effect=fake):
-            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['not-an-address'])
         assert result['success'] is False and result['email_unavailable'] is False
         assert 'ErrorInvalidRecipients' in result['message']
 
@@ -444,7 +423,7 @@ class TestEmailOff:
         from email_service import email_service, EMAIL_OFF_MESSAGE
         query = make_query(email_recipients='a@x.it')
         with patch('email_service.smtplib.SMTP') as smtp, patch('email_service.smtplib.SMTP_SSL') as smtp_ssl:
-            notification = email_service.send_error_notification(query, [{'ID': 1}], ['ID'])
+            notification = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it'])
             service = email_service.send_system_notification(['a@x.it'], 'S', 'T', ['line'], query=query)
             test = email_service.test_email('a@x.it')
         assert notification['email_off'] and service['email_off']
@@ -490,8 +469,10 @@ class TestEmailOff:
     def test_reminders_go_only_to_the_channels(self, email_off):
         from monitor_service import monitor_service
         query = make_query(email_recipients='a@x.it')
+        record = ErrorRecord(id=1, query_id=query.id)
+        record.set_error_data({'ID': 1})
         with patch('monitor_service.email_service.send_error_notification') as send:
-            monitor_service._send_notifications(query, [{'ID': 1}], ['ID'], email_type='reminder')
+            monitor_service._send_reminders(query, [record], ['ID'])
         assert not send.called
 
     def test_failing_query_alert_only_to_the_channels(self, email_off):
@@ -511,7 +492,7 @@ def send_notification(query):
     """Sends the notification with a fake SMTP server; returns (result, HTML of the email sent)."""
     from email_service import email_service
     with patch('email_service.smtplib.SMTP_SSL') as smtp_ssl, patch('email_service.smtplib.SMTP') as smtp:
-        result = email_service.send_error_notification(query, ERRORS, ['ID', 'MSG'])
+        result = email_service.send_error_notification(query, ERRORS, ['ID', 'MSG'], query.get_recipients_list())
     server = (smtp_ssl if smtp_ssl.called else smtp).return_value
     if not server.sendmail.called:
         return result, None

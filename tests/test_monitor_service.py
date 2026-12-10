@@ -1,20 +1,21 @@
 """
 The check of a query: errors found, seen again and resolved, the time window, a failing source, statistics and
-logs, key fields, disabled connections.
+logs, key fields, disabled connections, the data of an active error.
 """
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from unittest.mock import patch
 
 from models import db, ErrorRecord, QueryLog, DatabaseConnection
 from monitor_service import monitor_service
-from tests.helpers import make_query
+from tests.helpers import make_query, read
+from utils import get_utc_now
 
 ROWS = [{'ID': '001', 'CODE': 'ERR001'}, {'ID': '002', 'CODE': 'ERR002'}]
 
 
 def check(query, rows, columns=('ID', 'CODE'), force=True):
     """The result of a check that reads these rows; the source mock, to see if it was called."""
-    with patch('monitor_service.execute_query_source', return_value=(list(columns), rows)) as source, \
+    with patch('monitor_service.execute_query_source', return_value=read(columns, rows)) as source, \
             patch('monitor_service.email_service.send_error_notification', return_value={'success': True}):
         return monitor_service.check_query(query, force=force), source
 
@@ -66,6 +67,10 @@ def test_active_errors_and_status(app, sample_query, sample_errors_in_db):
     assert len(monitor_service.get_active_errors(sample_query.id)) == len(monitor_service.get_active_errors()) == 2
     status = monitor_service.get_query_status(sample_query.id)
     assert status['name'] == 'Test Query' and {'active_errors', 'is_active'} <= set(status)
+    assert status['last_execution'] is None                # never run
+    check(sample_query, ROWS)
+    last = monitor_service.get_query_status(sample_query.id)['last_execution']
+    assert (last['status'], last['rows_returned']) == ('success', 2)
     assert 'error' in monitor_service.get_query_status(99999)
 
 
@@ -124,3 +129,69 @@ class TestDisabledConnection:
         db.session.commit()
         assert not query.is_failing()
         assert client.get('/api/health').get_json()['checks']['queries_failing'] == 0
+
+
+def test_last_error_at_moves_only_with_new_errors(app, sample_query):
+    check(sample_query, ROWS)
+    earlier = datetime(2025, 1, 1, 8, 0)
+    sample_query.last_error_at = earlier
+    db.session.commit()
+    # Seen again, nothing new: the time of the last new error stays
+    check(sample_query, ROWS)
+    assert db.session.get(type(sample_query), sample_query.id).last_error_at == earlier
+    check(sample_query, ROWS + [{'ID': '003', 'CODE': 'ERR003'}])
+    assert db.session.get(type(sample_query), sample_query.id).last_error_at > earlier
+
+
+def test_a_lock_lasts_longer_than_the_longest_check(app):
+    # Connection and query timeouts, plus ten minutes for the notifications
+    assert monitor_service._lock_ttl() == timedelta(seconds=15 + 300 + 600)
+    app.config.update(DB_CONNECT_TIMEOUT_SECONDS=30, DB_QUERY_TIMEOUT_SECONDS=1200)
+    assert monitor_service._lock_ttl() == timedelta(seconds=30 + 1200 + 600)
+
+
+class TestTheDataOfAnActiveError:
+    """
+    They follow the source: a row seen again with other values outside the key fields updates the error, and the
+    pages, the reminders and the retries show them. Its identity, the key fields, stays.
+    """
+
+    @staticmethod
+    def check(query, rows, columns=('ID', 'STATUS')):
+        """The result of a check that reads these rows; the email mock, to see what was sent."""
+        with patch('monitor_service.execute_query_source', return_value=read(columns, rows)), \
+                patch('monitor_service.email_service.send_error_notification',
+                      return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
+            return monitor_service.check_query(query, force=True), send
+
+    @staticmethod
+    def active(query):
+        return ErrorRecord.query.filter_by(query_id=query.id, resolved_at=None).one()
+
+    def test_the_data_follow_the_source(self, app):
+        query = make_query(email_recipients='ops@example.com')
+        self.check(query, [{'ID': '1', 'STATUS': 'WAITING'}])
+        first = self.active(query).id
+        result, send = self.check(query, [{'ID': '1', 'STATUS': 'BLOCKED'}])
+        assert (result['new_errors'], result['resolved_errors']) == (0, 0) and not send.called
+        error = self.active(query)
+        assert error.id == first and error.occurrence_count == 2   # the same error, not notified again
+        assert error.get_error_data() == {'ID': '1', 'STATUS': 'BLOCKED'}
+
+    def test_a_column_added_to_the_query_shows_up(self, app):
+        query = make_query(email_recipients='ops@example.com')
+        self.check(query, [{'ID': '1'}], columns=('ID',))
+        self.check(query, [{'ID': '1', 'OWNER': 'Anna'}], columns=('ID', 'OWNER'))
+        assert self.active(query).get_error_data() == {'ID': '1', 'OWNER': 'Anna'}
+
+    def test_reminders_carry_the_latest_data(self, app):
+        query = make_query(email_recipients='ops@example.com', reminder_enabled=True, reminder_interval_minutes=15)
+        self.check(query, [{'ID': '1', 'STATUS': 'WAITING'}])
+        error = self.active(query)
+        assert error.email_sent
+        error.email_sent_at = get_utc_now() - timedelta(hours=2)
+        db.session.commit()
+        result, send = self.check(query, [{'ID': '1', 'STATUS': 'BLOCKED'}])
+        assert result['reminders_sent'] == 1
+        assert send.call_args.kwargs['email_type'] == 'reminder'
+        assert send.call_args.kwargs['errors'] == [{'ID': '1', 'STATUS': 'BLOCKED'}]

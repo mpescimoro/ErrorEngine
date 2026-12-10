@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_channel.html" import channel_icon %}
 
 {% block title %}{{ 'Edit' if editing else 'New' }} query - ErrorEngine{% endblock %}
 
@@ -413,7 +414,7 @@
                 <div class="card-body">
                     {% if channels %}
                     <p class="text-muted mb-md">
-                        Choose the channels that receive notifications in addition to email.
+                        Choose the channels that receive the notifications of this query.
                     </p>
                     <div class="grid grid-cols-2 gap-md">
                         {% for channel in channels %}
@@ -423,13 +424,7 @@
                                    name="notification_channels" 
                                    value="{{ channel.id }}"
                                    {{ 'checked' if query and channel in query.notification_channels }}>
-                            {% if channel.channel_type == 'webhook' %}
-                            <i class="bi bi-globe text-info"></i>
-                            {% elif channel.channel_type == 'telegram' %}
-                            <i class="bi bi-telegram" style="color: #0088cc;"></i>
-                            {% elif channel.channel_type == 'teams' %}
-                            <i class="bi bi-microsoft-teams" style="color: #6264a7;"></i>
-                            {% endif %}
+                            {{ channel_icon(channel.channel_type) }}
                             <span>{{ channel.name }}{{ ' (disabled)' if not channel.is_active }}</span>
                         </label>
                         {% endfor %}
@@ -448,6 +443,8 @@
             {% if editing %}
             <!-- Routing (only for edit mode) -->
             <div class="card mb-lg" id="routing">
+                <!-- Says the section was in the form: no default channel ticked sends nothing of its own -->
+                <input type="hidden" name="routing_section" value="on">
                 <div class="card-header">
                     <div class="flex items-center gap-sm">
                         <i class="bi bi-signpost-split"></i>

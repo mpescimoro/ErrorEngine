@@ -8,7 +8,7 @@ Why all this mess? See docs/ibmi-driver.md
 import os
 import logging
 import threading
-from .base import DatabaseDriver, old_text
+from .base import DatabaseDriver
 from datetime import datetime
 from decimal import Decimal
 
@@ -85,6 +85,7 @@ class IBMiDriver(DatabaseDriver):
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
         """Connection via JT400 JDBC."""
+        self.check_fields(host, database, username)
         _ensure_jvm()
         _attach_as_daemon()
         
@@ -104,6 +105,10 @@ class IBMiDriver(DatabaseDriver):
         if self.query_timeout:
             # Really stops the query when the time is up (the default relies on estimates)
             url += ";query timeout mechanism=cancel"
+        if not self.writes:
+            # JT400 then sends only what starts with SELECT, WITH or VALUES, and refuses the rest, CALL included
+            # (SQLSTATE 42505). Last in the URL: where a property comes twice, the last one counts
+            url += ";access=read only"
         
         return DriverManager.getConnection(url, username, password)
 
@@ -125,12 +130,8 @@ class IBMiDriver(DatabaseDriver):
 
                 rows = []
                 while rs.next():
-                    java = [rs.getObject(i + 1) for i in range(col_count)]
-                    values = [self._java_to_python(val) for val in java]
-                    # In the identity of the errors saved while every value was text a timestamp had Java's text
-                    texts = [str(val) if isinstance(value, datetime) else old_text(value)
-                             for val, value in zip(java, values)]
-                    rows.append(self._row(columns, values, texts))
+                    values = [self._java_to_python(rs.getObject(i + 1)) for i in range(col_count)]
+                    rows.append(self._row(columns, values))
                     self._check_row_count(len(rows))
             finally:
                 rs.close()

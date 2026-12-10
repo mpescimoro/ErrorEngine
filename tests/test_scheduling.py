@@ -1,6 +1,7 @@
 """
 Time windows: within a day, past midnight, the last slot of the window, the days of the week.
 """
+import logging
 import re
 from datetime import datetime, time as dtime, timedelta
 
@@ -123,12 +124,58 @@ class TestFirstRunAt:
                        schedule_start_time=dtime(8, 0), schedule_end_time=dtime(18, 0))
         assert self.first_of_each_day(self.runs(app, q, days=4)) == ['Mon 08:00', 'Tue 08:00', 'Wed 08:00']
 
-    def test_an_interval_that_does_not_divide_the_day_is_not_cut(self, app):
-        """Every 7 hours from 09:00 the times shift across days: 06:00 too, as the form has not checked it."""
-        q = make_query(check_interval_minutes=420, schedule_reference_time=dtime(9, 0))
-        assert {'06:00', '09:00', '16:00', '23:00'} <= {m.strftime('%H:%M') for m in self.runs(app, q)}
-
     def test_a_daily_check_after_a_day_off(self, app):
         """Not at 00:00 on Monday for the slot of Sunday: at 08:00."""
         q = make_query(check_interval_minutes=1440, schedule_reference_time=dtime(8, 0), schedule_days='1,2,3,4,5')
         assert [m.strftime('%a %H:%M') for m in self.runs(app, q)] == ['Mon 08:00', 'Tue 08:00']
+
+
+def test_the_next_run_skips_the_days_off(app):
+    # Mondays and Wednesdays, every hour: after Monday's last hour, Wednesday at midnight, not Tuesday or Thursday
+    query = make_query(check_interval_minutes=60, schedule_days='1,3')
+    monday = datetime(2026, 11, 30)
+    query.last_check_at = monday.replace(hour=23)
+    assert query.get_next_run_time(monday.replace(hour=23, minute=30)) == datetime(2026, 12, 2, 0, 0)
+    # With First run at the hours fall at :30, and the day starts there
+    query.schedule_reference_time = dtime(7, 30)
+    query.last_check_at = monday.replace(hour=23, minute=30)
+    assert query.get_next_run_time(monday.replace(hour=23, minute=45)) == datetime(2026, 12, 2, 7, 30)
+
+
+def test_a_schedule_that_never_runs_says_so(app, caplog):
+    query = make_query(name='Never', schedule_days='8')   # no day of the week, as only a hand-made row can hold
+    with caplog.at_level(logging.ERROR, logger='models'):
+        assert query.get_next_run_time(datetime(2026, 11, 30, 10, 0)) is None
+    assert 'Query Never: no time to run it in the 8 days after 30/11/2026' in caplog.text
+
+
+@pytest.mark.parametrize('settings', [
+    {'check_interval_minutes': 15},
+    {'check_interval_minutes': 60, 'schedule_reference_time': dtime(7, 30), 'schedule_days': '1,2,3,4,5',
+     'schedule_start_time': dtime(7, 0), 'schedule_end_time': dtime(19, 0)},
+    {'check_interval_minutes': 1440, 'schedule_reference_time': dtime(8, 0), 'schedule_days': '1,2,3,4,5'},
+    {'check_interval_minutes': 30, 'schedule_start_time': dtime(22, 0), 'schedule_end_time': dtime(6, 0)},
+    {'check_interval_minutes': 120, 'schedule_reference_time': dtime(2, 30), 'schedule_days': '6,7'},
+])
+def test_the_pages_show_the_round_the_scheduler_runs_it_at(app, settings):
+    """
+    Minute by minute, as the scheduler, from a Friday at 10:17 through the night the clock goes back: every
+    round before a run showed that round as the next run, the first one too, and at the round of a run the
+    query showed as due.
+    """
+    from utils import local_to_utc, utc_to_local
+    app.config['TIMEZONE'] = 'Europe/Rome'
+    query = make_query(name='Aligned', **settings)
+    shown, runs = set(), 0
+    first_round = local_to_utc(datetime(2026, 10, 23, 10, 17))
+    for minute in range(3 * 24 * 60):
+        now_utc = first_round + timedelta(minutes=minute)
+        now = utc_to_local(now_utc)
+        next_run = local_to_utc(query.get_next_run_time(now))
+        if query.should_run_now(now)[0]:
+            assert next_run <= now_utc and shown <= {now_utc}, (now, shown)
+            shown, runs = set(), runs + 1
+            query.last_check_at = now_utc
+        else:
+            shown.add(next_run)
+    assert runs

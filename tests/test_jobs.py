@@ -81,6 +81,16 @@ def test_a_job_that_breaks_says_why(threaded):
     assert answer == {'status': 'failed', 'message': 'source gone'}
 
 
+def test_a_job_that_breaks_is_in_the_log_and_one_that_works_is_not(app, caplog):
+    import logging
+    with caplog.at_level(logging.ERROR, logger='jobs'):
+        jobs.start(lambda: 1 / 0)
+        assert 'Background job failed: division by zero' in caplog.text
+        caplog.clear()
+        jobs.start(lambda: 'done')
+    assert 'Background job failed' not in caplog.text
+
+
 def test_unknown_and_forgotten_jobs(threaded, monkeypatch):
     client = threaded.test_client()
     response = client.get('/api/jobs/nope')

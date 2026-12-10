@@ -18,13 +18,11 @@ import sys
 from cryptography.fernet import Fernet, InvalidToken
 from flask import current_app
 
-from utils import redact_secrets
-
 logger = logging.getLogger(__name__)
 
-# In front of every encrypted value: a value without it was saved in clear, before 2.5
+# In front of every encrypted value
 PREFIX = 'enc:v1:'
-# Next to the database file while it may still hold old values in clear: the rebuild is tried at every start
+# Next to the database file while it may still hold values of an older key: the rebuild is tried at every start
 REBUILD_MARKER = '-rebuild'
 
 
@@ -99,7 +97,7 @@ def encrypt(value):
 
 
 def decrypt(value):
-    """The saved value in clear, whichever key of the setting encrypted it; one saved before 2.5 as it is."""
+    """The saved value in clear, whichever key of the setting encrypted it; a value not encrypted as it is."""
     if not isinstance(value, str) or not value.startswith(PREFIX):
         return value
     token = value[len(PREFIX):].encode('utf-8')
@@ -135,11 +133,9 @@ def decrypt_fields(config: dict, clear) -> dict:
 # --- At every start ---
 
 def _state(value) -> str:
-    """'clear' (saved before 2.5), 'current' (the first key), 'older' (another key), 'unreadable', '' if empty."""
-    if value is None or value == '':
+    """'current' (the first key), 'older' (another key), 'unreadable'; '' if empty or not encrypted."""
+    if not value or not value.startswith(PREFIX):
         return ''
-    if not value.startswith(PREFIX):
-        return 'clear'
     token = value[len(PREFIX):].encode('utf-8')
     for number, key in enumerate(_keys()):
         try:
@@ -153,8 +149,8 @@ def _state(value) -> str:
 def _updated(text, found: dict, where: str):
     """The text as it is to be saved, with the first key; counted in found under its state."""
     state = _state(text)
-    if state in ('clear', 'older'):
-        found[state] += 1
+    if state == 'older':
+        found['older'] += 1
         return encrypt(decrypt(text))
     if state == 'unreadable' and where not in found['unreadable']:
         found['unreadable'].append(where)
@@ -183,7 +179,8 @@ def _rebuild(database: str) -> bool:
     except Exception as e:
         # The WAL grows by the size of the database, and SQLite writes a temporary copy of it
         megabytes = 2 * os.path.getsize(database) // 2**20 + 1
-        logger.warning(f"The database file may still hold old passwords in clear: rebuilding it failed ({e}). "
+        logger.warning(f"The database file may still hold passwords encrypted with the older key: rebuilding it "
+                       f"failed ({e}). "
                        f"Free about {megabytes} MB, half on its disk and half in the temporary folder of the system: "
                        "ErrorEngine tries again at every start")
         return False
@@ -194,44 +191,14 @@ def _rebuild(database: str) -> bool:
     return True
 
 
-def _hide_channels_in_messages() -> list:
-    """
-    The changes that hide the address, token and headers of each channel in the error messages saved before 2.5
-    (its last error, those of the errors): those written since are hidden already.
-    """
-    from models import ErrorRecord, NotificationChannel, CHANNEL_CLEAR
-    changes, known = [], []
-    for channel in NotificationChannel.query.order_by(NotificationChannel.id):
-        try:
-            config = channel.get_config()
-        except (ValueError, AttributeError):
-            continue   # not valid JSON, or no key reads it: nothing known to hide
-        secrets = []
-        for field, value in config.items():
-            if field not in CHANNEL_CLEAR:
-                each_text(value, secrets.append)
-        known += secrets
-        hidden = redact_secrets(channel.last_error, secrets)
-        if hidden != channel.last_error:
-            changes.append((channel, 'last_error', hidden))
-    # One message names the channels that failed: any of them
-    for record in ErrorRecord.query.filter(ErrorRecord.last_notify_error.isnot(None)):
-        hidden = redact_secrets(record.last_notify_error, known)
-        if hidden != record.last_notify_error:
-            changes.append((record, 'last_notify_error', hidden))
-    return changes
-
-
 def encrypt_saved_secrets() -> dict:
     """
-    At every start, in one transaction: the texts saved in clear (before 2.5) encrypted with the first key,
-    those of another key encrypted again with it. At the first start after 2.4.2, the one that finds texts in
-    clear, the secrets of the channels hidden in the error messages saved before. Then the database file
-    rebuilt without the old values.
-    Returns {'clear': n, 'older': n, 'unreadable': [where], 'messages': n, 'saved': bool, 'rebuilt': bool}.
+    At every start, in one transaction: the texts encrypted with another key of the setting encrypted again with
+    the first. Then the database file rebuilt without the old values.
+    Returns {'older': n, 'unreadable': [where], 'saved': bool, 'rebuilt': bool}.
     """
     from models import db, DatabaseConnection, MonitoredQuery, NotificationChannel, SOURCE_CLEAR, CHANNEL_CLEAR
-    found = {'clear': 0, 'older': 0, 'unreadable': [], 'messages': 0, 'saved': False, 'rebuilt': False}
+    found = {'older': 0, 'unreadable': [], 'saved': False, 'rebuilt': False}
     changes = []
     for connection in DatabaseConnection.query.order_by(DatabaseConnection.id):
         value = _updated(connection._password, found, f'the connection {connection.name}')
@@ -253,10 +220,6 @@ def encrypt_saved_secrets() -> dict:
                       for field, value in stored.items()}
             if config != stored:
                 changes.append((item, column, json.dumps(config, ensure_ascii=False)))
-    if found['clear']:
-        messages = _hide_channels_in_messages()
-        found['messages'] = len(messages)
-        changes += messages
 
     database = _database_file()
     marker = database + REBUILD_MARKER if database else None
@@ -266,7 +229,7 @@ def encrypt_saved_secrets() -> dict:
             try:
                 with open(marker, 'w', encoding='utf-8') as file:
                     file.write('ErrorEngine rebuilds the database file at its next start: until then it may still '
-                               'hold old passwords in clear\n')
+                               'hold passwords encrypted with the older key\n')
             except OSError as e:
                 logger.warning(f"Cannot write {marker} ({e}): if rebuilding the database file fails, the next "
                                "start does not try again")
@@ -289,16 +252,12 @@ def encrypt_saved_secrets() -> dict:
 
 def _log(found: dict, database):
     from models import db
-    if found['clear']:
-        logger.info(f"Passwords and tokens saved in clear: {found['clear']} encrypted with ERRORENGINE_ENCRYPTION_KEY")
-        if database is None and db.engine.url.get_backend_name() != 'sqlite':
-            logger.warning("The internal database is not SQLite: the values in clear may stay in its files until "
-                           "its own maintenance removes them")
     if found['older']:
         logger.info(f"Passwords and tokens of an older key: {found['older']} encrypted again with the first key of "
                     "ERRORENGINE_ENCRYPTION_KEY" + ('' if found['unreadable'] else ': the other keys can be removed'))
-    if found['messages']:
-        logger.info(f"Error messages saved with the address or token of a channel: {found['messages']} hidden")
+        if database is None and db.engine.url.get_backend_name() != 'sqlite':
+            logger.warning("The internal database is not SQLite: the values of the older key may stay in its files "
+                           "until its own maintenance removes them")
     if found['rebuilt']:
         logger.info("Database file rebuilt: the old values are no longer in it")
     if found['unreadable']:

@@ -120,3 +120,15 @@ def test_the_next_run_after_the_last_slot_of_the_day(app, interval, last_slot):
     midnight = friday + timedelta(days=1)
     assert query.get_next_run_time(datetime.combine(friday, last_slot) + timedelta(minutes=5)) == midnight
     assert query.should_run_now(midnight)[0] is True
+
+
+def test_dates_shown_in_local_time(app):
+    # The text of every date on the pages and in the emails: one filter, format_local
+    from email_service import _email_env
+    from utils import format_local
+    assert app.jinja_env.filters['localtime'] is format_local is _email_env.filters['localtime']
+    app.config['TIMEZONE'] = 'Europe/Rome'
+    winter, summer = datetime(2026, 1, 15, 9, 30), datetime(2026, 7, 15, 9, 30)
+    assert format_local(winter) == '15/01/2026 10:30'
+    assert format_local(summer, '%H:%M:%S') == '11:30:00'
+    assert format_local(None) == ''

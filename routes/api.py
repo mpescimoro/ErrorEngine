@@ -17,8 +17,7 @@ from cleanup_service import cleanup_service
 import jobs
 from routing_service import apply_routing_rules, get_routing_summary, route_each
 from data_sources import test_query_source
-from validators import (validate_email, validate_email_list, validate_routing_rule, sanitize_string,
-                        write_statement_keyword)
+from validators import validate_email, validate_email_list, validate_routing_rule, sanitize_string
 from utils import (get_utc_now, get_local_now, format_local, local_day_start_utc, local_to_utc, redact_secrets,
                    utc_iso)
 from notification_pause import MAX_PAUSE_MINUTES, paused_until, pause_notifications, resume_notifications
@@ -298,9 +297,8 @@ def api_test_routing(query_id):
     
     # A count per recipient; with routing off, the recipients of the query together
     formatted_result = {}
-    for recipient, errors in routing_result.items():
-        key = recipient if isinstance(recipient, str) else ', '.join(recipient)
-        formatted_result[key] = len(errors)
+    for recipients, errors in routing_result.items():
+        formatted_result[', '.join(recipients)] = len(errors)
     
     return jsonify({
         'success': True,
@@ -481,7 +479,7 @@ def api_connection_test_query(conn_id):
     refusal = conn.write_refusal(sql)
     if refusal:
         return jsonify({'valid': False, 'error': refusal})
-    keyword = write_statement_keyword(sql, conn.db_type)
+    keyword = conn.write_keyword(sql)
     if keyword and data.get('confirm_write') is not True:
         return jsonify({'valid': False, 'confirm': keyword,
                         'error': f'The query contains {keyword}, which can change data: confirm it to test it'})

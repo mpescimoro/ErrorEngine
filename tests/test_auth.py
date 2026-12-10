@@ -288,6 +288,15 @@ class TestTokenApi:
         with app.app_context():
             db.engine.dispose()
         assert 'ERRORENGINE_API_TOKEN is shorter than 32 characters' in caplog.text
+        # 32 is long enough
+        caplog.clear()
+        auth_app.config['API_TOKEN'] = 'x' * 32
+        assert client.get('/api/queries', headers={'Authorization': 'Bearer ' + 'x' * 32}).status_code == 200
+        monkeypatch.setattr(config.TestingConfig, 'API_TOKEN', 'x' * 32)
+        app = create_app('testing')
+        with app.app_context():
+            db.engine.dispose()
+        assert 'shorter than' not in caplog.text
 
     def test_wrong_token(self, client, auth_app):
         auth_app.config['API_TOKEN'] = TOKEN

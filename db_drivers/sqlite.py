@@ -31,26 +31,25 @@ class SQLiteDriver(DatabaseDriver):
 
         return sqlite3.connect(db_path, timeout=busy_timeout)
 
+    def read_only(self, connection):
+        """
+        SQLite refuses what changes data, temporary tables too, and attaches no file, which ATTACH would create. The
+        PRAGMA that turns it off never gets here: the check of the text refuses it, and sqlite3 runs one statement.
+        """
+        connection.execute('PRAGMA query_only = ON')
+        connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+
     def execute_query(self, connection, sql: str) -> tuple:
         deadline = time.monotonic() + self.query_timeout if self.query_timeout else None
         if deadline:
             # SQLite has no query timeout: the progress handler stops the query
             connection.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10000)
-        cursor = connection.cursor()
         try:
-            cursor.execute(sql)
-            if not cursor.description:
-                return [], []   # nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
-            columns = [desc[0] for desc in cursor.description]
-            rows = []
-            for row in self._fetch_rows(cursor):
-                rows.append(self._row(columns, row))
-            return columns, rows
+            return super().execute_query(connection, sql)
         except sqlite3.OperationalError as e:
             if deadline and time.monotonic() > deadline and 'interrupted' in str(e):
                 raise TimeoutError(f"Query stopped after {self.query_timeout:g} seconds") from e
             raise
         finally:
-            cursor.close()
             if deadline:
                 connection.set_progress_handler(None, 0)

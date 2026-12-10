@@ -24,6 +24,21 @@ RETRY_WAITS = (1, 5, 15, 60)
 FAILURE_MAX_WAIT = 60
 
 
+class RoundOutcome:
+    """What a round of notifications delivered, and why the rest did not go out, by position of the error."""
+
+    def __init__(self):
+        self.delivered = defaultdict(list)           # recipients reached
+        self.delivered_channels = defaultdict(list)  # channels reached
+        self.refused_channels = defaultdict(list)    # channels that refused the error for good
+        self.failures = defaultdict(list)            # reasons for the deliveries that failed
+        # Errors with a failure that is not a service or channel that did not answer (an address refused, an
+        # email the service would not take): only these use up their attempts
+        self.refusals = set()
+        self.pending, self.given_up = {}, {}         # recipients and channels still missing (see _settle)
+        self.emails_sent = 0
+
+
 class MonitorService:
     """
     Orchestrates error monitoring.
@@ -38,331 +53,162 @@ class MonitorService:
         app.extensions['monitor'] = self
     
     def check_query(self, query: MonitoredQuery, force: bool = False) -> dict:
-        """
-        Runs the full check of a single query.
-
-        1. Checks the time window (unless force)
-        2. Runs the query on the configured data source
-        3. Computes the hashes of the errors found
-        4. Compares them with the internal DB and saves the result right away
-        5. Sends the pending notifications (new errors and deliveries that failed
-           in previous checks), with conditional routing
-        6. Sends reminders for unresolved errors
-        7. If the source cannot be read, counts the failures and sends an alert
-           (and another one when it works again)
-
-        force=True ignores the time window. Returns the run statistics.
-        """
+        """The check of a query: read its source, save what changed, notify. force ignores the time window."""
         start_time = time.time()
-        result = {
-            'query_id': query.id,
-            'query_name': query.name,
-            'status': 'success',
-            'rows_returned': 0,
-            'new_errors': 0,
-            'resolved_errors': 0,
-            'reminders_sent': 0,
-            'emails_sent': 0,
-            'error_message': None
-        }
-        
+        result = {'query_id': query.id, 'query_name': query.name, 'status': 'success', 'rows_returned': 0,
+                  'new_errors': 0, 'resolved_errors': 0, 'reminders_sent': 0, 'emails_sent': 0, 'error_message': None}
         try:
-            # Time window
-            if not force and not query.is_in_schedule():
-                # Skips are not logged: they would only fill the logs
-                result['status'] = 'skipped'
-                result['error_message'] = 'Outside the configured time window'
+            skip = self._skip_reason(query, force)
+            if skip:
+                # Not in the run log: skips would only fill it
+                result.update(status='skipped', error_message=skip)
                 return result
-
-            # A disabled connection stops its queries: skipped, not a failure of the source
-            if query.connection_disabled():
-                result['status'] = 'skipped'
-                result['error_message'] = f'The database connection "{query.db_connection.name}" is disabled'
-                return result
-
-            try:
-                locked = self._acquire_lock(query)
-            except Exception as e:
-                # ErrorEngine's own database, not the source: no failure of the source, and the lock may be another's
-                db.session.rollback()
-                result['status'] = 'skipped'
-                result['error_message'] = f'Not checked: the lock could not be taken ({redact_secrets(str(e))})'
-                logger.error(f"{query.name}: {result['error_message']}")
-                return result
-            if not locked:
-                result['status'] = 'skipped'
-                result['error_message'] = 'Query already running in another process'
-                return result
-
-            # Read the source
             logger.info(f"Running query: {query.name} (source: {query.source_type})")
             columns, rows = execute_query_source(query)
             result['rows_returned'] = len(rows)
+            new_records, seen_again = self._save_errors(query, columns, rows, result)
+            self._notify(query, new_records, seen_again, columns, result)
+            self._record_success(query, result)
+        except Exception as e:
+            self._record_failure(query, e, result)
 
-            key_fields = query.get_key_fields_list()
-            self._check_key_fields(key_fields, columns, rows)
+        self._log_execution(query, result, start_time)
+        logger.info(f"Query {query.name} done: {result['rows_returned']} rows, {result['new_errors']} new errors, "
+                    f"{result['resolved_errors']} resolved, {result['reminders_sent']} reminder")
+        return result
 
-            # Hash of each row: the identity of the error
-            current_errors = {}
-            for row in rows:
-                error_hash = ErrorRecord.calculate_hash(row, key_fields)
-                current_errors[error_hash] = row
-            
-            # Unresolved errors already known
-            existing_errors = {
-                e.error_hash: e 
-                for e in ErrorRecord.query.filter_by(
-                    query_id=query.id, 
-                    resolved_at=None
-                ).all()
-            }
-            self._carry_old_identities(current_errors, existing_errors, key_fields)
-            
-            # New, missing (resolved, or waiting to be) and continuing errors
-            new_error_hashes = set(current_errors.keys()) - set(existing_errors.keys())
-            missing_hashes = set(existing_errors.keys()) - set(current_errors.keys())
-            continuing_hashes = set(current_errors.keys()) & set(existing_errors.keys())
-            
-            # New errors (in row order), to notify
-            new_records = []
-            for hash_val, error_data in current_errors.items():
-                if hash_val not in new_error_hashes:
-                    continue
-                new_record = ErrorRecord(
-                    query_id=query.id,
-                    error_hash=hash_val,
-                    email_sent=False,
-                    notify_pending=True
-                )
-                new_record.set_error_data(error_data)
-                db.session.add(new_record)
-                new_records.append(new_record)
-                result['new_errors'] += 1
+    def _skip_reason(self, query: MonitoredQuery, force: bool):
+        """Why the query is not checked now; None once its lock is taken."""
+        if not force and not query.is_in_schedule():
+            return 'Outside the configured time window'
+        if query.connection_disabled():
+            # Skipped, not a failure of the source
+            return f'The database connection "{query.db_connection.name}" is disabled'
+        try:
+            locked = self._acquire_lock(query)
+        except Exception as e:
+            # ErrorEngine's own database, not the source: no failure of the source, and the lock may be another's
+            db.session.rollback()
+            reason = f'Not checked: the lock could not be taken ({redact_secrets(str(e))})'
+            logger.error(f"{query.name}: {reason}")
+            return reason
+        return None if locked else 'Query already running in another process'
 
-            # Errors no longer returned: resolved after resolve_after_checks checks in a row without them
-            needed = query.resolve_after_checks or 1
-            for hash_val in missing_hashes:
-                error = existing_errors[hash_val]
-                error.missing_checks = (error.missing_checks or 0) + 1
-                if error.missing_checks < needed:
-                    continue
-                error.resolved_at = get_utc_now()
-                error.notify_pending = False
-                result['resolved_errors'] += 1
-
-            # Errors still present: their data follow the source, the fields outside the key may have changed
-            for hash_val in continuing_hashes:
-                error = existing_errors[hash_val]
+    def _save_errors(self, query: MonitoredQuery, columns: list, rows: list, result: dict) -> tuple:
+        """
+        The rows against the active errors, by identity, saved before any delivery, so that a delivery problem
+        does not lose them: returns (new errors, errors seen again), in the order of the rows.
+        """
+        key_fields = query.get_key_fields_list()
+        self._check_key_fields(key_fields, columns, rows)
+        found = {ErrorRecord.calculate_hash(row, key_fields): row for row in rows}
+        active = {e.error_hash: e for e in ErrorRecord.query.filter_by(query_id=query.id, resolved_at=None)}
+        new_records, seen_again = [], []
+        for error_hash, row in found.items():
+            error = active.get(error_hash)
+            if error is None:
+                error = ErrorRecord(query_id=query.id, error_hash=error_hash, email_sent=False, notify_pending=True)
+                db.session.add(error)
+                new_records.append(error)
+            else:
+                # Its data follow the source: the fields outside the key may have changed
                 error.last_seen_at = get_utc_now()
                 error.occurrence_count += 1
                 error.missing_checks = 0
-                error.set_error_data(current_errors[hash_val])
+                seen_again.append(error)
+            error.set_error_data(row)
+        result['new_errors'] = len(new_records)
 
-            # Saved before any delivery: the DB is not locked while sending, and a
-            # delivery problem does not lose the errors found
-            try:
-                db.session.commit()
-            except IntegrityError:
-                # One active error per identity (migration 1): another check of this query, running at the same
-                # time after taking over the lock, saved the same errors first
-                db.session.rollback()
-                raise RuntimeError('Another check of this query saved the same errors at the same time: this one '
-                                   'stops, and the next one goes on from there') from None
-
-            # Notifications and reminders: a problem here is not a failed source read
-            try:
-                # New errors + errors from previous checks not yet delivered to everyone,
-                # once their wait before the next attempt is over
-                now = get_utc_now()
-                pending = new_records + [
-                    existing_errors[h] for h in current_errors
-                    if h in continuing_hashes and existing_errors[h].notify_pending
-                    and existing_errors[h].state != 'ignored'
-                    and (existing_errors[h].notify_retry_at is None or existing_errors[h].notify_retry_at <= now)
-                ]
-                with email_service.batch():
-                    if pending:
-                        emails_sent, _ = self._notify_pending(query, pending, columns)
-                        result['emails_sent'] += emails_sent
-
-                    if query.reminder_enabled:
-                        reminder_emails, reminder_channels = self._process_reminders(
-                            query, columns, exclude_ids={e.id for e in pending}
-                        )
-                        result['reminders_sent'] = reminder_emails + reminder_channels
-                        result['emails_sent'] += reminder_emails
-            except Exception as e:
-                logger.exception(f"Error sending the notifications for {query.name}: {e}")
-                db.session.rollback()
-                result['error_message'] = f"Notifications not completed: {redact_secrets(str(e))}"
-
-            # Query statistics
-            alerted_at = query.failure_alerted_at
-            recovery = self._mark_success(query)
-            if recovery and paused_until():
-                # Its last alert says it fails: told at the first check that works after the pause
-                query.failure_alerted_at, recovery = alerted_at, None
-            query.last_check_at = get_utc_now()
-            query.locked_at = None  # Release the lock
-            query.total_errors_found += result['new_errors']
-            query.total_emails_sent += result['emails_sent']
-            if result['new_errors'] > 0:
-                query.last_error_at = get_utc_now()
-
+        # Errors no longer returned: resolved after resolve_after_checks checks in a row without them
+        needed = query.resolve_after_checks or 1
+        for error_hash, error in active.items():
+            if error_hash in found:
+                continue
+            error.missing_checks = (error.missing_checks or 0) + 1
+            if error.missing_checks >= needed:
+                error.resolved_at = get_utc_now()
+                error.notify_pending = False
+                result['resolved_errors'] += 1
+        try:
             db.session.commit()
+        except IntegrityError:
+            # One active error per identity: another check of this query, running at the same time after taking
+            # over the lock, saved the same errors first
+            db.session.rollback()
+            raise RuntimeError('Another check of this query saved the same errors at the same time: this one '
+                               'stops, and the next one goes on from there') from None
+        return new_records, seen_again
 
-            # The source was failing and the alert had been sent: say it is back
-            if recovery:
-                try:
-                    self._send_monitor_alert(query, 'recovered', **recovery)
-                except Exception as e:
-                    logger.error(f"Recovery alert not sent for {query.name}: {e}")
-                    db.session.rollback()
-
+    def _notify(self, query: MonitoredQuery, new_records: list, seen_again: list, columns: list, result: dict):
+        """
+        The new errors and those still to be delivered to someone, once their wait is over, then the reminders. A
+        problem here is not a failed read of the source.
+        """
+        try:
+            now = get_utc_now()
+            pending = new_records + [
+                error for error in seen_again if error.notify_pending and error.state != 'ignored'
+                and (error.notify_retry_at is None or error.notify_retry_at <= now)]
+            with email_service.batch():
+                if pending:
+                    result['emails_sent'] += self._notify_pending(query, pending, columns)
+                if query.reminder_enabled:
+                    reminder_emails, reminder_channels = self._process_reminders(
+                        query, columns, exclude_ids={e.id for e in pending})
+                    result['reminders_sent'] = reminder_emails + reminder_channels
+                    result['emails_sent'] += reminder_emails
         except Exception as e:
-            result['status'] = 'error'
-            result['error_message'] = redact_secrets(str(e))
-            logger.error(f"Error while checking {query.name}: {e}")
+            logger.exception(f"Error sending the notifications for {query.name}: {e}")
+            db.session.rollback()
+            result['error_message'] = f"Notifications not completed: {redact_secrets(str(e))}"
+
+    def _record_success(self, query: MonitoredQuery, result: dict):
+        """The source was read: the statistics of the query, its lock released, the alert if it was failing."""
+        alerted_at = query.failure_alerted_at
+        recovery = self._mark_success(query)
+        if recovery and paused_until():
+            # Its last alert says it fails: told at the first check that works after the pause
+            query.failure_alerted_at, recovery = alerted_at, None
+        query.last_check_at = get_utc_now()
+        query.locked_at = None
+        query.total_errors_found += result['new_errors']
+        query.total_emails_sent += result['emails_sent']
+        if result['new_errors'] > 0:
+            query.last_error_at = get_utc_now()
+        db.session.commit()
+
+        if recovery:
+            try:
+                self._send_monitor_alert(query, 'recovered', **recovery)
+            except Exception as e:
+                logger.error(f"Recovery alert not sent for {query.name}: {e}")
+                db.session.rollback()
+
+    def _record_failure(self, query: MonitoredQuery, error: Exception, result: dict):
+        """The check failed: the lock released, the failure counted, the alert when there are enough of them."""
+        result['status'] = 'error'
+        result['error_message'] = redact_secrets(str(error))
+        logger.error(f"Error while checking {query.name}: {error}")
+        db.session.rollback()
+        alert_due = False
+        try:
+            query.locked_at = None
+            alert_due = self._mark_failure(query, result['error_message'])
+            db.session.commit()
+        except Exception:
+            logger.exception(f"Cannot record the failure of {query.name}")
             db.session.rollback()
 
-            # Release the lock and count the failure
-            alert_due = False
+        # Tried again at the next failure if it does not go out
+        if alert_due:
             try:
-                query.locked_at = None
-                alert_due = self._mark_failure(query, result['error_message'])
-                db.session.commit()
-            except Exception:
-                logger.exception(f"Cannot record the failure of {query.name}")
+                if self._send_monitor_alert(query, 'failed', failures=query.consecutive_failures,
+                                            failing_since=query.failing_since, message=query.last_failure_message):
+                    query.failure_alerted_at = get_utc_now()
+                    db.session.commit()
+            except Exception as alert_error:
+                logger.error(f"Failure alert not sent for {query.name}: {alert_error}")
                 db.session.rollback()
-
-            # "Query failing" alert (retried at the next failure if it does not go out)
-            if alert_due:
-                try:
-                    if self._send_monitor_alert(query, 'failed',
-                                                failures=query.consecutive_failures,
-                                                failing_since=query.failing_since,
-                                                message=query.last_failure_message):
-                        query.failure_alerted_at = get_utc_now()
-                        db.session.commit()
-                except Exception as alert_error:
-                    logger.error(f"Failure alert not sent for {query.name}: {alert_error}")
-                    db.session.rollback()
-
-        self._log_execution(query, result, start_time)
-        
-        logger.info(
-            f"Query {query.name} done: "
-            f"{result['rows_returned']} rows, "
-            f"{result['new_errors']} new errors, "
-            f"{result['resolved_errors']} resolved, "
-            f"{result['reminders_sent']} reminder"
-        )
-        
-        return result
-    
-    def _send_notifications(self, query: MonitoredQuery, errors: list, 
-                           columns: list, email_type: str = 'new_errors', error_ids: list = None) -> tuple:
-        """
-        Sends notifications applying conditional routing.
-        
-        Email: one per recipient (or one per error and recipient with
-        'per_error' aggregation); with routing off, one to all recipients.
-        Channels: one delivery for the channels that receive the same errors, every error to every channel
-        with routing off, even when the query has no email recipients. error_ids: the ids of the errors, in order.
-
-        Returns (emails sent, channels reached, {position of the error: recipients reached}).
-        """
-        if not errors:
-            return 0, 0, {}
-        
-        routing_result = apply_routing_rules(query, errors)
-        routed = channels_for(query, errors)
-        
-        if not routing_result and not any(routed):
-            logger.warning(f"Query {query.name}: no recipients for {len(errors)} errors")
-        
-        emails_sent = 0
-        delivered = {}  # position of the error -> recipients who received it
-        position = {id(error): i for i, error in enumerate(errors)}
-        
-        # Send an email for each recipient/group (none when email is off: channels only)
-        for recipients, recipient_errors in (routing_result.items() if email_service.is_enabled() else ()):
-            if not recipient_errors:
-                continue
-            
-            if isinstance(recipients, tuple):
-                recipients_list = list(recipients)
-            else:
-                recipients_list = [recipients]
-            
-            # Aggregate or send one by one
-            if query.routing_aggregation == 'per_recipient' or not query.routing_enabled:
-                # One email with all the errors of the recipient
-                email_result = email_service.send_error_notification(
-                    query=query,
-                    errors=recipient_errors,
-                    columns=columns,
-                    recipients_override=recipients_list,
-                    email_type=email_type
-                )
-                if email_result.get('success'):
-                    emails_sent += 1
-                    self._track_delivery(delivered, position, recipient_errors,
-                                         email_result.get('recipients', recipients_list))
-            else:
-                # One email per error (per_error)
-                for error in recipient_errors:
-                    email_result = email_service.send_error_notification(
-                        query=query,
-                        errors=[error],
-                        columns=columns,
-                        recipients_override=recipients_list,
-                        email_type=email_type
-                    )
-                    if email_result.get('success'):
-                        emails_sent += 1
-                        self._track_delivery(delivered, position, [error],
-                                             email_result.get('recipients', recipients_list))
-        
-        # The channels that receive the same errors, together: with routing off, all of them at once
-        channels_sent = channels_total = 0
-        together = defaultdict(list)
-        for channel_id in dict.fromkeys(channel_id for ids in routed for channel_id in ids):
-            together[tuple(i for i, ids in enumerate(routed) if channel_id in ids)].append(channel_id)
-        for idxs, channel_ids in together.items():
-            try:
-                from notification_service import notification_service
-                channels_result = notification_service.send_to_all_channels(
-                    query, [errors[i] for i in idxs], channel_ids=channel_ids, reminder=email_type == 'reminder',
-                    error_ids=[error_ids[i] for i in idxs] if error_ids else None
-                )
-                channels_sent += channels_result['success']
-                channels_total += channels_result['total']
-            except Exception as e:
-                logger.error(f"Notification channels error: {e}")
-        if channels_total:
-            logger.info(f"Query {query.name}: notification sent to {channels_sent}/{channels_total} channels")
-        
-        sort_key = self._recipients_sort_key(query)
-        notified_to = {i: sorted(dict.fromkeys(r), key=sort_key) for i, r in delivered.items()}
-        return emails_sent, channels_sent, notified_to
-    
-    @staticmethod
-    def _carry_old_identities(current_errors: dict, existing_errors: dict, key_fields: list):
-        """
-        An open error saved while the drivers gave every value as text has the identity of that text: 12.000
-        where the row now reads 12. The row finds it by that identity, and the error takes the new one, instead
-        of being resolved and notified again as new. Both dictionaries are by hash; existing_errors is updated.
-        """
-        for error_hash, row in current_errors.items():
-            legacy = getattr(row, 'legacy', None)
-            if not legacy or error_hash in existing_errors:
-                continue
-            old_hash = ErrorRecord.calculate_hash({**row, **legacy}, key_fields)
-            if old_hash in existing_errors and old_hash not in current_errors:
-                error = existing_errors.pop(old_hash)
-                error.error_hash = error_hash
-                existing_errors[error_hash] = error
 
     @staticmethod
     def _check_key_fields(key_fields: list, columns: list, rows: list):
@@ -381,20 +227,12 @@ class MonitorService:
         if missing:
             raise ValueError(f"Key fields not in the results: {', '.join(missing)} "
                              f"(columns: {', '.join(columns)})")
-        binary_columns = {name.upper() for row in rows for name in getattr(row, 'binary', ())}
+        binary_columns = {name.upper() for row in rows for name in row.binary}
         binary = [field for field in key_fields if field.upper() in binary_columns]
         if binary:
             raise ValueError(f"Key fields with binary data, which cannot tell one error from another: "
                              f"{', '.join(binary)}. Choose other columns, or turn them into text in the query")
 
-    @staticmethod
-    def _track_delivery(delivered: dict, position: dict, sent_errors: list, recipients: list):
-        """Records which recipients received each error (by position)."""
-        for error in sent_errors:
-            i = position.get(id(error))
-            if i is not None:
-                delivered.setdefault(i, []).extend(recipients)
-    
     @staticmethod
     def _recipients_sort_key(query: MonitoredQuery):
         """
@@ -420,13 +258,10 @@ class MonitorService:
     
     # --- Pending notifications: retried until delivered, or given up ---
 
-    def _notify_pending(self, query: MonitoredQuery, records: list, columns: list) -> tuple:
+    def _notify_pending(self, query: MonitoredQuery, records: list, columns: list) -> int:
         """
-        Sends the notifications not yet delivered (new errors or deliveries that
-        failed earlier), only to the recipients and channels still missing. Failed
-        ones are tried again after the RETRY_WAITS, NOTIFY_ATTEMPTS times in all, then given up;
-        not while the only failures are an email service or a channel that does not answer.
-        Returns (emails sent, channel deliveries).
+        Sends the notifications not yet delivered (new errors, or deliveries that failed earlier) only to the
+        recipients and channels still missing. Returns the number of emails sent.
         """
         until = paused_until()
         if until:
@@ -436,184 +271,146 @@ class MonitorService:
             db.session.commit()
             logger.info(f"Query {query.name}: {len(records)} {'notification' if len(records) == 1 else 'notifications'}"
                         f" held, notifications paused until {format_local(until)}")
-            return 0, 0
+            return 0
         for record in records:
             record.held_until = None
         errors = [record.get_error_data() for record in records]
         position = {id(error): i for i, error in enumerate(errors)}
         routing_result = apply_routing_rules(query, errors)
-
-        # Intended recipients for each error, in configuration order
-        intended = [[] for _ in errors]
-        for recipients, recipient_errors in routing_result.items():
-            recipients_list = list(recipients) if isinstance(recipients, tuple) else [recipients]
-            for error in recipient_errors:
-                i = position.get(id(error))
-                if i is None:
-                    continue
-                for recipient in recipients_list:
-                    if recipient not in intended[i]:
-                        intended[i].append(recipient)
-
-        email_off = not email_service.is_enabled()
-        if email_off:
-            # No way to send emails: only the channels count, nothing waits for an email
-            intended = [[] for _ in errors]
-
-        # Already reached, or given up (see the end of this method)
-        given_up = [record.get_undeliverable() for record in records]
-        received = [{r.lower() for r in record.get_notified_to() + given_up[i]['recipients']}
-                    for i, record in enumerate(records)]
-        missing = [[r for r in intended[i] if r.lower() not in received[i]] for i in range(len(errors))]
-
-        channels = [c for c in query.notification_channels if c.is_active]
+        intended = self._intended_recipients(routing_result, position, len(errors))
         routed = channels_for(query, errors)
-        missing_channels = [
-            [channel_id for channel_id in routed[i]
-             if channel_id not in record.get_notified_channels() and channel_id not in given_up[i]['channels']]
-            for i, record in enumerate(records)
-        ]
+        missing = [record.missing_recipients(intended[i]) for i, record in enumerate(records)]
+        missing_channels = [record.missing_channels(routed[i]) for i, record in enumerate(records)]
+        channels = [c for c in query.notification_channels if c.is_active]
+        names = {c.id: c.name for c in channels}
+        attempts = [(record.notify_attempts or 0) + 1 for record in records]
 
-        delivered = defaultdict(list)           # error -> recipients reached now
-        delivered_channels = defaultdict(list)  # error -> channels reached now
-        refused_channels = defaultdict(list)    # error -> channels that refused it for good (4xx)
-        failures = defaultdict(list)            # error -> reasons for failed deliveries
-        # Errors with a failure that is not a service or channel that did not answer (an address refused, an email
-        # the service would not take): only these use up their attempts (see the end of this method)
-        refusals = set()
-        emails_sent = 0
+        outcome = RoundOutcome()
+        email_jobs = self._plan_email_jobs(query, routing_result, position, missing)
+        self._send_emails(query, errors, columns, email_jobs, outcome)
+        self._send_channels(query, records, errors, channels, missing_channels, outcome)
+        self._settle(query, records, outcome, intended, routed, names)
+        db.session.commit()
+        self._log_attempt(query, records, attempts, outcome, names,
+                          nobody=not any(intended) and not any(routed), email_off=not email_service.is_enabled())
+        return outcome.emails_sent
 
+    @staticmethod
+    def _send_emails(query: MonitoredQuery, errors: list, columns: list, jobs: list, outcome: RoundOutcome):
+        """The planned emails; when the email service does not answer, the others of the round are not tried."""
         email_down = False
-        for recipients_list, idxs in self._plan_email_jobs(query, routing_result, position, missing):
+        for recipients, idxs in jobs:
             if email_down:
                 for i in idxs:
-                    failures[i].append(f"{', '.join(recipients_list)}: email service unreachable")
+                    outcome.failures[i].append(f"{', '.join(recipients)}: email service unreachable")
                 continue
             email_result = email_service.send_error_notification(
-                query=query,
-                errors=[errors[i] for i in idxs],
-                columns=columns,
-                recipients_override=recipients_list,
-                email_type='new_errors',
-                quiet=True
-            )
+                query=query, errors=[errors[i] for i in idxs], columns=columns, recipients=recipients,
+                email_type='new_errors', quiet=True)
             refused = email_result.get('refused') or {}
             for i in idxs:
                 if email_result.get('success'):
-                    delivered[i].extend(email_result.get('recipients', recipients_list))
+                    outcome.delivered[i].extend(email_result.get('recipients', recipients))
                 elif not refused:
-                    failures[i].append(f"{', '.join(recipients_list)}: "
-                                       f"{email_result.get('message', 'delivery failed')}")
+                    outcome.failures[i].append(f"{', '.join(recipients)}: "
+                                               f"{email_result.get('message', 'delivery failed')}")
                     if email_result.get('email_unavailable') is not True:
-                        refusals.add(i)
+                        outcome.refusals.add(i)
                 # Whether the others got it or not, the server's reason for each address it refused
-                failures[i].extend(f"{address}: {reason}" for address, reason in refused.items())
+                outcome.failures[i].extend(f"{address}: {reason}" for address, reason in refused.items())
                 if refused:
-                    refusals.add(i)
+                    outcome.refusals.add(i)
             if email_result.get('success'):
-                emails_sent += 1
+                outcome.emails_sent += 1
             else:
-                # If the service does not answer, no point trying the other emails of this round
                 email_down = email_result.get('email_unavailable') is True
 
-        channels_sent = 0
-        if channels:
-            from notification_service import notification_service
-            for channel_ids, idxs in self._plan_channel_jobs(channels, missing_channels):
-                requested = channel_ids if channel_ids is not None else [c.id for c in channels]
-                try:
-                    channels_result = notification_service.send_to_all_channels(
-                        query, [errors[i] for i in idxs], channel_ids=channel_ids,
-                        error_ids=[records[i].id for i in idxs]
-                    )
-                except Exception as e:
-                    logger.error(f"Notification channels error: {e}")
-                    for i in idxs:
-                        failures[i].append(f"channels: {redact_secrets(str(e))}")
-                        refusals.add(i)
-                    continue
-                channels_sent += channels_result.get('success', 0)
-                reached = self._channels_delivered(channels_result, requested)
+    def _send_channels(self, query: MonitoredQuery, records: list, errors: list, channels: list,
+                       missing_channels: list, outcome: RoundOutcome):
+        """The channels still missing, each with the errors it has not received yet."""
+        from notification_service import notification_service
+        for channel_ids, idxs in self._plan_channel_jobs(channels, missing_channels):
+            try:
+                channels_result = notification_service.send_to_all_channels(
+                    query, [errors[i] for i in idxs], channel_ids=channel_ids,
+                    error_ids=[records[i].id for i in idxs]
+                )
+            except Exception as e:
+                logger.error(f"Notification channels error: {e}")
                 for i in idxs:
-                    delivered_channels[i].extend(cid for cid in reached if cid in missing_channels[i])
-                    for r in channels_result.get('results') or []:
-                        if not r.get('success'):
-                            failures[i].append(f"{r.get('channel_name', 'channel')}: {r.get('message', 'delivery failed')}")
-                            if r.get('permanent') and r.get('channel_id') is not None:
-                                refused_channels[i].append(r['channel_id'])
+                    outcome.failures[i].append(f"channels: {redact_secrets(str(e))}")
+                    outcome.refusals.add(i)
+                continue
+            requested = channel_ids if channel_ids is not None else [c.id for c in channels]
+            reached = self._channels_delivered(channels_result, requested)
+            for i in idxs:
+                outcome.delivered_channels[i].extend(cid for cid in reached if cid in missing_channels[i])
+                for r in channels_result.get('results') or []:
+                    if not r.get('success'):
+                        outcome.failures[i].append(
+                            f"{r.get('channel_name', 'channel')}: {r.get('message', 'delivery failed')}")
+                        if r.get('permanent') and r.get('channel_id') is not None:
+                            outcome.refused_channels[i].append(r['channel_id'])
 
-        # Record what was delivered and what is still missing
+    def _settle(self, query: MonitoredQuery, records: list, outcome: RoundOutcome, intended: list, routed: list,
+                channel_names: dict):
+        """
+        Records on each error what the round delivered. What is still missing is tried again after the RETRY_WAITS,
+        NOTIFY_ATTEMPTS times in all, then given up: not while the only failures are an email service or a channel
+        that does not answer.
+        """
         sort_key = self._recipients_sort_key(query)
         now = get_utc_now()
-        max_attempts = max(1, current_app.config.get('NOTIFY_ATTEMPTS', 5))
-        attempts = [(record.notify_attempts or 0) + 1 for record in records]
-        pending, given_up = {}, {}  # error -> recipients and channels still missing
+        max_attempts = current_app.config['NOTIFY_ATTEMPTS']
         for i, record in enumerate(records):
-            if delivered.get(i):
-                record.add_notified_to(sorted(dict.fromkeys(delivered[i]), key=sort_key), sort_key)
-            if delivered_channels.get(i):
-                record.add_notified_channels(delivered_channels[i])
-            if (delivered.get(i) or delivered_channels.get(i)) and not record.email_sent:
+            if outcome.delivered.get(i):
+                record.add_notified_to(sorted(dict.fromkeys(outcome.delivered[i]), key=sort_key), sort_key)
+            if outcome.delivered_channels.get(i):
+                record.add_notified_channels(outcome.delivered_channels[i])
+            if (outcome.delivered.get(i) or outcome.delivered_channels.get(i)) and not record.email_sent:
                 # Delivered at least once: reminder timing starts from here
                 record.email_sent = True
                 record.email_sent_at = now
-            if refused_channels.get(i):
+            if outcome.refused_channels.get(i):
                 # The channel answered with a definitive refusal (e.g. 404, 410): no retries
-                record.add_undeliverable(channels=refused_channels[i])
+                record.add_undeliverable(channels=outcome.refused_channels[i])
 
-            given = record.get_undeliverable()
-            got = {r.lower() for r in record.get_notified_to() + given['recipients']}
-            got_channels = set(record.get_notified_channels()) | set(given['channels'])
-            missing_now = [r for r in intended[i] if r.lower() not in got]
-            missing_channels_now = [c for c in channels if c.id in routed[i] and c.id not in got_channels]
-            still_missing = missing_now + [c.name for c in missing_channels_now]
-            reasons = '; '.join(failures.get(i) or [])
+            missing = record.missing_recipients(intended[i])
+            missing_channels = record.missing_channels(routed[i])
+            still_missing = missing + [channel_names[c] for c in missing_channels]
+            reasons = '; '.join(outcome.failures.get(i) or [])
 
             if still_missing:
                 record.notify_attempts = (record.notify_attempts or 0) + 1
                 # A service that did not answer has not refused the notification: if nothing else went wrong it
                 # waits, one attempt an hour, instead of being given up for good (with 1 attempt, no retries)
-                waits_for_the_service = max_attempts > 1 and i not in refusals
+                waits_for_the_service = max_attempts > 1 and i not in outcome.refusals
                 if record.notify_attempts >= max_attempts and not waits_for_the_service:
                     # Tried enough: given up, shown as not delivered
-                    record.add_undeliverable(channels=[c.id for c in missing_channels_now], recipients=missing_now)
+                    record.add_undeliverable(channels=missing_channels, recipients=missing)
                     record.notify_pending = False
                     record.notify_retry_at = None
                     record.last_notify_error = (f"Not delivered after {record.notify_attempts} attempts: "
                                                 f"{reasons or ', '.join(still_missing)}")[:2000]
-                    given_up[i] = still_missing
+                    outcome.given_up[i] = still_missing
                 else:
                     # The scheduler sends it again when the wait is over, not at the query's next check
                     wait = RETRY_WAITS[min(record.notify_attempts, len(RETRY_WAITS)) - 1]
                     record.notify_pending = True
                     record.notify_retry_at = now + timedelta(minutes=wait)
                     record.last_notify_error = (reasons or f"Not yet delivered to: {', '.join(still_missing)}")[:2000]
-                    pending[i] = still_missing
+                    outcome.pending[i] = still_missing
             else:
                 record.notify_pending = False
                 record.notify_retry_at = None
-                if refused_channels.get(i):
+                if outcome.refused_channels.get(i):
                     record.last_notify_error = f"Not delivered: {reasons}"[:2000]
                 elif not record.undeliverable:
                     record.last_notify_error = None
 
-        db.session.commit()
-
-        names = {c.id: c.name for c in channels}
-        self._log_attempt(
-            query, records, attempts,
-            reached=[r for i in delivered for r in delivered[i]]
-            + [names[c] for i in delivered_channels for c in delivered_channels[i]],
-            pending=pending, given_up=given_up,
-            refused=[names.get(c, str(c)) for i in refused_channels for c in refused_channels[i]],
-            reasons=[reason for i in sorted(failures) for reason in failures[i]],
-            nobody=not any(intended) and not any(routed), email_off=email_off,
-        )
-        return emails_sent, channels_sent
-
     @staticmethod
-    def _log_attempt(query: MonitoredQuery, records: list, attempts: list, reached: list, pending: dict,
-                     given_up: dict, refused: list, reasons: list, nobody: bool, email_off: bool):
+    def _log_attempt(query: MonitoredQuery, records: list, attempts: list, outcome: RoundOutcome,
+                     channel_names: dict, nobody: bool, email_off: bool):
         """
         One line for a delivery attempt, whatever the number of errors: what went out, what is
         still pending and when it is tried again, what was given up, and why.
@@ -623,6 +420,12 @@ class MonitorService:
             more = f" and {len(items) - limit} more" if len(items) > limit else ''
             return sep.join(str(item) for item in items[:limit]) + more
 
+        reached = ([r for i in outcome.delivered for r in outcome.delivered[i]]
+                   + [channel_names[c] for i in outcome.delivered_channels for c in outcome.delivered_channels[i]])
+        refused = [channel_names.get(c, str(c))
+                   for i in outcome.refused_channels for c in outcome.refused_channels[i]]
+        reasons = [reason for i in sorted(outcome.failures) for reason in outcome.failures[i]]
+        pending, given_up = outcome.pending, outcome.given_up
         low, high = min(attempts), max(attempts)
         parts = []
         if nobody:
@@ -649,6 +452,19 @@ class MonitorService:
         logger.log(level, f"Query {query.name}: notifications for {errors}, {attempt}: {'; '.join(parts)}")
 
     @staticmethod
+    def _intended_recipients(routing_result: dict, position: dict, count: int) -> list:
+        """
+        The recipients of each error by position, in configuration order. None when email is off: then only the
+        channels count, and nothing waits for an email.
+        """
+        intended = [{} for _ in range(count)]
+        if email_service.is_enabled():
+            for recipients, recipient_errors in routing_result.items():
+                for error in recipient_errors:
+                    intended[position[id(error)]].update(dict.fromkeys(recipients))
+        return [list(recipients) for recipients in intended]
+
+    @staticmethod
     def _plan_email_jobs(query: MonitoredQuery, routing_result: dict, position: dict, missing: list) -> list:
         """
         Emails to send, as [(recipients, error positions)]: the usual aggregation
@@ -664,7 +480,7 @@ class MonitorService:
             return [(list(recipients), idxs) for recipients, idxs in groups.items()]
 
         for recipients, recipient_errors in routing_result.items():
-            recipients_list = list(recipients) if isinstance(recipients, tuple) else [recipients]
+            recipients_list = list(recipients)
             idxs = [position[id(e)] for e in recipient_errors if id(e) in position]
             idxs = [i for i in idxs if all(r in missing[i] for r in recipients_list)]
             if not idxs:
@@ -711,7 +527,7 @@ class MonitorService:
     def _lock_ttl() -> timedelta:
         """Lock duration: beyond the longest possible check (connection and query timeouts)."""
         cfg = current_app.config
-        seconds = cfg.get('DB_CONNECT_TIMEOUT_SECONDS', 15) + cfg.get('DB_QUERY_TIMEOUT_SECONDS', 300) + 600
+        seconds = cfg['DB_CONNECT_TIMEOUT_SECONDS'] + cfg['DB_QUERY_TIMEOUT_SECONDS'] + 600
         return timedelta(seconds=max(300, seconds))
 
     def _acquire_lock(self, query: MonitoredQuery) -> bool:
@@ -756,7 +572,7 @@ class MonitorService:
                 # The columns of the rows as they were saved, in the query's order
                 columns = list(dict.fromkeys(key for record in records for key in record.get_error_data()))
                 with email_service.batch():
-                    result['emails_sent'], _ = self._notify_pending(query, records, columns)
+                    result['emails_sent'] = self._notify_pending(query, records, columns)
                 query.total_emails_sent = (query.total_emails_sent or 0) + result['emails_sent']
         except Exception as e:
             logger.exception(f"Pending notifications of {query.name} not sent: {e}")
@@ -766,16 +582,6 @@ class MonitorService:
             query.locked_at = None
             db.session.commit()
         return result
-
-    @staticmethod
-    def _failure_threshold(query: MonitoredQuery) -> int:
-        """
-        Failures in a row before the alert (0 = alerts off).
-        The first retries come at the next round and after 1 and 2 minutes (_failure_retry_at),
-        so with 3 the alert comes about 2 minutes after the first failure, whatever the interval.
-        """
-        configured = int(current_app.config.get('MONITOR_FAILURE_THRESHOLD', 3) or 0)
-        return max(configured, 0)
 
     @staticmethod
     def _failure_retry_at(query: MonitoredQuery):
@@ -800,7 +606,9 @@ class MonitorService:
         query.failure_retry_at = self._failure_retry_at(query)
         if query.failure_alerted_at:
             return False  # already alerted for this streak of failures
-        threshold = self._failure_threshold(query)
+        # 0 = alerts off. The first retries come at the next round and after 1 and 2 minutes (_failure_retry_at),
+        # so with 3 the alert comes about 2 minutes after the first failure, whatever the interval
+        threshold = current_app.config['MONITOR_FAILURE_THRESHOLD']
         return threshold > 0 and query.consecutive_failures >= threshold
 
     @staticmethod
@@ -882,43 +690,65 @@ class MonitorService:
         if paused_until():
             # Paused for planned work: the reminders due go out at the first check after the pause
             return 0, 0
-        errors_needing_reminder = []
-        error_records = []
-
-        for error in ErrorRecord.query.filter_by(
-            query_id=query.id,
-            resolved_at=None,
-            email_sent=True
-        ).all():
-            if error.id in exclude_ids:
-                continue
-            if error.needs_reminder(query):
-                errors_needing_reminder.append(error.get_error_data())
-                error_records.append(error)
-        
-        if not errors_needing_reminder:
+        notified = ErrorRecord.query.filter_by(query_id=query.id, resolved_at=None, email_sent=True)
+        records = [record for record in notified if record.id not in exclude_ids and record.needs_reminder(query)]
+        if not records:
             return 0, 0
-        
-        emails_sent, channels_sent, notified_to = self._send_notifications(
-            query, errors_needing_reminder, columns, email_type='reminder',
-            error_ids=[error.id for error in error_records]
-        )
-        
-        # Adds any new recipients (e.g. rules changed in the meantime)
-        sort_key = self._recipients_sort_key(query)
-        for i, error in enumerate(error_records):
-            if i in notified_to:
-                error.add_notified_to(notified_to[i], sort_key)
-        
+
+        emails_sent, channels_sent = self._send_reminders(query, records, columns)
+
         # Counted even if it only reached the channels: otherwise it would repeat at every check
         if emails_sent + channels_sent > 0:
-            for error in error_records:
-                error.last_reminder_at = get_utc_now()
-                error.reminder_count += 1
+            for record in records:
+                record.last_reminder_at = get_utc_now()
+                record.reminder_count += 1
             db.session.commit()
-        
+
         return emails_sent, channels_sent
-    
+
+    def _send_reminders(self, query: MonitoredQuery, records: list, columns: list) -> tuple:
+        """
+        The reminders of these errors, grouped as their notifications. Recipients who had not received an error
+        (rules changed since) are added to it. Returns (emails sent, channels reached).
+        """
+        errors = [record.get_error_data() for record in records]
+        position = {id(error): i for i, error in enumerate(errors)}
+        routing_result = apply_routing_rules(query, errors)
+        routed = channels_for(query, errors)
+        if not routing_result and not any(routed):
+            logger.warning(f"Query {query.name}: no recipients for {len(errors)} errors")
+
+        emails_sent, delivered = 0, defaultdict(list)
+        intended = self._intended_recipients(routing_result, position, len(errors))
+        for recipients, idxs in self._plan_email_jobs(query, routing_result, position, intended):
+            email_result = email_service.send_error_notification(
+                query=query, errors=[errors[i] for i in idxs], columns=columns, recipients=recipients,
+                email_type='reminder')
+            if email_result.get('success'):
+                emails_sent += 1
+                for i in idxs:
+                    delivered[i].extend(email_result.get('recipients', recipients))
+        sort_key = self._recipients_sort_key(query)
+        for i, recipients in delivered.items():
+            records[i].add_notified_to(sorted(dict.fromkeys(recipients), key=sort_key), sort_key)
+
+        from notification_service import notification_service
+        channels = [c for c in query.notification_channels if c.is_active]
+        channels_sent = channels_total = 0
+        for channel_ids, idxs in self._plan_channel_jobs(channels, routed):
+            try:
+                channels_result = notification_service.send_to_all_channels(
+                    query, [errors[i] for i in idxs], channel_ids=channel_ids, reminder=True,
+                    error_ids=[records[i].id for i in idxs]
+                )
+                channels_sent += channels_result['success']
+                channels_total += channels_result['total']
+            except Exception as e:
+                logger.error(f"Notification channels error: {e}")
+        if channels_total:
+            logger.info(f"Query {query.name}: notification sent to {channels_sent}/{channels_total} channels")
+        return emails_sent, channels_sent
+
     def _log_execution(self, query: MonitoredQuery, result: dict, start_time: float):
         """Records the run in the log."""
         execution_time = int((time.time() - start_time) * 1000)
@@ -985,10 +815,10 @@ class MonitorService:
             'routing_enabled': query.routing_enabled,
             'routing_rules_count': len(query.routing_rules),
             'last_execution': {
-                'status': last_log.status if last_log else None,
-                'rows_returned': last_log.rows_returned if last_log else 0,
-                'execution_time_ms': last_log.execution_time_ms if last_log else 0,
-                'executed_at': last_log.executed_at if last_log else None
+                'status': last_log.status,
+                'rows_returned': last_log.rows_returned,
+                'execution_time_ms': last_log.execution_time_ms,
+                'executed_at': last_log.executed_at
             } if last_log else None
         }
     

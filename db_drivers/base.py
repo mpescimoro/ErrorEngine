@@ -45,22 +45,8 @@ def plain_value(value):
     return str(value)
 
 
-def old_text(value):
-    """
-    The text of a value in the identity of the errors saved while the drivers gave every value as text: the
-    checks find those errors again with it (MonitorService.check_query).
-    """
-    if value is None:
-        return None
-    return '<binary>' if isinstance(value, (bytes, bytearray)) else str(value)
-
-
 class Row(dict):
-    """
-    A row of a database, column: plain value. legacy, when a value reads differently than in the identity of
-    the errors saved while every value was text: column: that text. binary: the columns with binary data.
-    """
-    legacy = None
+    """A row of a database, column: plain value. binary: the columns with binary data."""
     binary = ()
 
 
@@ -123,33 +109,40 @@ class DatabaseDriver(ABC):
     # True where the connection saves each statement as it runs: then run has nothing to commit or roll back
     autocommit = False
 
-    def __init__(self, connect_timeout: float = None, query_timeout: float = None, max_rows: int = None):
+    def __init__(self, connect_timeout: float = None, query_timeout: float = None, max_rows: int = None,
+                 writes: bool = False):
         # Seconds; None = no limit (the library's behaviour)
         self.connect_timeout = connect_timeout or None
         self.query_timeout = query_timeout or None
         # Most rows a query may return (MAX_ROWS); None = no limit
         self.max_rows = max_rows or None
+        # Whether the connection allows statements that change data: known when connecting, as JT400 needs it then
+        self.writes = writes
 
     @abstractmethod
     def connect(self, host: str, port: int, database: str, username: str, password: str):
         """Creates and returns a connection."""
         pass
 
-    @abstractmethod
     def execute_query(self, connection, sql: str) -> tuple:
-        """
-        Runs a query and returns (columns, rows).
-        rows is a list of dictionaries.
-        """
-        pass
+        """Runs a query and returns (columns, rows), rows a list of Row. Oracle, IBM i and AS/400 read their own way."""
+        cursor = connection.cursor()
+        try:
+            cursor.execute(sql)
+            if not cursor.description:
+                return [], []   # nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
+            columns = [desc[0] for desc in cursor.description]
+            return columns, [self._row(columns, row) for row in self._fetch_rows(cursor)]
+        finally:
+            cursor.close()
 
-    def run(self, connection, sql: str, writes: bool) -> tuple:
+    def run(self, connection, sql: str) -> tuple:
         """
         execute_query, then commit where the connection allows writes; elsewhere roll back, for what gets
         past the check of the text (a function that writes, called from a SELECT), after asking the database
         to refuse it where the driver can (read_only). Every driver goes through here, autocommit ones too.
         """
-        if not writes:
+        if not self.writes:
             self.read_only(connection)
         columns, rows = self.execute_query(connection, sql)
         # Two columns with the same name would be one in the rows, with the value of the last: say it instead
@@ -159,7 +152,7 @@ class DatabaseDriver(ABC):
                              f"with AS")
         if self.autocommit:
             return columns, rows
-        if writes:
+        if self.writes:
             connection.commit()
         else:
             connection.rollback()
@@ -170,6 +163,16 @@ class DatabaseDriver(ABC):
         Before the query of a connection that does not allow writes: makes the database refuse what changes
         data, where the driver can. Here nothing, and the rollback of run undoes what gets through.
         """
+
+    @staticmethod
+    def check_fields(host: str, database: str, username: str):
+        """
+        For the drivers that join the fields into the text of the connection: a ; there would add a setting of
+        its own, as another host where the saved password goes. Refused, also for a connection saved before.
+        """
+        for label, value in (('Host', host), ('Database', database), ('Username', username)):
+            if value and ';' in str(value):
+                raise ValueError(f"{label}: the character ; is not allowed")
 
     def open(self, host: str, port: int, database: str, username: str, password: str):
         """connect() with a guaranteed time limit for the whole connection phase."""
@@ -214,14 +217,11 @@ class DatabaseDriver(ABC):
         if self.max_rows and count > self.max_rows:
             raise TooManyRows(self.max_rows)
 
-    def _row(self, columns: list, values, texts=None) -> Row:
-        """A row of plain values from what the database library gives; texts: their old text, when not str."""
+    def _row(self, columns: list, values) -> Row:
+        """A row of plain values from what the database library gives."""
         row = Row()
-        for column, value, text in zip(columns, values, texts or map(old_text, values)):
-            row[column] = plain = plain_value(value)
+        for column, value in zip(columns, values):
+            row[column] = plain_value(value)
             if isinstance(value, (bytes, bytearray, memoryview)):
                 row.binary += (column,)
-            if text is not None and str(plain) != text:
-                row.legacy = row.legacy or {}
-                row.legacy[column] = text
         return row

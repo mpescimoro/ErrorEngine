@@ -101,3 +101,19 @@ def test_days_of_23_and_25_hours(app, client):
             daily = client.get(f'/api/stats/by-query?query_id={query.id}&days=3').get_json()['daily']
         assert [(day['date'], day['count']) for day in timeline] == [(date, 2) for date in expected]
         assert daily == [{'date': date, 'count': 2} for date in expected]
+
+
+def test_each_query_counts_only_its_own_errors(app, client):
+    # Two queries: a statistic that forgot the query would count the other one's errors too
+    orders, stock = make_query('Orders'), make_query('Stock')
+    now = get_utc_now()
+    error(orders, now - timedelta(hours=2))
+    error(orders, now - timedelta(hours=1), resolved=now)
+    for hours in (3, 2, 1):
+        error(stock, now - timedelta(hours=hours))
+    answer = client.get(f'/api/stats/by-query?query_id={orders.id}').get_json()
+    assert (answer['query_name'], answer['total_errors'], answer['active_errors']) == ('Orders', 2, 1)
+    assert sum(day['count'] for day in answer['daily']) == 2
+    rows = {row['name']: row for row in client.get('/api/stats/all-queries').get_json()}
+    assert (rows['Orders']['error_count'], rows['Orders']['active_count']) == (2, 1)
+    assert (rows['Stock']['error_count'], rows['Stock']['active_count']) == (3, 3)

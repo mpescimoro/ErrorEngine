@@ -1,7 +1,7 @@
 """
 Passwords and tokens saved in the database: every text of the settings encrypted with ERRORENGINE_ENCRYPTION_KEY,
-except the fields the forms show; those saved in clear before 2.5 encrypted at the start, and the file rebuilt
-without them; never sent back to the browser, and kept only for the server they were typed for.
+except the fields the forms show; those of an older key encrypted again at the start, and the file rebuilt without
+them; never sent back to the browser, and kept only for the server they were typed for.
 """
 import json
 import logging
@@ -18,13 +18,13 @@ import config
 import data_sources
 from app import create_app
 from encryption import PREFIX, REBUILD_MARKER, UnreadableSecret, encrypt_saved_secrets, read_keys
-from models import db, DatabaseConnection, ErrorRecord, MonitoredQuery, NotificationChannel
+from models import db, DatabaseConnection, MonitoredQuery, NotificationChannel
 from notification_service import notification_service
 
 SECRETS = ('db-password-1', 'api-token-2', 'header-secret-3', 'https://hooks.example.com/secret-4',
            'hook-header-5', '123456:telegram-token-6', 'https://teams.example.com/secret-7')
 # Read by the HTTP source, written by no form: a field nobody listed ends up encrypted
-HIDDEN = ('basic-user-8', 'basic-password-9', 'api-key-value-10', 'body-secret-11')
+HIDDEN = ('basic-user-8', 'basic-password-9', 'body-secret-10')
 
 
 def save_everything():
@@ -33,8 +33,8 @@ def save_everything():
     query = MonitoredQuery(name='API', source_type='http', key_fields='ID')
     query.set_source_config({'url': 'https://api.example.com/errors', 'auth_type': 'bearer',
                              'auth_token': SECRETS[1], 'headers': {'X-Key': SECRETS[2], 'Accept': 'text/csv'},
-                             'auth_username': HIDDEN[0], 'auth_password': HIDDEN[1], 'api_key_value': HIDDEN[2],
-                             'body': {'login': HIDDEN[3], 'page': 2}, 'timeout': 30})
+                             'auth_username': HIDDEN[0], 'auth_password': HIDDEN[1],
+                             'body': {'login': HIDDEN[2], 'page': 2}, 'timeout': 30})
     hook = NotificationChannel(name='Hook', channel_type='webhook')
     hook.set_config({'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}})
     bot = NotificationChannel(name='Bot', channel_type='telegram')
@@ -61,27 +61,17 @@ def database_bytes() -> bytes:
     return b''.join(Path(path).read_bytes() for path in (database, database + '-wal') if os.path.exists(path))
 
 
-# Long, it goes to pages of its own, which the conversion frees: SQLite keeps their bytes, unless zeroed
-LONG_SECRET = 'x' * 3000 + 'long-secret-12' + 'y' * 3000
-
-
-def save_in_clear():
-    """What a database of 2.4.2 holds: the same secrets, in clear."""
-    with db.engine.begin() as connection:
-        connection.execute(text("INSERT INTO database_connections (name, db_type, database, password) "
-                                "VALUES ('ERP', 'sqlite', ':memory:', :p)"), {'p': SECRETS[0]})
-        connection.execute(text("INSERT INTO monitored_queries (name, source_type, key_fields, source_config) "
-                                "VALUES ('API', 'http', 'ID', :c)"),
-                           {'c': json.dumps({'url': 'https://api.example.com/errors', 'auth_type': 'bearer',
-                                             'auth_token': SECRETS[1],
-                                             'headers': {'X-Key': SECRETS[2], 'X-Long': LONG_SECRET}})})
-        connection.execute(text("INSERT INTO notification_channels (name, channel_type, config) VALUES "
-                                "('Hook', 'webhook', :c)"),
-                           {'c': json.dumps({'url': SECRETS[3], 'headers': {'Authorization': SECRETS[4]}})})
-
-
 def use_keys(app, keys: str):
     app.extensions['encryption'] = read_keys(keys)
+
+
+def saved_with_an_older_key(app) -> tuple:
+    """Everything saved with a key, then a new key in the setting with that one after it, as to change it."""
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    use_keys(app, old)
+    saved = save_everything()
+    use_keys(app, f'{new}, {old}')
+    return saved
 
 
 @pytest.fixture
@@ -134,7 +124,7 @@ class TestSaved:
         config_in_clear = query.get_source_config()
         assert (config_in_clear['auth_token'], config_in_clear['auth_password']) == (SECRETS[1], HIDDEN[1])
         assert config_in_clear['headers'] == {'X-Key': SECRETS[2], 'Accept': 'text/csv'}
-        assert config_in_clear['body'] == {'login': HIDDEN[3], 'page': 2} and config_in_clear['timeout'] == 30
+        assert config_in_clear['body'] == {'login': HIDDEN[2], 'page': 2} and config_in_clear['timeout'] == 30
         assert hook.get_config() == {'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}}
         assert bot.get_config() == {'bot_token': SECRETS[5], 'chat_id': '-1001'}
         assert teams.get_config() == {'webhook_url': SECRETS[6]}
@@ -148,93 +138,7 @@ class TestSaved:
 
 class TestAtStart:
 
-    def test_those_saved_in_clear_are_encrypted_and_leave_no_trace(self, file_kept_as_is, tmp_path, caplog):
-        save_in_clear()
-        with caplog.at_level(logging.INFO, logger='encryption'):
-            found = encrypt_saved_secrets()
-        assert (found['clear'], found['older'], found['unreadable'], found['rebuilt']) == (6, 0, [], True)
-        raw = raw_database()
-        assert not [secret for secret in SECRETS[:5] if secret in raw] and 'long-secret-12' not in raw
-        db.session.expire_all()
-        assert DatabaseConnection.query.one().password == SECRETS[0]
-        assert MonitoredQuery.query.one().get_source_config()['headers']['X-Long'] == LONG_SECRET
-        assert NotificationChannel.query.one().get_config()['url'] == SECRETS[3]
-        assert '6 encrypted with ERRORENGINE_ENCRYPTION_KEY' in caplog.text and 'Database file rebuilt' in caplog.text
-        # Not even in the space of the file the conversion freed, nor in its WAL
-        files = database_bytes()
-        assert not [secret for secret in SECRETS[:5] + ('long-secret-12',) if secret.encode() in files]
-        # No copy of the database in clear, nor the marker of a rebuild to do
-        assert sorted(path.name for path in tmp_path.iterdir() if 'errorengine' in path.name) in (
-            ['errorengine.db'], ['errorengine.db', 'errorengine.db-shm'],
-            ['errorengine.db', 'errorengine.db-shm', 'errorengine.db-wal'])
-
-    def test_the_messages_saved_before_no_longer_show_the_channel(self, file_kept_as_is, caplog):
-        """As 2.4.2 saved them: the path of the address was left in clear when it did not look like a token."""
-        save_in_clear()
-        failed = ("HTTPSConnectionPool(host='hooks.example.com', port=443): Max retries exceeded with url: "
-                  "/secret-4 (Caused by NameResolutionError)")
-        hook = NotificationChannel.query.one()
-        hook.last_error = failed
-        teams = NotificationChannel(name='Teams', channel_type='teams')   # the error names the other channel
-        teams.set_config({'webhook_url': SECRETS[6]})
-        db.session.add_all([teams, ErrorRecord(query_id=MonitoredQuery.query.one().id, error_hash='h', error_data='{}',
-                                               last_notify_error=f'Not delivered: ops@x.it; Hook: {failed}')])
-        db.session.commit()
-        with caplog.at_level(logging.INFO, logger='encryption'):
-            found = encrypt_saved_secrets()
-        assert (found['messages'], found['rebuilt']) == (2, True) and '2 hidden' in caplog.text
-        db.session.expire_all()
-        hidden = failed.replace('/secret-4', '/***')
-        assert hook.last_error == hidden and teams.last_error is None
-        assert ErrorRecord.query.one().last_notify_error == f'Not delivered: ops@x.it; Hook: {hidden}'
-        assert b'secret-4' not in database_bytes()
-        assert encrypt_saved_secrets()['messages'] == 0
-
-    def test_the_next_start_changes_nothing(self, file_app):
-        db.create_all()
-        save_in_clear()
-        encrypt_saved_secrets()
-        before = raw_database()
-        found = encrypt_saved_secrets()
-        assert (found['clear'], found['older'], found['saved'], found['rebuilt']) == (0, 0, False, False)
-        assert raw_database() == before
-
-    def test_a_rebuild_that_fails_is_tried_at_every_start(self, file_kept_as_is, caplog):
-        save_in_clear()
-        original = Connection.exec_driver_sql
-
-        def disk_full(self, statement, *args, **kwargs):
-            if statement == 'VACUUM':
-                raise OSError('database or disk is full')
-            return original(self, statement, *args, **kwargs)
-
-        with patch.object(Connection, 'exec_driver_sql', disk_full), caplog.at_level(logging.WARNING, 'encryption'):
-            found = encrypt_saved_secrets()
-        assert (found['saved'], found['rebuilt']) == (True, False)
-        assert 'disk is full' in caplog.text and 'Free about' in caplog.text
-        assert 'ErrorEngine tries again at every start' in caplog.text
-        marker = db.engine.url.database + REBUILD_MARKER
-        assert os.path.exists(marker)
-        # The next start: nothing left to encrypt, the rebuild still to do
-        found = encrypt_saved_secrets()
-        assert (found['saved'], found['rebuilt']) == (False, True) and not os.path.exists(marker)
-        assert b'long-secret-12' not in database_bytes()
-
-    def test_all_or_nothing(self, file_app, caplog):
-        db.create_all()
-        save_in_clear()
-        with db.engine.begin() as connection:
-            connection.execute(text("CREATE TRIGGER refuse BEFORE UPDATE ON notification_channels "
-                                    "BEGIN SELECT RAISE(ABORT, 'refused'); END"))
-        with caplog.at_level(logging.ERROR, logger='encryption'):
-            found = encrypt_saved_secrets()
-        assert found['saved'] is False and 'left as it was' in caplog.text
-        assert not os.path.exists(db.engine.url.database + REBUILD_MARKER)
-        # The connection came before the channel: its password too is still as it was
-        with db.engine.connect() as connection:
-            assert connection.execute(text('SELECT password FROM database_connections')).scalar() == SECRETS[0]
-
-    def test_a_new_key_first_and_the_old_one_after(self, file_kept_as_is, caplog):
+    def test_a_new_key_first_and_the_old_one_after(self, file_kept_as_is, tmp_path, caplog):
         old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
         use_keys(file_kept_as_is, old)
         connection, query, hook, bot, teams = save_everything()
@@ -245,13 +149,65 @@ class TestAtStart:
         use_keys(file_kept_as_is, f'{new}, {old}')
         with caplog.at_level(logging.INFO, logger='encryption'):
             found = encrypt_saved_secrets()
-        assert (found['clear'], found['unreadable'], found['rebuilt']) == (0, [], True) and found['older'] > 0
-        assert 'the other keys can be removed' in caplog.text
+        assert (found['unreadable'], found['rebuilt']) == ([], True) and found['older'] > 0
+        assert 'the other keys can be removed' in caplog.text and 'Database file rebuilt' in caplog.text
         use_keys(file_kept_as_is, new)
         db.session.expire_all()
         assert connection.password == SECRETS[0] and teams.get_config() == {'webhook_url': SECRETS[6]}
-        # A key changed because it got out: what it encrypted is not left in the file
+        # A key changed because it got out: what it encrypted is not left in the file, nor in its WAL
         assert encrypted_with_the_old_one.encode() not in database_bytes()
+        # No copy of the database, nor the marker of a rebuild to do
+        assert sorted(path.name for path in tmp_path.iterdir() if 'errorengine' in path.name) in (
+            ['errorengine.db'], ['errorengine.db', 'errorengine.db-shm'],
+            ['errorengine.db', 'errorengine.db-shm', 'errorengine.db-wal'])
+
+    def test_the_next_start_changes_nothing(self, file_app):
+        db.create_all()
+        saved_with_an_older_key(file_app)
+        encrypt_saved_secrets()
+        before = raw_database()
+        found = encrypt_saved_secrets()
+        assert (found['older'], found['saved'], found['rebuilt']) == (0, False, False)
+        assert raw_database() == before
+
+    def test_a_rebuild_that_fails_is_tried_at_every_start(self, file_kept_as_is, caplog):
+        connection = saved_with_an_older_key(file_kept_as_is)[0]
+        encrypted_with_the_old_one = connection._password
+        original = Connection.exec_driver_sql
+
+        def disk_full(self, statement, *args, **kwargs):
+            if statement == 'VACUUM':
+                raise OSError('database or disk is full')
+            return original(self, statement, *args, **kwargs)
+
+        with patch.object(Connection, 'exec_driver_sql', disk_full), caplog.at_level(logging.WARNING, 'encryption'):
+            found = encrypt_saved_secrets()
+        assert (found['saved'], found['rebuilt']) == (True, False)
+        assert 'may still hold passwords encrypted with the older key' in caplog.text
+        assert 'disk is full' in caplog.text and 'Free about' in caplog.text
+        assert 'ErrorEngine tries again at every start' in caplog.text
+        marker = db.engine.url.database + REBUILD_MARKER
+        assert os.path.exists(marker)
+        # The next start: nothing left to encrypt again, the rebuild still to do
+        found = encrypt_saved_secrets()
+        assert (found['saved'], found['rebuilt']) == (False, True) and not os.path.exists(marker)
+        assert encrypted_with_the_old_one.encode() not in database_bytes()
+
+    def test_all_or_nothing(self, file_app, caplog):
+        db.create_all()
+        connection = saved_with_an_older_key(file_app)[0]
+        encrypted_with_the_old_one = connection._password
+        with db.engine.begin() as database:
+            database.execute(text("CREATE TRIGGER refuse BEFORE UPDATE ON notification_channels "
+                                  "BEGIN SELECT RAISE(ABORT, 'refused'); END"))
+        with caplog.at_level(logging.ERROR, logger='encryption'):
+            found = encrypt_saved_secrets()
+        assert found['saved'] is False and 'left as it was' in caplog.text
+        assert not os.path.exists(db.engine.url.database + REBUILD_MARKER)
+        # The connection came before the channel: its password too is still as it was
+        with db.engine.connect() as database:
+            assert database.execute(text('SELECT password FROM database_connections')).scalar() == \
+                encrypted_with_the_old_one
 
 
 class TestWrongKey:
@@ -347,7 +303,7 @@ class TestQueryForm:
         config_in_clear = query.get_source_config()
         assert (config_in_clear['auth_token'], config_in_clear['headers']) == ('new-token', {'X-Key': 'new-value'})
         # What the form does not show, and so cannot be typed again, does not go there either; numbers stay
-        assert not [field for field in ('auth_username', 'auth_password', 'api_key_value', 'body')
+        assert not [field for field in ('auth_username', 'auth_password', 'body')
                     if field in config_in_clear]
         assert config_in_clear['timeout'] == 30
 

@@ -64,7 +64,8 @@ class TestQueryForm:
         # smtplib cannot send to it, and the email would go to none of its recipients
         ({'email_recipients': 'ops@example.com, andrea.bianchì@example.com'},
          'Recipients: Invalid email format: andrea.bianchì@example.com'),
-        ({'routing_default_recipients': 'nobody'}, 'Default recipients: Invalid email format: nobody'),
+        ({'routing_section': 'on', 'routing_default_recipients': 'nobody'},
+         'Default recipients: Invalid email format: nobody'),
         ({'schedule_start_time': '8.30'}, 'From: hours and minutes, such as 08:30'),
         ({'schedule_end_time': '25:00'}, 'To: hours and minutes'),
         ({'schedule_reference_time': 'noon'}, 'First run at: hours and minutes'),
@@ -83,6 +84,13 @@ class TestQueryForm:
         assert response.status_code == 200 and says in html
         assert 'Typed description' in html and 'SELECT id AS ID FROM orders' in html and 'New query' in html
         assert MonitoredQuery.query.count() == 0
+
+    def test_a_refused_interval_comes_back_as_typed(self, client, source):
+        for value, unit in (('25', 'minutes'), ('7', 'hours')):
+            form = query_form(source, check_interval_value=value, check_interval_unit=unit)
+            html = client.post('/queries/new', data=form).get_data(as_text=True)
+            assert re.search(rf'id="check_interval_value"[^>]*value="{value}"', html)
+            assert re.search(rf'<option value="{unit}" selected', html)
 
     def test_first_run_at_up_to_the_end_of_the_window(self, client, source):
         """At the end of the window one check a day; in a window past midnight, before it opens, the minutes."""
@@ -143,6 +151,75 @@ class TestQueryForm:
         assert query.get_schedule_days_list() == [1]
 
 
+class TestRoundTrip:
+    """Every field sent by a form is what the database keeps: ticked and unticked, set and changed."""
+
+    def test_query_form(self, client, source):
+        teams = NotificationChannel(name='Teams IT', channel_type='teams', config='{}')
+        slack = NotificationChannel(name='Slack ops', channel_type='slack', config='{}')
+        db.session.add_all([teams, slack])
+        db.session.commit()
+        form = query_form(source, name='Stock', description='Below zero', sql_query='SELECT code AS ID FROM stock',
+                          key_fields='ID,CODE', resolve_after_checks='3', email_subject='[Stock] {query_name}',
+                          email_recipients='a@example.com, b@example.com', email_template='<p>{rows}</p>',
+                          check_interval_value='2', check_interval_unit='hours', schedule_start_time='06:00',
+                          schedule_end_time='20:00', schedule_days='1,3,5', schedule_reference_time='06:30',
+                          reminder_enabled='on', reminder_interval_minutes='90', reminder_max_count='4',
+                          routing_section='on', routing_enabled='on', routing_default_recipients='c@example.com',
+                          routing_aggregation='per_error', routing_no_match_action='skip', tags='stock,daily',
+                          notification_channels=[str(teams.id), str(slack.id)],
+                          routing_default_channels=str(slack.id))
+        assert client.post('/queries/new', data=form).status_code == 302
+        query = MonitoredQuery.query.one()
+        assert (query.name, query.description, query.sql_query, query.key_fields) == (
+            'Stock', 'Below zero', 'SELECT code AS ID FROM stock', 'ID,CODE')
+        assert (query.source_type, query.db_connection_id, query.resolve_after_checks) == ('database', source.id, 3)
+        assert (query.is_active, query.reminder_enabled, query.routing_enabled) == (True, True, True)
+        assert (query.email_subject, query.email_recipients, query.email_template) == (
+            '[Stock] {query_name}', 'a@example.com, b@example.com', '<p>{rows}</p>')
+        assert (query.check_interval_minutes, query.schedule_days) == (120, '1,3,5')
+        assert [str(t) for t in (query.schedule_start_time, query.schedule_end_time,
+                                 query.schedule_reference_time)] == ['06:00:00', '20:00:00', '06:30:00']
+        assert (query.reminder_interval_minutes, query.reminder_max_count) == (90, 4)
+        assert (query.routing_default_recipients, query.routing_aggregation, query.routing_no_match_action) == (
+            'c@example.com', 'per_error', 'skip')
+        assert sorted(c.name for c in query.notification_channels) == ['Slack ops', 'Teams IT']
+        assert (query.get_default_channel_ids(), query.tags) == ([slack.id], 'stock,daily')
+        # Unticked, the boxes are off: a browser sends nothing for a box left empty
+        unticked = {k: v for k, v in form.items() if k not in ('is_active', 'reminder_enabled', 'routing_enabled')}
+        assert client.post(f'/queries/{query.id}/edit', data=unticked).status_code == 302
+        query = db.session.get(MonitoredQuery, query.id)
+        assert (query.is_active, query.reminder_enabled, query.routing_enabled) == (False, False, False)
+
+    def test_connection_form(self, client):
+        form = {'name': 'Warehouse', 'db_type': 'postgres', 'host': 'db.example.com', 'port': '5433',
+                'database': 'stock', 'username': 'reader', 'password': 'typed-password', 'is_active': 'on',
+                'allow_writes': 'on'}
+        assert client.post('/connections/new', data=form).status_code == 302
+        conn = DatabaseConnection.query.one()
+        assert (conn.name, conn.db_type, conn.host, conn.port, conn.database, conn.username) == (
+            'Warehouse', 'postgres', 'db.example.com', 5433, 'stock', 'reader')
+        assert (conn.password, conn.is_active, conn.allow_writes) == ('typed-password', True, True)
+        unticked = {k: v for k, v in form.items() if k not in ('is_active', 'allow_writes', 'password')}
+        assert client.post(f'/connections/{conn.id}/edit', data=unticked).status_code == 302
+        conn = db.session.get(DatabaseConnection, conn.id)
+        assert (conn.password, conn.is_active, conn.allow_writes) == ('typed-password', False, False)
+
+    def test_channel_form(self, client):
+        assert 'New channel' in client.get('/channels/new').get_data(as_text=True)
+        form = {'name': 'Ops hook', 'channel_type': 'webhook', 'webhook_url': 'https://hooks.example.com/in',
+                'webhook_method': 'PUT', 'webhook_headers': '{"Accept": "text/plain"}', 'is_active': 'on'}
+        response = client.post('/channels/new', data=form)
+        assert response.status_code == 302 and response.headers['Location'].endswith('/channels')
+        channel = NotificationChannel.query.one()
+        assert (channel.name, channel.channel_type, channel.is_active) == ('Ops hook', 'webhook', True)
+        assert channel.get_config() == {'url': 'https://hooks.example.com/in', 'method': 'PUT',
+                                        'headers': {'Accept': 'text/plain'}}
+        unticked = {k: v for k, v in form.items() if k != 'is_active'}
+        assert client.post(f'/channels/{channel.id}/edit', data=unticked).status_code == 302
+        assert db.session.get(NotificationChannel, channel.id).is_active is False
+
+
 class TestStatementsThatChangeData:
     """A query that can change data runs only on a connection that allows it, confirmed at each save."""
 
@@ -170,6 +247,16 @@ class TestStatementsThatChangeData:
     def test_a_read_query_needs_nothing(self, client, source):
         page = client.post('/queries/new', data=query_form(source, sql_query="SELECT 'DELETE' AS ID FROM orders"))
         assert page.status_code == 302
+
+    @pytest.mark.parametrize('allow_writes', [False, True])
+    def test_read_as_the_database_of_the_connection_reads_it(self, client, allow_writes):
+        """On PostgreSQL the text between $$ is text: saved, without asking to confirm a DELETE that is not there."""
+        postgres = DatabaseConnection(name='Orders', db_type='postgres', host='db.local', database='orders',
+                                      allow_writes=allow_writes)
+        db.session.add(postgres)
+        db.session.commit()
+        page = client.post('/queries/new', data=query_form(postgres, sql_query='SELECT $$delete$$ AS ID'))
+        assert page.status_code == 302 and MonitoredQuery.query.one().sql_query == 'SELECT $$delete$$ AS ID'
 
 
 class TestConnectionForm:
@@ -207,6 +294,34 @@ class TestConnectionForm:
         client.post(f'/connections/{writes.id}/edit', data={'name': 'Writes', 'db_type': 'sqlite',
                                                            'database': ':memory:'})
         assert db.session.get(DatabaseConnection, writes.id).allow_writes is False
+
+
+class TestConnectionDeleteAndTest:
+
+    def test_a_connection_in_use_stays_and_an_unused_one_goes(self, client, source):
+        query = MonitoredQuery(name='Orders', sql_query='SELECT 1', key_fields='ID', db_connection_id=source.id)
+        db.session.add(query)
+        db.session.commit()
+        page = client.post(f'/connections/{source.id}/delete', follow_redirects=True).get_data(as_text=True)
+        assert 'Cannot delete: the connection is used by 1 queries.' in page
+        assert db.session.get(DatabaseConnection, source.id) is not None
+        db.session.delete(query)
+        db.session.commit()
+        page = client.post(f'/connections/{source.id}/delete', follow_redirects=True).get_data(as_text=True)
+        assert 'Connection deleted.' in page and DatabaseConnection.query.count() == 0
+
+    def test_a_new_connection_is_tested_before_it_is_saved(self, client, tmp_path):
+        database = tmp_path / 'erp.db'
+        import sqlite3
+        sqlite3.connect(database).close()
+        answer = client.post('/api/connections/test', json={'db_type': 'sqlite', 'database': str(database)})
+        assert answer.get_json()['status'] == 'ok'
+        answer = client.post('/api/connections/test', json={'db_type': 'sqlite',
+                                                            'database': str(tmp_path / 'missing' / 'erp.db')})
+        assert answer.get_json()['status'] == 'error'
+        answer = client.post('/api/connections/test', json={'database': str(database)})
+        assert answer.status_code == 400 and answer.get_json()['message'] == 'Database type required'
+        assert DatabaseConnection.query.count() == 0
 
 
 class TestChannelForm:

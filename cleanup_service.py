@@ -22,7 +22,7 @@ class CleanupService:
     
     def cleanup_query_logs(self) -> int:
         """Deletes the run logs older than LOG_RETENTION_DAYS; returns how many."""
-        retention_days = current_app.config.get('LOG_RETENTION_DAYS', 30)
+        retention_days = current_app.config['LOG_RETENTION_DAYS']
         cutoff_date = get_utc_now() - timedelta(days=retention_days)
         
         try:
@@ -43,7 +43,7 @@ class CleanupService:
     
     def cleanup_email_logs(self) -> int:
         """Deletes the email logs older than EMAIL_LOG_RETENTION_DAYS; returns how many."""
-        retention_days = current_app.config.get('EMAIL_LOG_RETENTION_DAYS', 90)
+        retention_days = current_app.config['EMAIL_LOG_RETENTION_DAYS']
         cutoff_date = get_utc_now() - timedelta(days=retention_days)
         
         try:
@@ -64,7 +64,7 @@ class CleanupService:
     
     def cleanup_resolved_errors(self) -> int:
         """Deletes the errors resolved more than RESOLVED_ERRORS_RETENTION_DAYS ago; returns how many."""
-        retention_days = current_app.config.get('RESOLVED_ERRORS_RETENTION_DAYS', 60)
+        retention_days = current_app.config['RESOLVED_ERRORS_RETENTION_DAYS']
         cutoff_date = get_utc_now() - timedelta(days=retention_days)
         
         try:
@@ -152,9 +152,9 @@ class CleanupService:
     def get_stats(self) -> dict:
         """Number of records and oldest dates, for the Settings page."""
         retention_config = {
-            'log_retention_days': current_app.config.get('LOG_RETENTION_DAYS', 30),
-            'email_log_retention_days': current_app.config.get('EMAIL_LOG_RETENTION_DAYS', 90),
-            'resolved_errors_retention_days': current_app.config.get('RESOLVED_ERRORS_RETENTION_DAYS', 60)
+            'log_retention_days': current_app.config['LOG_RETENTION_DAYS'],
+            'email_log_retention_days': current_app.config['EMAIL_LOG_RETENTION_DAYS'],
+            'resolved_errors_retention_days': current_app.config['RESOLVED_ERRORS_RETENTION_DAYS']
         }
         
         total_query_logs = QueryLog.query.count()

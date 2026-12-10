@@ -17,7 +17,7 @@ if sys.platform == 'win32':
             break
 
 import ibm_db
-from .base import DatabaseDriver, old_text
+from .base import DatabaseDriver
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ class AS400Driver(DatabaseDriver):
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
         """Creates and returns an ibm_db connection."""
+        self.check_fields(host, database, username)
         conn_str = (
             f"DATABASE={database};"
             f"HOSTNAME={host};"
@@ -85,8 +86,7 @@ class AS400Driver(DatabaseDriver):
             while row:
                 values = [row.get(col) for col in columns]
                 rows.append(self._row(columns, [_number(value) if number else value
-                                                for value, number in zip(values, numbers)],
-                                      [old_text(value) for value in values]))
+                                                for value, number in zip(values, numbers)]))
                 self._check_row_count(len(rows))
                 row = ibm_db.fetch_assoc(stmt)
         finally:

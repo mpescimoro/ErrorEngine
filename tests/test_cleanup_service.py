@@ -41,3 +41,37 @@ def test_the_counts_of_an_empty_database(app):
     stats = cleanup_service.get_stats()
     assert stats['counts']['query_logs'] == stats['counts']['total_errors'] == 0
     assert stats['oldest_records']['query_log'] is None
+
+
+def test_a_cleanup_that_fails_deletes_nothing_and_the_others_go_on(app, sample_errors_in_db, sample_logs_in_db,
+                                                                     caplog):
+    import logging
+    from unittest.mock import patch
+    from models import db
+    with patch.object(db.session, 'commit', side_effect=Exception('database is locked')), \
+            caplog.at_level(logging.ERROR, logger='cleanup_service'):
+        assert deleted(cleanup_service.run_full_cleanup()) == (0, 0, 0)
+    for kind in ('QueryLog', 'EmailLog', 'ErrorRecord'):
+        assert f'{kind} cleanup error: database is locked' in caplog.text
+    # Nothing was deleted, and the next cleanup works
+    assert deleted(cleanup_service.run_full_cleanup()) == (1, 1, 1)
+
+
+def test_every_night_at_three_from_the_scheduler(app, scheduler_pool, caplog):
+    import logging
+    from unittest.mock import call, patch
+    with patch.object(scheduler_pool, 'scheduler') as aps, patch.object(scheduler_pool, 'release_locks'):
+        aps.running = False
+        scheduler_pool.init_scheduler(app)
+    assert aps.task.call_args_list == [call('interval', id='check_queries', minutes=1, misfire_grace_time=60),
+                                       call('cron', id='cleanup_old_records', hour=3, minute=0,
+                                            misfire_grace_time=3600)]
+    nightly = aps.task.return_value.call_args_list[1].args[0]
+    with patch.object(cleanup_service, 'run_full_cleanup', return_value={'query_logs_deleted': 2}) as run, \
+            caplog.at_level(logging.INFO, logger='scheduler'):
+        nightly()
+    assert run.called and "Scheduled cleanup done: {'query_logs_deleted': 2}" in caplog.text
+    # An error is written in the log; the scheduler goes on
+    with patch.object(cleanup_service, 'run_full_cleanup', side_effect=Exception('disk full')):
+        nightly()
+    assert 'Scheduler: cleanup error: disk full' in caplog.text

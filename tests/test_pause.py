@@ -12,7 +12,7 @@ from models import db, ErrorRecord, NotificationPause
 from monitor_service import monitor_service
 from notification_pause import paused_until, pause_notifications
 from scheduler import queries_with_due_retries
-from tests.helpers import make_query
+from tests.helpers import make_query, read
 from utils import get_utc_now
 
 OK = {'success': True, 'recipients': ['ops@example.com']}
@@ -20,7 +20,7 @@ OK = {'success': True, 'recipients': ['ops@example.com']}
 
 def check(query, rows):
     """A check that reads these rows; the email mock, to see what was sent."""
-    with patch('monitor_service.execute_query_source', return_value=(['ID'], rows)), \
+    with patch('monitor_service.execute_query_source', return_value=read(['ID'], rows)), \
             patch('monitor_service.email_service.send_error_notification', return_value=OK) as send:
         return monitor_service.check_query(query, force=True), send
 
@@ -71,7 +71,7 @@ class TestWhileItLasts:
         query = make_query(email_recipients='ops@example.com')
         until = pause_notifications(60)
         result, send = check(query, [{'ID': '1'}, {'ID': '2'}])
-        assert result['new_errors'] == 2 and not send.called
+        assert result['new_errors'] == 2 and result['emails_sent'] == 0 and not send.called
         assert [(e.notify_pending, e.held_until, e.notify_attempts) for e in errors_of(query)] == [(True, until, 0)] * 2
         page = client.get('/errors').get_data(as_text=True)
         assert 'Not sent: notifications paused' in page and 'Notifications paused until' in page

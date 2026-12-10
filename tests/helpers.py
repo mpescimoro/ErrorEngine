@@ -1,6 +1,7 @@
 """
 Saved objects for the tests: queries with their channels and routing rules, channels.
 """
+from db_drivers.base import Row
 from models import db, MonitoredQuery, NotificationChannel, RoutingRule, RoutingCondition
 
 
@@ -51,3 +52,8 @@ def job_result(client, response, seconds=10):
         assert job['status'] == 'running', job
         time.sleep(0.02)
     raise AssertionError(f'job not done in {seconds} s')
+
+
+def read(columns, rows) -> tuple:
+    """What a source gives for these rows: the columns, and the rows as Row, as the drivers and HTTP give them."""
+    return list(columns), [Row(row) for row in rows]

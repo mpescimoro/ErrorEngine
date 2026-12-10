@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from urllib.parse import urljoin
 from flask import current_app
 from db_drivers import TooManyRows, row_limit
+from db_drivers.base import Row
 from utils import forbidden_destination, redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -51,13 +52,33 @@ class HttpDataSource(DataSource):
         refusal = forbidden_destination(url)
         if refusal:
             raise ValueError(refusal)
-        
+        try:
+            # Followed, a redirect would take the saved token and headers to the server it names
+            response = requests.request(url=url, allow_redirects=False, **self._request_options(config))
+            if response.status_code in REDIRECTS:
+                target = redact_secrets(urljoin(response.url or url, response.headers.get('Location', '')))
+                raise RuntimeError(f"HTTP {response.status_code}: the server redirects to {target}. Put that "
+                                   "address in the URL: redirects are not followed")
+            response.raise_for_status()
+            data = self._rows_at(response.json(), config.get('response_path', ''))
+        except requests.RequestException as e:
+            raise RuntimeError(f"HTTP error: {redact_secrets(str(e))}")
+        # Past MAX_ROWS the check stops, as for a database
+        limit = row_limit()
+        if limit and len(data) > limit:
+            raise TooManyRows(limit)
+        # The fields of every row: one that only later rows have is a column too
+        return list(dict.fromkeys(field for row in data for field in row)), [Row(row) for row in data]
+
+    @staticmethod
+    def _request_options(config: dict) -> dict:
+        """Method, headers, body, parameters, credentials and timeout of the request, from the settings."""
         method = config.get('method', 'GET').upper()
-        headers = config.get('headers', {})
+        # A copy: the token goes into the request, not into the settings
+        headers = dict(config.get('headers') or {})
         body = config.get('body')
-        timeout = config.get('timeout') or _default_http_timeout()
-        auth = None
         params = body if method == 'GET' and body else None
+        auth = None
         auth_type = config.get('auth_type')
         if auth_type == 'basic':
             auth = (config.get('auth_username', ''), config.get('auth_password', ''))
@@ -65,72 +86,47 @@ class HttpDataSource(DataSource):
             headers['Authorization'] = f"Bearer {config.get('auth_token', '')}"
         elif auth_type == 'api_key':
             key_name = config.get('api_key_name') or 'X-API-Key'
-            # The query form saves the key in auth_token
-            key_value = config.get('api_key_value') or config.get('auth_token', '')
+            # Saved in auth_token, as the token of bearer
+            key_value = config.get('auth_token', '')
             if config.get('api_key_in') == 'query':
                 # A parameter of the request, encoded by requests: not part of the saved URL, shown by the form
                 params = {**(params if isinstance(params, dict) else {}), key_name: key_value}
             else:
                 # Default: header
                 headers[key_name] = key_value
-        
-        try:
-            response = requests.request(
-                method=method,
-                url=url,
-                headers=headers,
-                json=body if method in ('POST', 'PUT', 'PATCH') else None,
-                params=params,
-                auth=auth,
-                timeout=timeout,
-                # Followed, a redirect would take the saved token and headers to the server it names
-                allow_redirects=False,
-            )
-            if response.status_code in REDIRECTS:
-                target = redact_secrets(urljoin(response.url or url, response.headers.get('Location', '')))
-                raise RuntimeError(f"HTTP {response.status_code}: the server redirects to {target}. Put that "
-                                   "address in the URL: redirects are not followed")
-            response.raise_for_status()
-            
-            data = response.json()
-            
-            # Data at the JSON path (e.g. "data.items" or "data.0.rows"). A missing step is a source failure:
-            # an error body answered with HTTP 200 would otherwise become an error and resolve the real ones
-            response_path = config.get('response_path', '')
-            if response_path:
-                for key in response_path.split('.'):
-                    if not key:
-                        continue
-                    if isinstance(data, dict) and key in data:
-                        data = data[key]
-                    elif isinstance(data, list) and key.isdigit() and int(key) < len(data):
-                        data = data[int(key)]
-                    else:
-                        raise ValueError(f"JSON response path '{response_path}': '{key}' not found in the response")
-                if not isinstance(data, list):
-                    raise ValueError(f"JSON response path '{response_path}' does not lead to a list "
-                                     f"(found {type(data).__name__})")
+        return {'method': method, 'headers': headers, 'json': body if method in ('POST', 'PUT', 'PATCH') else None,
+                'params': params, 'auth': auth, 'timeout': config.get('timeout') or _default_http_timeout()}
 
-            # A single object would be one error that never resolves, whatever it says ({"status": "ok"})
-            if isinstance(data, dict):
-                raise ValueError("Invalid response: an object, not a list of rows: set the JSON path to the list "
-                                 "(e.g. data.items)")
+    @staticmethod
+    def _rows_at(data, response_path: str) -> list:
+        """
+        The rows at the JSON path (e.g. "data.items" or "data.0.rows"). A missing step is a source failure: an
+        error body answered with HTTP 200 would otherwise become an error and resolve the real ones.
+        """
+        if response_path:
+            for key in response_path.split('.'):
+                if not key:
+                    continue
+                if isinstance(data, dict) and key in data:
+                    data = data[key]
+                elif isinstance(data, list) and key.isdigit() and int(key) < len(data):
+                    data = data[int(key)]
+                else:
+                    raise ValueError(f"JSON response path '{response_path}': '{key}' not found in the response")
             if not isinstance(data, list):
-                raise ValueError(f"Invalid response: expected a list, got {type(data).__name__}")
-            if not all(isinstance(item, dict) for item in data):
-                kind = next(type(item).__name__ for item in data if not isinstance(item, dict))
-                raise ValueError(f"Invalid response: the list holds {kind} values, not objects with fields")
-            # Past MAX_ROWS the check stops, as for a database
-            limit = row_limit()
-            if limit and len(data) > limit:
-                raise TooManyRows(limit)
-            
-            # The fields of every row: one that only later rows have is a column too
-            return list(dict.fromkeys(field for row in data for field in row)), data
-            
-        except requests.RequestException as e:
-            raise RuntimeError(f"HTTP error: {redact_secrets(str(e))}")
-    
+                raise ValueError(f"JSON response path '{response_path}' does not lead to a list "
+                                 f"(found {type(data).__name__})")
+        # A single object would be one error that never resolves, whatever it says ({"status": "ok"})
+        if isinstance(data, dict):
+            raise ValueError("Invalid response: an object, not a list of rows: set the JSON path to the list "
+                             "(e.g. data.items)")
+        if not isinstance(data, list):
+            raise ValueError(f"Invalid response: expected a list, got {type(data).__name__}")
+        if not all(isinstance(item, dict) for item in data):
+            kind = next(type(item).__name__ for item in data if not isinstance(item, dict))
+            raise ValueError(f"Invalid response: the list holds {kind} values, not objects with fields")
+        return data
+
     def test(self, config: dict) -> dict:
         try:
             columns, rows = self.execute(config)

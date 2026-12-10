@@ -203,6 +203,20 @@ def test_a_deleted_channel_leaves_the_rules(app, client):
     assert rule.get_channel_ids() == [kept.id] and query.get_default_channel_ids() == [kept.id]
 
 
+def test_every_type_of_channel_has_its_icon_and_color(app, client):
+    """From _channel.html, on every page: the query form had no icon for Slack."""
+    from routes.web import CHANNEL_TYPES
+    for kind in CHANNEL_TYPES:
+        helpers.make_channel(f'{kind} room', kind)
+    query_form = client.get('/queries/new').get_data(as_text=True)
+    shown = re.findall(r'<i class="bi (bi-[a-z-]+)" style="color: ([^;]+);"></i>\s*<span>(\w+) room</span>', query_form)
+    assert sorted(kind for _, _, kind in shown) == sorted(CHANNEL_TYPES)
+    assert len({icon for icon, _, _ in shown}) == len({color for _, color, _ in shown}) == len(CHANNEL_TYPES)
+    badges = re.findall(r'<span class="badge" style="background: ([^;]+); color: white;"><i class="bi (bi-[a-z-]+)">',
+                        client.get('/channels').get_data(as_text=True))
+    assert sorted(badges) == sorted((color, icon) for icon, color, _ in shown)
+
+
 def test_default_channels_are_channels_of_the_query(app, client):
     """Saved with the form; one taken off the query in the same save stops being a default one."""
     a, b = helpers.make_channel('A room'), helpers.make_channel('B room')
@@ -214,6 +228,11 @@ def test_default_channels_are_channels_of_the_query(app, client):
     save_form(client, query, notification_channels=[str(a.id)], routing_default_channels=[str(a.id), str(b.id), 'x'])
     db.session.refresh(query)
     assert query.get_default_channel_ids() == [a.id]
+    # None ticked: the browser sends nothing for them, the hidden routing_section says the section was there
+    assert 'name="routing_section"' in html
+    save_form(client, query, routing_default_channels=[])
+    db.session.refresh(query)
+    assert query.get_default_channel_ids() == []
 
 
 # --- Query form: a save keeps what the form does not change ---

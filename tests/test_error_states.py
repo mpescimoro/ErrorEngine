@@ -11,7 +11,7 @@ import pytest
 from models import db, ErrorRecord
 from monitor_service import monitor_service
 from scheduler import queries_with_due_retries
-from tests.helpers import make_query
+from tests.helpers import make_query, read
 from utils import get_utc_now
 
 ROWS = [{'ID': str(i)} for i in range(3)]
@@ -19,7 +19,7 @@ ROWS = [{'ID': str(i)} for i in range(3)]
 
 def check(query, rows):
     """A check that reads these rows; the email mock, to see what was sent."""
-    with patch('monitor_service.execute_query_source', return_value=(['ID'], rows)), \
+    with patch('monitor_service.execute_query_source', return_value=read(['ID'], rows)), \
             patch('monitor_service.email_service.send_error_notification',
                   return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
         return monitor_service.check_query(query, force=True), send
@@ -92,7 +92,7 @@ class TestNotifications:
 
     def test_an_ignored_error_is_not_delivered(self, app):
         query = make_query(email_recipients='ops@example.com')
-        with patch('monitor_service.execute_query_source', return_value=(['ID'], ROWS[:1])), \
+        with patch('monitor_service.execute_query_source', return_value=read(['ID'], ROWS[:1])), \
                 patch('monitor_service.email_service.send_error_notification',
                       return_value={'success': False, 'email_unavailable': True, 'message': 'down'}):
             monitor_service.check_query(query, force=True)

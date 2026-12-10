@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
 from monitor_service import monitor_service
-from tests.helpers import make_query
+from tests.helpers import make_query, read
 from utils import get_utc_now
 
 ROWS = [{'ID': str(i)} for i in range(5)]
@@ -16,7 +16,7 @@ ROWS = [{'ID': str(i)} for i in range(5)]
 
 def check(query, rows):
     """The result of a check that reads these rows; the email mock, to see what was sent."""
-    with patch('monitor_service.execute_query_source', return_value=(['ID'], rows)), \
+    with patch('monitor_service.execute_query_source', return_value=read(['ID'], rows)), \
             patch('monitor_service.email_service.send_error_notification',
                   return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
         return monitor_service.check_query(query, force=True), send
@@ -102,8 +102,8 @@ def test_the_form(app, client):
     assert query.resolve_after_checks == 3
     html = client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
     assert re.search(r'id="resolve_after_checks"[^>]*value="3"', html)
-    # A form without the field keeps the saved value
+    # A form without the field: 1, as for a new query
     assert client.post(f'/queries/{query.id}/edit', data=form).status_code == 302
     db.session.expire_all()
-    assert query.resolve_after_checks == 3
+    assert query.resolve_after_checks == 1
     assert re.search(r'id="resolve_after_checks"[^>]*value="1"', client.get('/queries/new').get_data(as_text=True))
