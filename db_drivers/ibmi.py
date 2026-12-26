@@ -1,7 +1,7 @@
 """IBM i (AS/400) driver via JT400 JDBC.
 
 Uses JTOpen (open source) to connect to IBM i.
-Requires: Java 8+, JPype1==1.5.1, jt400.jar in lib/
+Requires: Java 11+, JPype1 1.8.1 (requirements.txt), jt400.jar in lib/
 
 Why all this mess? See docs/ibmi-driver.md
 """
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 _jvm_started = False
 # Queries run in parallel: only one thread may start the JVM, the others wait for it
 _jvm_lock = threading.Lock()
+# Why the JVM did not start: it does not start twice in a process, so every check says why until a restart
+_jvm_failure = None
 
 
 def _ensure_jvm():
@@ -30,9 +32,11 @@ def _ensure_jvm():
 
 
 def _start_jvm():
-    global _jvm_started
+    global _jvm_started, _jvm_failure
     import jpype
     
+    if _jvm_failure:
+        raise RuntimeError(_jvm_failure)
     if jpype.isJVMStarted():
         _jvm_started = True
         return
@@ -48,7 +52,13 @@ def _start_jvm():
             "Rename it to jt400.jar and put it in the lib/ folder"
         )
     
-    jpype.startJVM(classpath=[jar_path])
+    try:
+        jpype.startJVM(classpath=[jar_path])
+    except Exception as e:
+        # As with Java 8, which JPype refuses once started: the next checks said only "No module named 'java'"
+        _jvm_failure = (f"Java did not start: {str(e).rstrip('.')}. IBM i needs Java 11 or later "
+                        "(docs/ibmi-driver.md); restart ErrorEngine once it is fixed")
+        raise RuntimeError(_jvm_failure) from e
     import jpype.imports  # Enables Java imports
     _jvm_started = True
     logger.info("JVM started for the IBM i driver")
@@ -58,6 +68,9 @@ def _attach_as_daemon():
     """
     Attaches the current thread to the JVM as a daemon: a stuck JDBC call
     (a host that does not answer) must not keep the process from exiting.
+    JPype 1.8 and later detach it when the thread ends. Each connection opens
+    in a thread of its own (call_with_deadline): with an older JPype, every
+    one of them stayed attached, and the memory grew at every check.
     """
     from java.lang import Thread
     if not Thread.isAttached():
@@ -175,10 +188,24 @@ class IBMiDriver(DatabaseDriver):
             return Decimal(str(stripped))
         elif class_name == 'java.lang.Boolean':
             return bool(val)
+        elif class_name == '[B':
+            # BINARY, VARBINARY and CHAR FOR BIT DATA (CCSID 65535): binary data, as the other drivers give it
+            return bytes(val)
         elif _is_timestamp(val):
             # Microseconds at most, as the other drivers read them
             return datetime.fromisoformat(str(val)[:26])
 
+        # Large objects come as objects of JT400 (locators for the long ones), not as their values
+        from java.sql import Blob, Clob, SQLXML
+        if isinstance(val, Clob):
+            # CLOB, DBCLOB and NCLOB
+            length = int(val.length())
+            return str(val.getSubString(1, length)) if length else ''
+        if isinstance(val, SQLXML):
+            return str(val.getString())
+        if isinstance(val, Blob):
+            # Binary data is not read (it shows as <binary>): its bytes stay on IBM i
+            return b''
         return str(val)
 
     def close(self, connection):

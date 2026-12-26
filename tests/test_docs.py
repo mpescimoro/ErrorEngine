@@ -14,8 +14,6 @@ CONFIGURATION = (ROOT / 'docs' / 'configuration.md').read_text(encoding='utf-8')
 
 # Read by the code but not meant for users: development, tests, internal database URL
 NOT_DOCUMENTED = {'FLASK_ENV', 'FLASK_DEBUG', 'PATH', 'EE_SECRET_MARKER'}
-# Only for scripts/check_ibmi.py, documented in docs/ibmi-driver.md
-IBMI_SCRIPT = {'IBMI_HOST', 'IBMI_USER', 'IBMI_PASSWORD', 'IBMI_LIBRARY'}
 
 
 def variables_read_by_the_code():
@@ -34,7 +32,7 @@ def test_every_setting_is_documented():
     documented = {name for pair in documented for name in pair if name}
     example_text = (ROOT / '.env.example').read_text(encoding='utf-8')
     example = set(re.findall(r'^#? ?([A-Z_]{3,})=', example_text, re.M))
-    code = variables_read_by_the_code() - NOT_DOCUMENTED - IBMI_SCRIPT
+    code = variables_read_by_the_code() - NOT_DOCUMENTED
 
     assert code - documented == set(), 'read by the code, missing from docs/configuration.md'
     assert documented - code == set(), 'in docs/configuration.md, never read by the code'
@@ -42,7 +40,6 @@ def test_every_setting_is_documented():
     assert example - code == set(), 'in .env.example, never read by the code'
     assert {'ERRORENGINE_PASSWORD_HASH', 'ERRORENGINE_ENCRYPTION_KEY', 'TIMEZONE', 'MAIL_SERVER'} <= example
     assert 'docs/configuration.md' in example_text
-    assert IBMI_SCRIPT <= set(re.findall(r'`(IBMI_[A-Z]+)`', (ROOT / 'docs' / 'ibmi-driver.md').read_text(encoding='utf-8')))
 
 
 def test_the_driver_table_matches_what_the_drivers_declare():
@@ -151,4 +148,5 @@ def test_docs_use_the_interface_labels():
 
 
 def test_changelog_has_the_current_version():
-    assert f'## {__version__}' in (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    # The newest entry: a version that stayed behind its CHANGELOG would be shown in Settings and by the health check
+    assert re.search(r'^## (\S+)', (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'), re.M).group(1) == __version__

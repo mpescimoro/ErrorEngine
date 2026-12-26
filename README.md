@@ -27,7 +27,7 @@ You write a query that returns the problems: ErrorEngine runs it on a schedule a
 
 ## Quick start
 
-**Requirements:** Python 3.11 to 3.14. IBM i also needs Java, see [IBM i driver](docs/ibmi-driver.md), and is not available on Python 3.14, where its JPype has no build.
+**Requirements:** Python 3.11 to 3.14. IBM i also needs Java 11 or later, see [IBM i driver](docs/ibmi-driver.md).
 
 ```bash
 git clone https://github.com/mpescimoro/ErrorEngine.git

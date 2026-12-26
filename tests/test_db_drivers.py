@@ -284,8 +284,8 @@ class TestFieldsOfAS400AndIBMi:
                 ibm_db.connect.assert_not_called()
 
     def test_a_saved_connection_too(self, app, jt400):
-        # A saved connection reaches the driver only where it is installed: JPype has no build for Python 3.14
-        pytest.importorskip('jpype', reason='the IBM i driver needs JPype, not installed on this Python')
+        # A saved connection reaches the driver only where JPype is installed: requirements.txt lets you leave it out
+        pytest.importorskip('jpype', reason='the IBM i driver needs JPype, not installed here')
         connection = DatabaseConnection(name='IBM i', db_type='ibmi', host='erp.local', database='LIB;proxy server=x')
         db.session.add(connection)
         db.session.commit()
@@ -349,6 +349,32 @@ def test_jvm_started_once_with_threads_in_parallel(monkeypatch):
     for t in threads:
         t.join()
     assert errors == [] and started == [True]
+
+
+def test_a_java_that_does_not_start_says_why_at_every_check(monkeypatch):
+    """
+    JPype refuses Java 8 once it has started it, and a JVM does not start twice in a process: the checks after the
+    first said only "No module named 'java'".
+    """
+    from db_drivers import ibmi
+    started = []
+
+    def start_jvm(**kwargs):
+        started.append(True)
+        raise RuntimeError('Java version too old. Java 9 or later is required')
+
+    fake = types.ModuleType('jpype')
+    fake.isJVMStarted = lambda: bool(started)
+    fake.startJVM = start_jvm
+    monkeypatch.setitem(sys.modules, 'jpype', fake)
+    monkeypatch.setattr(ibmi, '_jvm_started', False)
+    monkeypatch.setattr(ibmi, '_jvm_failure', None)
+    monkeypatch.setattr(ibmi.os.path, 'exists', lambda path: True)
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match=r'^Java did not start: Java version too old\. Java 9 or later is '
+                                               r'required\. IBM i needs Java 11 or later .*restart ErrorEngine'):
+            ibmi._ensure_jvm()
+    assert started == [True]
 
 
 def test_big_integer_decimal_stays_exact():

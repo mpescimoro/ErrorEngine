@@ -34,10 +34,9 @@ pymssql==2.4.6
 # AS/400 (DB2 via DRDA) - needs DRDA configured on the server
 ibm_db==3.3.0
 
-# IBM i (AS/400 via JDBC) - needs Java and lib/jt400.jar, see docs/ibmi-driver.md.
-# Kept at 1.5.1 on purpose (newer versions had compatibility issues); it has no
-# Python 3.14 build, so on 3.14 this driver is skipped.
-JPype1==1.5.1; python_version < "3.14"
+# IBM i (AS/400 via JDBC) - needs Java 11 or later and lib/jt400.jar, see docs/ibmi-driver.md.
+# 1.8 or later: it detaches from Java the threads that end, one for each connection.
+JPype1==1.8.1
 
 # HTTP/API
 requests==2.34.2

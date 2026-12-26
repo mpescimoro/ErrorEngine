@@ -12,15 +12,15 @@ ErrorEngine uses JT400 through JPype, a bridge between Python and Java: it is th
 
 ## Requirements
 
-1. **Java 8 or later**, with `JAVA_HOME` set
-2. **JPype1 1.5.1**: installed by `requirements.txt` (newer versions have compatibility issues). It has no build for Python 3.14: there, use Python 3.13 or earlier for IBM i
+1. **Java 11 or later**, with `JAVA_HOME` set
+2. **JPype1 1.8.1**: installed by `requirements.txt`
 3. **jt400.jar** in the `lib/` folder
 
 ## Setup
 
 ### 1. Install Java
 
-Download it from https://adoptium.net/temurin/releases/ and check:
+Download Java 11 or later from https://adoptium.net/temurin/releases/ and check:
 
 ```bash
 java -version
@@ -65,13 +65,9 @@ ErrorEngine/
 - Database: the library, or several separated by commas (e.g. `MYLIB`). A `;` in the host, the database or the user is refused: it would add settings of its own to the connection
 - Username and password of the IBM i user
 
-### 5. Check from the command line (optional)
+## Large objects and binary data
 
-`scripts/check_ibmi.py` tests the connection with the same driver. It reads `IBMI_HOST`, `IBMI_USER`, `IBMI_PASSWORD` and `IBMI_LIBRARY` from the environment, and asks for what is missing. Then it tries what a connection without **Allow statements that change data** does, and says whether each went as expected: an INSERT and a CALL refused by the driver (SQLSTATE 42505), and a SELECT that hides an INSERT, which reaches IBM i, as only the check of the text stops it in ErrorEngine. They change nothing: the table and the procedure they name do not exist.
-
-```bash
-venv/bin/python scripts/check_ibmi.py      # Windows: venv\Scripts\python.exe scripts\check_ibmi.py
-```
+A CLOB, DBCLOB, NCLOB or XML column is read as text. A column of binary data, as a BLOB, a BINARY or a CHAR FOR BIT DATA (CCSID 65535), shows as `<binary>`, and as a key field it makes the check fail. Where it holds text, turn it into text in the query: `CAST(CODE AS CHAR(10) CCSID 37)`, with the CCSID of that text, or `HEX(CODE)`.
 
 ## Troubleshooting
 
@@ -79,9 +75,13 @@ venv/bin/python scripts/check_ibmi.py      # Windows: venv\Scripts\python.exe sc
 
 The file must be exactly `lib/jt400.jar`.
 
+### "Java version too old"
+
+The Java that ErrorEngine finds, the one of `JAVA_HOME`, is older than 11: install Java 11 or later, point `JAVA_HOME` to it and restart ErrorEngine.
+
 ### "No module named 'jpype'" or a crash at startup
 
-JPype is missing or is the wrong version, or `JAVA_HOME` is not set. Reinstall it with `pip install JPype1==1.5.1` in the virtual environment and check `JAVA_HOME`.
+JPype is missing or is the wrong version, or `JAVA_HOME` is not set. Reinstall it with `pip install JPype1==1.8.1` in the virtual environment and check `JAVA_HOME`.
 
 ### Connection refused or timeout
 

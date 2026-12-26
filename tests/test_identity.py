@@ -5,8 +5,10 @@ reduced to one, and there is one active error per identity.
 """
 import hashlib
 import sqlite3
+import sys
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from types import ModuleType
 
 import pytest
 from sqlalchemy import event
@@ -207,6 +209,89 @@ class TestOneFormForEveryDriver:
         connection = type('Connection', (), {'createStatement': lambda self: statement})()
         columns, rows = ibmi.IBMiDriver().run(connection, 'SELECT AT FROM T')
         assert rows == [{'AT': '2026-11-27T10:00:00.123456'}]
+
+    def test_jt400_large_objects_read_as_text_and_binary_data_as_binary(self, monkeypatch):
+        """
+        JT400 gives a CLOB or an XML as an object, whose name and address were the value: a key field changed at
+        every check. Their text is read; a BLOB and a CHAR FOR BIT DATA are binary data, as with the other drivers.
+        """
+        from db_drivers import ibmi
+        monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
+        java_sql = ModuleType('java.sql')
+        java_sql.Blob, java_sql.Clob, java_sql.SQLXML = (type(name, (), {}) for name in ('Blob', 'Clob', 'SQLXML'))
+        monkeypatch.setitem(sys.modules, 'java', ModuleType('java'))
+        monkeypatch.setitem(sys.modules, 'java.sql', java_sql)
+
+        class JavaClass:
+            def __init__(self, name):
+                self.name = name
+
+            def getName(self):
+                return self.name
+
+            def getSuperclass(self):
+                return None
+
+        class Clob(java_sql.Clob):
+            """A locator, as JT400 gives a long CLOB: the text is read through it."""
+            def __init__(self, text):
+                self.text = text
+
+            def getClass(self):
+                return JavaClass('com.ibm.as400.access.AS400JDBCClobLocator')
+
+            def length(self):
+                return len(self.text)
+
+            def getSubString(self, position, length):
+                return self.text[position - 1:position - 1 + length]
+
+            def __str__(self):
+                return 'com.ibm.as400.access.AS400JDBCClobLocator@5dfcfece'
+
+        class Xml(java_sql.SQLXML):
+            def getClass(self):
+                return JavaClass('com.ibm.as400.access.AS400JDBCSQLXML')
+
+            def getString(self):
+                return '<a>1</a>'
+
+        class Blob(java_sql.Blob):
+            def getClass(self):
+                return JavaClass('com.ibm.as400.access.AS400JDBCBlobLocator')
+
+        class Bits(bytes):
+            """A byte[], as JPype gives a column of binary data: here 'C1 ' in EBCDIC, CCSID 65535."""
+            def getClass(self):
+                return JavaClass('[B')
+
+        values = {'NOTE': Clob('Order 12 failed'), 'EMPTY': Clob(''), 'DOC': Xml(), 'PIC': Blob(),
+                  'CODE': Bits(b'\xc3\xf1@')}
+
+        class Rows:
+            left = 1
+
+            def getMetaData(self):
+                return type('Columns', (), {'getColumnCount': lambda self: len(values),
+                                            'getColumnName': lambda self, i: list(values)[i - 1]})()
+
+            def next(self):
+                self.left -= 1
+                return self.left >= 0
+
+            def getObject(self, i):
+                return list(values.values())[i - 1]
+
+            def close(self):
+                pass
+
+        statement = type('Statement', (), {'execute': lambda self, sql: True, 'getResultSet': lambda self: Rows(),
+                                           'close': lambda self: None})()
+        connection = type('Connection', (), {'createStatement': lambda self: statement})()
+        columns, rows = ibmi.IBMiDriver().run(connection, 'SELECT * FROM T')
+        assert rows == [{'NOTE': 'Order 12 failed', 'EMPTY': '', 'DOC': '<a>1</a>', 'PIC': '<binary>',
+                         'CODE': '<binary>'}]
+        assert rows[0].binary == ('PIC', 'CODE')
 
 
 class TestBinaryKeyFields:

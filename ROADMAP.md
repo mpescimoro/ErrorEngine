@@ -10,9 +10,9 @@ The work before the public launch, below.
 
 A patch of 2.6 for each step, up to 3.0.0, the public launch.
 
-- [ ] **2.6.5 Layout** for who contributes: the code in a folder of its own, grouped by role (sources, notifications, pages), and in the root only what starts ErrorEngine; ROADMAP in `docs/`, SECURITY and CONTRIBUTING in `.github/`, and in CONTRIBUTING a line for each folder and module
-- [ ] **2.6.6 First start.** Setup in one step: at the first start ErrorEngine creates `.env`, generates the encryption key and asks for the password, without commands to copy; **Your first monitor** in Getting started to match. Listening on this computer only unless set otherwise (`ERRORENGINE_HOST`), said at startup, Docker apart. A README that says how ErrorEngine works in a few steps (source, query, rows that become errors, their identity from the key fields, notifications, reminders, resolution) and its parts, a line each; no diagrams
-- [ ] **2.6.7 Distribution.** Every database driver installed by default, and `requirements-override.txt` for who chooses their own. Every dependency pinned to a version, the indirect ones too, so that two installations are the same. Docker image. A backup of ErrorEngine's database while it runs, and the way back tried
+- [ ] **2.6.6 Layout** for who contributes: the code in a folder of its own, grouped by role (sources, notifications, pages), and in the root only what starts ErrorEngine; ROADMAP in `docs/`, SECURITY and CONTRIBUTING in `.github/`, and in CONTRIBUTING a line for each folder and module
+- [ ] **2.6.7 First start.** Setup in one step: at the first start ErrorEngine creates `.env`, generates the encryption key and asks for the password, without commands to copy; **Your first monitor** in Getting started to match. Listening on this computer only unless set otherwise (`ERRORENGINE_HOST`), said at startup, Docker apart. A README that says how ErrorEngine works in a few steps (source, query, rows that become errors, their identity from the key fields, notifications, reminders, resolution) and its parts, a line each; no diagrams
+- [ ] **2.6.8 Distribution.** Every database driver installed by default, and `requirements-override.txt` for who chooses their own. Every dependency pinned to a version, the indirect ones too, so that two installations are the same. Docker image. A backup of ErrorEngine's database while it runs, and the way back tried
 
 3.0.0 does not come out while one of these is true:
 
@@ -37,6 +37,7 @@ A patch of 2.6 for each step, up to 3.0.0, the public launch.
 - A limit in bytes on the answer of an HTTP source and on a value in an email, as `MAX_ROWS` limits the rows
 - `MAX_ROWS` limits the memory too: rows read from PostgreSQL and MySQL a few at a time (server-side cursors), as their drivers load the whole result before ErrorEngine counts it
 - Read-only enforced by Oracle (`SET TRANSACTION READ ONLY`), tried on a real server
+- IBM i without Java on the computer of ErrorEngine, through Mapepire: a server by IBM installed on the IBM i, with a client in Python
 - HTTP sources, webhooks, Teams and Slack check the address they connect to, not only the one the name had a moment before (DNS rebinding)
 - A link to the error in each notification, once ErrorEngine knows the address it is opened at
 - A warning when a query that returns rows at every check returns none for longer than usual

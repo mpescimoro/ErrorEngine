@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.5
+
+**Check before upgrading.** IBM i needs Java 11 or later, where Java 8 was enough: with Java 8 every check on IBM i fails with `Java version too old`, so install a newer Java and point `JAVA_HOME` to it ([IBM i driver](docs/ibmi-driver.md)). `requirements.txt` installs JPype 1.8.1 in place of 1.5.1, as `start.bat` and `start.sh` do at the next start; installed by hand, run `pip install -r requirements.txt`. On IBM i a column of binary data, as a CHAR FOR BIT DATA (CCSID 65535), now shows as `<binary>`, as with the other drivers: as a key field it makes the check fail, where its bytes read as text could make different rows one error, so turn it into text in the query.
+
+**Changed**
+- IBM i works on Python 3.14 too, with JPype 1.8.1
+- `scripts/check_ibmi.py` is removed: what it tried on IBM i went as expected, and the connection form tests a connection
+
+**Fixed**
+- On IBM i the memory grew at every connection, until ErrorEngine restarted: each connection opens in a thread of its own, which stayed attached to Java after it ended. JPype 1.8.1 detaches it
+- On IBM i the text of a CLOB, DBCLOB, NCLOB or XML is read: the value was the name of a JT400 object with its address in memory, as `com.ibm.as400.access.AS400JDBCClob@5dfcfece`, different at every check, so as a key field it notified the same error again at every check. A BLOB, a BINARY and a CHAR FOR BIT DATA are binary data, as with the other drivers, where they read as text in which different values could look the same
+
 ## 2.6.4
 
 **Check before upgrading.** The pages now send a Content-Security-Policy that allows only the files of ErrorEngine: a reverse proxy that adds scripts or styles to the pages, or a stricter policy of its own, breaks them.

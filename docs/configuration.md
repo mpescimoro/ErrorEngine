@@ -122,7 +122,7 @@ Graph takes the email without saying which addresses do not exist: those come ba
 | PostgreSQL | `psycopg[binary]` | 5432 | |
 | MySQL / MariaDB | `PyMySQL` | 3306 | |
 | SQL Server | `pymssql` | 1433 | |
-| IBM i (AS/400) | `JPype1` + JT400 | | Needs Java 8+ and `lib/jt400.jar`, see [IBM i driver](ibmi-driver.md). JT400 connects to the host servers of IBM i on their own ports. A `;` in the host, database or user is refused |
+| IBM i (AS/400) | `JPype1` + JT400 | | Needs Java 11+ and `lib/jt400.jar`, see [IBM i driver](ibmi-driver.md). JT400 connects to the host servers of IBM i on their own ports. A `;` in the host, database or user is refused |
 | AS/400 (DB2) | `ibm_db` | 446 | DRDA: needs a DB2 Connect license. A `;` in the host, database or user is refused, and a password containing one does not work: use **IBM i (AS/400)** |
 
 **Port** is the one used when the connection leaves it empty.

@@ -127,7 +127,7 @@ def test_bearer_token_from_the_form_is_sent(app):
 
 
 def test_the_timeout_without_flask_and_with_it(app):
-    # scripts/check_ibmi.py and the tests use the sources without the app: the default of config.py
+    # The tests use the sources without the app: there the timeout is the default of config.py
     import threading
     from data_sources import _default_http_timeout
     app.config['HTTP_TIMEOUT_SECONDS'] = 12
