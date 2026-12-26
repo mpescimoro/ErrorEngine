@@ -1,4 +1,4 @@
-<img src="static/img/logo.svg" align="right" width="60">
+<img src="errorengine/pages/static/img/logo.svg" align="right" width="60">
 
 # ErrorEngine
 
@@ -74,7 +74,7 @@ The start scripts run `serve.py`, the production server. Windows service, log fi
 
 ## Changelog & Roadmap
 
-See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md) for planned work.
+See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](docs/ROADMAP.md) for planned work.
 
 ---
 

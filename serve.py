@@ -69,9 +69,9 @@ _level = os.environ.get('LOG_LEVEL', 'INFO').strip().upper()
 logging.getLogger().setLevel(_level if _level in ('DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL') else 'INFO')
 
 from waitress import create_server
-from app import create_app
-from config import whole_number
-from utils import reached_from_other_computers
+from errorengine.app import create_app
+from errorengine.config import whole_number
+from errorengine.utils import reached_from_other_computers
 
 
 def readable_by_others(paths) -> list:
@@ -84,7 +84,7 @@ def readable_by_others(paths) -> list:
 def warn_about_permissions(app):
     """The files made before the umask above, or by someone else: the log says how to close them."""
     files = [os.path.join(BASE_DIR, '.env')]
-    from models import db
+    from errorengine.models import db
     with app.app_context():
         url = db.engine.url
         if url.get_backend_name() == 'sqlite' and url.database not in (None, '', ':memory:'):
@@ -145,7 +145,7 @@ def main():
     finally:
         # On a clean stop, let the queries still running finish (bounded by their
         # timeouts) and release their locks.
-        import scheduler
+        from errorengine import scheduler
         scheduler.shutdown(wait=True)
         logger.info('ErrorEngine stopped')
 

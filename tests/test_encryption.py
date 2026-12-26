@@ -14,12 +14,12 @@ from cryptography.fernet import Fernet
 from sqlalchemy import event, text
 from sqlalchemy.engine import Connection
 
-import config
-import data_sources
-from app import create_app
-from encryption import PREFIX, REBUILD_MARKER, UnreadableSecret, encrypt_saved_secrets, read_keys
-from models import db, DatabaseConnection, MonitoredQuery, NotificationChannel
-from notification_service import notification_service
+from errorengine import config
+from errorengine.sources import data_sources
+from errorengine.app import create_app
+from errorengine.encryption import PREFIX, REBUILD_MARKER, UnreadableSecret, encrypt_saved_secrets, read_keys
+from errorengine.models import db, DatabaseConnection, MonitoredQuery, NotificationChannel
+from errorengine.notifications.notification_service import notification_service
 
 SECRETS = ('db-password-1', 'api-token-2', 'header-secret-3', 'https://hooks.example.com/secret-4',
            'hook-header-5', '123456:telegram-token-6', 'https://teams.example.com/secret-7')
@@ -98,7 +98,7 @@ class TestKey:
     ])
     def test_without_a_valid_key_errorengine_does_not_start(self, monkeypatch, caplog, key, says):
         monkeypatch.setattr(config.TestingConfig, 'ENCRYPTION_KEY', key)
-        with caplog.at_level(logging.CRITICAL, logger='encryption'), pytest.raises(SystemExit):
+        with caplog.at_level(logging.CRITICAL, logger='errorengine.encryption'), pytest.raises(SystemExit):
             create_app('testing')
         assert says in caplog.text and 'Fernet.generate_key()' in caplog.text
         assert 'If the database holds passwords saved with a key, set that key' in caplog.text
@@ -147,7 +147,7 @@ class TestAtStart:
             written_back.exec_driver_sql('PRAGMA wal_checkpoint(TRUNCATE)')
         assert encrypted_with_the_old_one.encode() in Path(db.engine.url.database).read_bytes()
         use_keys(file_kept_as_is, f'{new}, {old}')
-        with caplog.at_level(logging.INFO, logger='encryption'):
+        with caplog.at_level(logging.INFO, logger='errorengine.encryption'):
             found = encrypt_saved_secrets()
         assert (found['unreadable'], found['rebuilt']) == ([], True) and found['older'] > 0
         assert 'the other keys can be removed' in caplog.text and 'Database file rebuilt' in caplog.text
@@ -180,7 +180,7 @@ class TestAtStart:
                 raise OSError('database or disk is full')
             return original(self, statement, *args, **kwargs)
 
-        with patch.object(Connection, 'exec_driver_sql', disk_full), caplog.at_level(logging.WARNING, 'encryption'):
+        with patch.object(Connection, 'exec_driver_sql', disk_full), caplog.at_level(logging.WARNING, 'errorengine.encryption'):
             found = encrypt_saved_secrets()
         assert (found['saved'], found['rebuilt']) == (True, False)
         assert 'may still hold passwords encrypted with the older key' in caplog.text
@@ -200,7 +200,7 @@ class TestAtStart:
         with db.engine.begin() as database:
             database.execute(text("CREATE TRIGGER refuse BEFORE UPDATE ON notification_channels "
                                   "BEGIN SELECT RAISE(ABORT, 'refused'); END"))
-        with caplog.at_level(logging.ERROR, logger='encryption'):
+        with caplog.at_level(logging.ERROR, logger='errorengine.encryption'):
             found = encrypt_saved_secrets()
         assert found['saved'] is False and 'left as it was' in caplog.text
         assert not os.path.exists(db.engine.url.database + REBUILD_MARKER)
@@ -222,7 +222,7 @@ class TestWrongKey:
 
     def test_the_start_says_where(self, saved, caplog):
         before = raw_database()
-        with caplog.at_level(logging.WARNING, logger='encryption'):
+        with caplog.at_level(logging.WARNING, logger='errorengine.encryption'):
             found = encrypt_saved_secrets()
         assert found['unreadable'] == ['the connection ERP', 'the query API', 'the channel Hook', 'the channel Bot',
                                        'the channel Teams']

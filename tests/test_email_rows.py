@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from models import EmailLog
+from errorengine.models import EmailLog
 from tests.helpers import make_query
 from tests import edges
 
@@ -21,7 +21,7 @@ def errors(count):
 
 def notify(query, rows, email_type='new_errors'):
     """Sends the notification without a mail server; returns (result, subject, HTML)."""
-    from email_service import email_service
+    from errorengine.notifications.email_service import email_service
     with patch.object(email_service, '_deliver', return_value={}) as deliver:
         result = email_service.send_error_notification(query, rows, ['ID', 'MSG'], query.get_recipients_list(),
                                                        email_type)
@@ -81,7 +81,7 @@ def test_by_default_a_hundred_rows_in_an_email_that_mail_programs_do_not_cut(app
 
 def sent_by_smtp(query, rows, email_type='new_errors'):
     """The email as the SMTP server gets it: (message, plain text, CSV attached or None, its file name)."""
-    from email_service import email_service
+    from errorengine.notifications.email_service import email_service
     with edges.smtp_ssl() as smtp_ssl:
         assert email_service.send_error_notification(query, rows, ['ID', 'MSG'], query.get_recipients_list(),
                                                      email_type)['success']
@@ -136,7 +136,7 @@ class TestAttachment:
             '1,500', '0,5', '-2,25', '12,345', '1500', '1.2.3', 'v1.5', '1e-07', 'Qty 1.5']
 
     def test_a_column_name_that_starts_like_a_formula_is_not_run(self):
-        from email_service import errors_csv
+        from errorengine.notifications.email_service import errors_csv
         data = errors_csv([{'=HYPERLINK("x")': 1}], ['=HYPERLINK("x")'], ',')
         assert data.decode('utf-8-sig').splitlines() == ['"\'=HYPERLINK(""x"")"', '1']
 
@@ -156,11 +156,11 @@ class TestAttachment:
     @pytest.mark.parametrize('query_name, file_name', [('Orders', 'Orders.csv'), ('Late > 2h', 'Late-2h.csv'),
                                                        ('Città/€', 'Citta.csv'), ('***', 'errors.csv')])
     def test_the_file_is_named_after_the_query(self, query_name, file_name):
-        from email_service import attachment_name
+        from errorengine.notifications.email_service import attachment_name
         assert attachment_name(query_name) == file_name
 
     def test_through_microsoft_365(self, app):
-        from email_service import email_service, graph_mailer
+        from errorengine.notifications.email_service import email_service, graph_mailer
         app.config.update(EMAIL_MAX_ROWS=3, M365_TENANT_ID='t', M365_CLIENT_ID='c', M365_CLIENT_SECRET='s')
         graph_mailer._token = None
         answers = iter([{'access_token': 'token', 'expires_in': 3600}, None])
@@ -193,7 +193,7 @@ class TestPlainText:
 
 
 def test_csv_separator_from_the_settings(monkeypatch, caplog):
-    from config import _csv_separator
+    from errorengine.config import _csv_separator
     for value, expected in (('', ','), (' ; ', ';'), (',', ',')):
         monkeypatch.setenv('CSV_SEPARATOR', value)
         assert _csv_separator() == expected

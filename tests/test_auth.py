@@ -4,10 +4,11 @@ Login tests (auth.py): protected pages and APIs, login/logout, token for scripts
 import re
 import pytest
 from datetime import timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from werkzeug.security import generate_password_hash
+
+from errorengine import STATIC
 
 
 # The API token of the tests: 32 characters at least, as the real ones
@@ -104,7 +105,7 @@ class TestLogin:
 
     def test_wrong_passwords_make_the_address_wait_without_holding_a_thread(self, client, auth_app, monkeypatch):
         import time
-        import auth
+        from errorengine import auth
         monkeypatch.setattr(auth, 'LOGIN_BLOCK_SECONDS', 0.3)
         start = time.monotonic()
         for _ in range(auth.LOGIN_ATTEMPTS):
@@ -130,7 +131,7 @@ class TestLogin:
                                                                                     caplog):
         import threading
         import time
-        import auth
+        from errorengine import auth
         # On a file: the pages read the database, and the in-memory one is no place for threads
         file_app.config.update(LOGIN)
         checked, real_check = [], auth.check_password_hash
@@ -155,7 +156,7 @@ class TestLogin:
         assert caplog.text.count('paused for') == 1
 
     def test_a_right_password_starts_the_count_again(self, client, auth_app):
-        import auth
+        from errorengine import auth
         for _ in range(auth.LOGIN_ATTEMPTS - 1):
             login(client, password='wrong')
         assert login(client).status_code == 302
@@ -165,7 +166,7 @@ class TestLogin:
 
     def test_after_a_quarter_of_an_hour_without_wrong_passwords_the_count_starts_again(self, client, auth_app,
                                                                                          monkeypatch):
-        import auth
+        from errorengine import auth
         clock = [1000.0]
         monkeypatch.setattr(auth, 'time', SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
         for _ in range(auth.LOGIN_ATTEMPTS):
@@ -189,7 +190,7 @@ class TestSessions:
 
     @pytest.fixture
     def clock(self, auth_app, monkeypatch):
-        import auth
+        from errorengine import auth
         now = [1_000_000.0]
         monkeypatch.setattr(auth, 'time', SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]))
         auth_app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=1)
@@ -223,7 +224,7 @@ class TestSessions:
         assert client.get_cookie('errorengine_background') is None
         clock[0] += 700
         assert client.get('/').status_code == 302
-        js = (Path(__file__).resolve().parent.parent / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         reload = js[js.index('    reload() {'):]
         assert "document.cookie = 'errorengine_background=1" in reload[:reload.index('location.reload()')]
 
@@ -243,8 +244,8 @@ class TestSessions:
         assert browser.get('/').status_code == 200
 
     def test_a_restart_ends_them(self, auth_app):
-        from app import create_app
-        from models import db
+        from errorengine.app import create_app
+        from errorengine.models import db
         browser = auth_app.test_client()
         login(browser)
         restarted = create_app('testing')
@@ -278,9 +279,9 @@ class TestTokenApi:
         assert client.get('/api/queries', headers=headers).status_code == 200
 
     def test_short_token_refused_and_named_at_startup(self, client, auth_app, monkeypatch, caplog):
-        import config
-        from app import create_app
-        from models import db
+        from errorengine import config
+        from errorengine.app import create_app
+        from errorengine.models import db
         auth_app.config['API_TOKEN'] = 'x' * 31
         assert client.get('/api/queries', headers={'Authorization': 'Bearer ' + 'x' * 31}).status_code == 401
         monkeypatch.setattr(config.TestingConfig, 'API_TOKEN', 'x' * 31)
@@ -323,7 +324,7 @@ class TestTokenApi:
 
     def test_the_token_tests_a_connection_as_saved_and_not_fields_it_sends(self, client, auth_app, tmp_path):
         # Otherwise, with the saved password, other users of the server, or whether a file exists on it
-        from models import db, DatabaseConnection
+        from errorengine.models import db, DatabaseConnection
         auth_app.config['API_TOKEN'] = TOKEN
         conn = DatabaseConnection(name='Lite', db_type='sqlite', database=':memory:')
         db.session.add(conn)

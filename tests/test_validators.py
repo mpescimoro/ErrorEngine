@@ -3,7 +3,7 @@ Validators: email addresses, routing rules, text from the forms.
 """
 import pytest
 
-from validators import validate_email, validate_email_list, validate_routing_rule, sanitize_string
+from errorengine.pages.validators import validate_email, validate_email_list, validate_routing_rule, sanitize_string
 
 
 @pytest.mark.parametrize('address, problem', [

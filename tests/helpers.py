@@ -1,8 +1,8 @@
 """
 Saved objects for the tests: queries with their channels and routing rules, channels.
 """
-from db_drivers.base import Row
-from models import db, MonitoredQuery, NotificationChannel, RoutingRule, RoutingCondition
+from errorengine.sources.db_drivers.base import Row
+from errorengine.models import db, MonitoredQuery, NotificationChannel, RoutingRule, RoutingCondition
 
 
 def make_query(name='Orders', channels=(), rules=(), **kwargs):

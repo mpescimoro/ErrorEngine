@@ -3,15 +3,14 @@ CSRF: the forms and the requests of the pages that change something carry a toke
 the server checks; scripts with the API token do not need it.
 """
 import re
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from werkzeug.security import generate_password_hash
 
-from models import db, MonitoredQuery, DatabaseConnection, NotificationChannel
+from errorengine import STATIC, TEMPLATES
+from errorengine.models import db, MonitoredQuery, DatabaseConnection, NotificationChannel
 
-TEMPLATES = Path(__file__).resolve().parent.parent / 'templates'
 UNSAFE = {'POST', 'PUT', 'DELETE', 'PATCH'}
 
 
@@ -109,7 +108,7 @@ def test_a_session_without_its_token_is_told_the_page_was_out_of_date(csrf_app, 
 def test_refusals_in_the_log_the_first_at_once_then_one_line_a_minute(csrf_app, client, sample_query,
                                                                         monkeypatch, caplog):
     """Anyone can send them: the log must not fill up, and whoever reads it sees at once what is going on."""
-    import auth
+    from errorengine import auth
     clock = [1000.0]
     monkeypatch.setattr(auth, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
     token = token_of(client.get('/queries'))
@@ -134,7 +133,7 @@ def test_refusals_in_the_log_the_first_at_once_then_one_line_a_minute(csrf_app, 
 
 
 def test_the_requests_of_app_js_carry_the_token():
-    js = (TEMPLATES.parent / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+    js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
     helper = js[js.index('const api = {'):js.index('// --- Toasts ---')]
     assert "'X-CSRF-Token': document.querySelector('meta[name=\"csrf-token\"]')?.content" in helper
 

@@ -8,10 +8,10 @@ from datetime import datetime, time, timedelta, timezone
 
 import pytest
 
-from models import MonitoredQuery
+from errorengine.models import MonitoredQuery
 from tests.helpers import make_query
 from tests import edges
-from utils import utc_to_local
+from errorengine.utils import utc_to_local
 
 
 def runs(app, query, start, end):
@@ -124,8 +124,8 @@ def test_the_next_run_after_the_last_slot_of_the_day(app, interval, last_slot):
 
 def test_dates_shown_in_local_time(app):
     # The text of every date on the pages and in the emails: one filter, format_local
-    from email_service import _email_env
-    from utils import format_local
+    from errorengine.notifications.email_service import _email_env
+    from errorengine.utils import format_local
     assert app.jinja_env.filters['localtime'] is format_local is _email_env.filters['localtime']
     app.config['TIMEZONE'] = 'Europe/Rome'
     winter, summer = datetime(2026, 1, 15, 9, 30), datetime(2026, 7, 15, 9, 30)

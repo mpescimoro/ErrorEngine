@@ -7,13 +7,13 @@ from datetime import timedelta
 
 import pytest
 
-from models import db, ErrorRecord, NotificationPause
-from monitor_service import monitor_service
-from notification_pause import paused_until, pause_notifications
-from scheduler import queries_with_due_retries
+from errorengine.models import db, ErrorRecord, NotificationPause
+from errorengine.monitor_service import monitor_service
+from errorengine.notifications.notification_pause import paused_until, pause_notifications
+from errorengine.scheduler import queries_with_due_retries
 from tests.helpers import make_query, read
 from tests import edges
-from utils import get_utc_now
+from errorengine.utils import get_utc_now
 
 OK = {'success': True, 'recipients': ['ops@example.com']}
 

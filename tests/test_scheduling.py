@@ -10,6 +10,7 @@ import pytest
 
 from tests.helpers import make_query
 
+from errorengine import STATIC
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -73,7 +74,7 @@ class TestTimeWindows:
         q = make_query(schedule_days='')
         html = client.get(f'/queries/{q.id}/edit').get_data(as_text=True)
         assert 'id="noDaysModal"' in html and 'js/pages/query_form.js' in html
-        page_js = (ROOT / 'static' / 'js' / 'pages' / 'query_form.js').read_text(encoding='utf-8')
+        page_js = (STATIC / 'js' / 'pages' / 'query_form.js').read_text(encoding='utf-8')
         assert 'scheduleCheck.noDays()' in page_js
         # An empty value saved earlier shows every day, so it is not taken for "no days"
         assert re.search(r'name="schedule_days" id="schedule_days"\s+value="1,2,3,4,5,6,7"', html)
@@ -149,7 +150,7 @@ def test_the_next_run_skips_the_days_off(app):
 
 def test_a_schedule_that_never_runs_says_so(app, caplog):
     query = make_query(name='Never', schedule_days='8')   # no day of the week, as only a hand-made row can hold
-    with caplog.at_level(logging.ERROR, logger='models'):
+    with caplog.at_level(logging.ERROR, logger='errorengine.models'):
         assert query.get_next_run_time(datetime(2026, 11, 30, 10, 0)) is None
     assert 'Query Never: no time to run it in the 8 days after 30/11/2026' in caplog.text
 
@@ -168,7 +169,7 @@ def test_the_pages_show_the_round_the_scheduler_runs_it_at(app, settings):
     round before a run showed that round as the next run, the first one too, and at the round of a run the
     query showed as due.
     """
-    from utils import local_to_utc, utc_to_local
+    from errorengine.utils import local_to_utc, utc_to_local
     app.config['TIMEZONE'] = 'Europe/Rome'
     query = make_query(name='Aligned', **settings)
     shown, runs = set(), 0

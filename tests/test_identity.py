@@ -15,10 +15,10 @@ from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import db, DatabaseConnection, ErrorRecord
+from errorengine.models import db, DatabaseConnection, ErrorRecord
 from tests.helpers import make_query, read
 from tests import edges
-from utils import get_utc_now
+from errorengine.utils import get_utc_now
 
 
 def h(data, keys=('ID', 'CODE')):
@@ -62,7 +62,7 @@ class TestColumnsWithTheSameName:
 
     def test_refused_by_jt400_too(self, monkeypatch):
         """The IBM i drivers save each statement as it runs: the check holds for them too."""
-        from db_drivers import ibmi
+        from errorengine.sources.db_drivers import ibmi
         monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
 
         class Columns:
@@ -107,7 +107,7 @@ class TestColumnsWithTheSameName:
 
     def test_refused_by_ibm_db_too(self):
         pytest.importorskip('ibm_db')
-        from db_drivers.as400 import AS400Driver
+        from errorengine.sources.db_drivers.as400 import AS400Driver
         with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
             ibm_db.num_fields.return_value = 2
@@ -117,7 +117,7 @@ class TestColumnsWithTheSameName:
                 AS400Driver().run('connection', 'SELECT 1 AS ID, 2 AS ID FROM SYSIBM.SYSDUMMY1')
 
     def test_the_check_says_so(self, app, tmp_path):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         path = tmp_path / 'source.db'
         with sqlite3.connect(path) as c:
             c.execute('CREATE TABLE a (ID INTEGER)')
@@ -148,13 +148,13 @@ class TestOneFormForEveryDriver:
         (time(10, 0), '10:00:00'), (b'\x00', '<binary>'), (memoryview(b'x'), '<binary>'),
         (float('nan'), 'nan'), (Decimal('NaN'), 'NaN'), (timedelta(days=1, hours=2), '1 day, 2:00:00')])
     def test_plain_values(self, value, plain):
-        from db_drivers.base import plain_value
+        from errorengine.sources.db_drivers.base import plain_value
         assert plain_value(value) == plain and type(plain_value(value)) is type(plain)
 
     def test_ibm_db_decimals_read_as_numbers(self):
         """ibm_db gives DECIMAL, NUMERIC and DECFLOAT as text; a CHAR that reads as a number stays text."""
         pytest.importorskip('ibm_db')
-        from db_drivers.as400 import AS400Driver
+        from errorengine.sources.db_drivers.as400 import AS400Driver
         types = {'AMOUNT': 'decimal', 'RATE': 'real', 'CODE': 'string', 'COMMA': 'decimal'}
         with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
@@ -167,7 +167,7 @@ class TestOneFormForEveryDriver:
         assert rows == [{'AMOUNT': 12, 'RATE': 1.5, 'CODE': '12.000', 'COMMA': '12,5'}]
 
     def test_jt400_timestamps_read_as_dates(self, monkeypatch):
-        from db_drivers import ibmi
+        from errorengine.sources.db_drivers import ibmi
         monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
 
         class JavaClass:
@@ -215,7 +215,7 @@ class TestOneFormForEveryDriver:
         JT400 gives a CLOB or an XML as an object, whose name and address were the value: a key field changed at
         every check. Their text is read; a BLOB and a CHAR FOR BIT DATA are binary data, as with the other drivers.
         """
-        from db_drivers import ibmi
+        from errorengine.sources.db_drivers import ibmi
         monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
         java_sql = ModuleType('java.sql')
         java_sql.Blob, java_sql.Clob, java_sql.SQLXML = (type(name, (), {}) for name in ('Blob', 'Clob', 'SQLXML'))
@@ -298,7 +298,7 @@ class TestBinaryKeyFields:
     """Binary data is not read: as a key field it would make every row one error."""
 
     def test_the_check_says_so(self, app, tmp_path):
-        from db_drivers.sqlite import SQLiteDriver
+        from errorengine.sources.db_drivers.sqlite import SQLiteDriver
         assert SQLiteDriver()._row(['A', 'B'], (b'\x01', 'x')).binary == ('A',)
         path = tmp_path / 'source.db'
         with sqlite3.connect(path) as c:
@@ -331,7 +331,7 @@ def sqlite_source(tmp_path, rows):
 
 
 def run_check(query):
-    from monitor_service import monitor_service
+    from errorengine.monitor_service import monitor_service
     with edges.emails(return_value={'success': True, 'recipients': ['ops@example.com']}) as send:
         return monitor_service.check_query(query, force=True), send
 
@@ -435,7 +435,7 @@ class TestOneActiveErrorPerIdentity:
         event.listen(Session, 'before_flush', the_other_check_saved_it_first)
         try:
             with edges.source(return_value=read(['ID'], [{'ID': '1'}])):
-                from monitor_service import monitor_service
+                from errorengine.monitor_service import monitor_service
                 result = monitor_service.check_query(query, force=True)
         finally:
             event.remove(Session, 'before_flush', the_other_check_saved_it_first)

@@ -25,15 +25,16 @@ import requests
 from flask import Flask
 from flask_apscheduler import APScheduler
 
-from app import CONTENT_SECURITY_POLICY
-from config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
-from models import db, MonitoredQuery, DatabaseConnection, NotificationChannel, QueryLog
-from utils import redact_secrets, RedactSecretsFilter
-from db_drivers import ALL_DRIVERS, write_keyword
-from db_drivers.reading import Reading
+from errorengine.app import CONTENT_SECURITY_POLICY
+from errorengine.config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
+from errorengine.models import db, MonitoredQuery, DatabaseConnection, NotificationChannel, QueryLog
+from errorengine.utils import redact_secrets, RedactSecretsFilter
+from errorengine.sources.db_drivers import ALL_DRIVERS, write_keyword
+from errorengine.sources.db_drivers.reading import Reading
 from tests.helpers import job_result, make_channel, make_query
 from tests import edges
 
+from errorengine import PACKAGE, STATIC, TEMPLATES
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -78,18 +79,18 @@ class TestConfirmationsAndXss:
         the scripts write (nor set as an attribute) or in what the types of channel declare; no data: images in the
         sheets. The email template is not a page.
         """
-        from channels import CHANNEL_TYPES
+        from errorengine.notifications.channels import CHANNEL_TYPES
         found = []
-        for path in sorted((ROOT / 'templates').rglob('*.html')):
+        for path in sorted(TEMPLATES.rglob('*.html')):
             if path.parent.name == 'email':
                 continue
             text = re.sub(r'\{%.*?%\}', ' ', path.read_text(encoding='utf-8'), flags=re.S)   # a macro's style=
             found += [f'{path.name}: {m}' for m in re.findall(r'\sstyle\s*=|<style\b', text, re.I)]
-        for path in sorted((ROOT / 'static' / 'js').rglob('*.js')):
+        for path in sorted((STATIC / 'js').rglob('*.js')):
             text = path.read_text(encoding='utf-8')
             found += [f'{path.name}: {m}' for m in re.findall(
                 r'\sstyle\s*=|<style\b|setAttribute\(\s*["\'`]style', text, re.I)]
-        for path in sorted((ROOT / 'static').rglob('*.css')):
+        for path in sorted(STATIC.rglob('*.css')):
             text = path.read_text(encoding='utf-8')
             found += [f'{path.name}: {m}' for m in re.findall(r'url\(\s*["\']?data:', text, re.I)]
         for kind in CHANNEL_TYPES.values():
@@ -106,7 +107,7 @@ class TestConfirmationsAndXss:
         Function, a timer given a string), which that policy refuses too. The email template is not a page.
         """
         found = []
-        for path in sorted((ROOT / 'templates').rglob('*.html')):
+        for path in sorted(TEMPLATES.rglob('*.html')):
             if path.parent.name == 'email':
                 continue
             text = path.read_text(encoding='utf-8')
@@ -115,7 +116,7 @@ class TestConfirmationsAndXss:
                     found.append(f'{path.name}: {tag}')
             found += [f'{path.name}: {m}' for m in re.findall(r'\son[a-z]+\s*=', text, re.I)]
             found += [f'{path.name}: javascript:' for _ in re.findall(r'javascript:', text, re.I)]
-        for path in sorted((ROOT / 'static' / 'js').rglob('*.js')):
+        for path in sorted((STATIC / 'js').rglob('*.js')):
             text = path.read_text(encoding='utf-8')
             found += [f'{path.name}: {m}' for m in re.findall(
                 r'\son[a-z]+=|["\'`]javascript:|\beval\(|\bnew Function\(|\bset(?:Timeout|Interval)\(\s*["\'`]', text, re.I)]
@@ -139,7 +140,7 @@ class TestConfirmationsAndXss:
             assert '<script>window.x=1</script>' not in html, url
 
     def test_app_js_asks_confirmation_for_data_confirm(self):
-        js = (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         assert "dataset.confirm" in js and "addEventListener('submit'" in js
 
     def test_channel_test_result_is_escaped(self, app, client):
@@ -147,7 +148,7 @@ class TestConfirmationsAndXss:
         db.session.add(channel)
         db.session.commit()
         assert 'js/pages/channel_form.js' in client.get(f'/channels/{channel.id}/edit').get_data(as_text=True)
-        js = (ROOT / 'static' / 'js' / 'pages' / 'channel_form.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'pages' / 'channel_form.js').read_text(encoding='utf-8')
         assert 'escapeHtml(res.message)' in js and 'escapeHtml(e.message)' in js
         assert "+ res.message +" not in js and "+ e.message +" not in js
 
@@ -156,7 +157,7 @@ class TestConfirmationsAndXss:
         node = shutil.which('node')
         if not node:
             pytest.skip('Node.js not installed')
-        js = (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         function = re.search(r'^function escapeHtml\(text\) \{.*?^\}', js, re.S | re.M).group(0)
         script = function + "\nprocess.stdout.write(escapeHtml(`<a title=\"x\">Tom's & co</a>`));"
         out = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=60)
@@ -306,7 +307,7 @@ class TestTestQuery:
 
     def test_mysql_reads_as_the_session_does(self):
         """sql_mode of the session: ANSI_QUOTES makes "..." a name, NO_BACKSLASH_ESCAPES the backslash a character."""
-        from db_drivers.mysql import MySQLDriver
+        from errorengine.sources.db_drivers.mysql import MySQLDriver
         connection = MagicMock()
         connection.cursor.return_value.fetchone.return_value = ('ANSI_QUOTES,NO_BACKSLASH_ESCAPES',)
         sql = "SELECT 'a\\' ; DELETE FROM t; -- '"
@@ -319,7 +320,7 @@ class TestTestQuery:
 
     def test_postgres_reads_as_the_session_does(self):
         """standard_conforming_strings off: the backslash escapes in '...' too, and what follows \\'' is code."""
-        from db_drivers.postgres import PostgresDriver
+        from errorengine.sources.db_drivers.postgres import PostgresDriver
         connection = MagicMock()
         connection.info.parameter_status.return_value = 'off'
         sql = "SELECT '\\''; COMMIT; DELETE FROM t; --'"
@@ -428,12 +429,12 @@ class TestTestQuery:
         assert client.post(url, json={'sql': sql}).get_json()['confirm'] == 'DELETE'
 
     def test_the_button_asks_when_the_server_says_so(self):
-        js = (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         test = js[js.index('async function testSqlQuery'):]
         test = test[:test.index('\n}\n')]
         # One check, on the server: the page no longer guesses from the first word
         assert 'result.confirm' in test and 'confirm_write: true' in test and 'sqlSafety.check' not in test
-        assert 'dangerousKeywords' not in (ROOT / 'templates' / 'query_form.html').read_text(encoding='utf-8')
+        assert 'dangerousKeywords' not in (TEMPLATES / 'query_form.html').read_text(encoding='utf-8')
 
 
 class TestSecrets:
@@ -464,7 +465,7 @@ class TestSecrets:
         db.session.commit()
         response = requests.Response()
         response.status_code, response.url = 401, 'https://api.example.com/items?apikey=TOPSECRET-123'
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         with edges.http_request(return_value=response), \
              edges.system_emails(return_value={'success': True}) as alert:
             monitor_service.check_query(query, force=True)
@@ -474,8 +475,8 @@ class TestSecrets:
         assert alert.called and 'TOPSECRET' not in json.dumps(alert.call_args.args, default=str)
 
     def test_telegram_error_does_not_show_the_token(self, app):
-        from channels import CHANNEL_TYPES
-        from channels.base import Message
+        from errorengine.notifications.channels import CHANNEL_TYPES
+        from errorengine.notifications.channels.base import Message
         error = requests.ConnectionError("HTTPSConnectionPool(host='api.telegram.org', port=443): "
                                          "Max retries exceeded with url: /bot123456:SECRETtokenSECRETtoken123/sendMessage")
         with edges.http_post(side_effect=error):
@@ -487,7 +488,7 @@ class TestSecrets:
                                               ('/api/webhook/allarme_unità', 'allarme')])
     def test_a_channel_error_does_not_show_its_address(self, app, monkeypatch, caplog, path, secret):
         """Not even where it does not look like a token (Zapier, Home Assistant), as saved or as sent."""
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
         monkeypatch.setenv('NO_PROXY', '127.0.0.1')
         with closing(socket.socket()) as closed:
             closed.bind(('127.0.0.1', 0))
@@ -575,7 +576,7 @@ class TestHeaders:
     def test_with_https_the_cookie_travels_only_over_https_and_hsts_is_left_to_the_proxy(self):
         """ERRORENGINE_HTTPS read from the environment, as at startup. HSTS would cover every port of the host
         name, and only the proxy knows what else runs there."""
-        check = ("from app import create_app\n"
+        check = ("from errorengine.app import create_app\n"
                  "page = create_app('testing').test_client().get('/login')\n"
                  "print('Secure' in page.headers['Set-Cookie'], 'Strict-Transport-Security' in page.headers,\n"
                  "      'id=\"httpsOnly\"' in page.get_data(as_text=True))")
@@ -590,7 +591,7 @@ class TestHeaders:
 
     def test_scripts_and_styles_keep_their_type_whatever_the_windows_registry_says(self):
         import mimetypes
-        from app import create_app
+        from errorengine.app import create_app
         # What some Windows registries say, and Python reads it from there
         mimetypes.add_type('text/plain', '.js')
         mimetypes.add_type('text/plain', '.css')
@@ -611,15 +612,15 @@ class TestStartup:
         assert 'app.py' not in content
 
     def test_a_time_zone_that_does_not_exist_is_named_at_startup(self, caplog, monkeypatch):
-        import config
-        from app import create_app
-        with caplog.at_level(logging.WARNING, logger='app'):
+        from errorengine import config
+        from errorengine.app import create_app
+        with caplog.at_level(logging.WARNING, logger='errorengine.app'):
             app = create_app('testing')
         with app.app_context():
             db.engine.dispose()
         assert 'is not a time zone' not in caplog.text
         monkeypatch.setattr(config.TestingConfig, 'TIMEZONE', 'Europe/Rom')
-        with caplog.at_level(logging.WARNING, logger='app'):
+        with caplog.at_level(logging.WARNING, logger='errorengine.app'):
             app = create_app('testing')
         with app.app_context():
             db.engine.dispose()
@@ -628,7 +629,7 @@ class TestStartup:
     def test_the_session_key_is_new_at_every_start(self):
         """Not read from .env: a SECRET_KEY there changes nothing."""
         def key():
-            return subprocess.run([sys.executable, '-c', 'import config; print(config.Config.SECRET_KEY)'],
+            return subprocess.run([sys.executable, '-c', 'from errorengine import config; print(config.Config.SECRET_KEY)'],
                                   cwd=ROOT, env=dict(os.environ, SECRET_KEY='k' * 64), capture_output=True,
                                   text=True, check=True).stdout.strip()
         first, second = key(), key()
@@ -636,7 +637,7 @@ class TestStartup:
         assert 'k' * 64 not in (first, second)
 
     def test_a_setting_with_a_wrong_value_is_named(self, monkeypatch, caplog):
-        from config import flag, whole_number
+        from errorengine.config import flag, whole_number
         for value, expected in (('', 4), (' 12 ', 12), ('0', 0)):
             monkeypatch.setenv('ERRORENGINE_THREADS', value)
             assert whole_number('ERRORENGINE_THREADS', 4) == expected
@@ -650,7 +651,7 @@ class TestStartup:
         # A wait of 0 seconds fails every call, a session of 0 hours ends at once
         for name, value in (('HTTP_TIMEOUT_SECONDS', '0'), ('ERRORENGINE_SESSION_HOURS', '0'),
                             ('DB_QUERY_TIMEOUT_SECONDS', '-1'), ('LOG_RETENTION_DAYS', '-5')):
-            result = subprocess.run([sys.executable, '-c', 'import config'], cwd=ROOT, capture_output=True,
+            result = subprocess.run([sys.executable, '-c', 'import errorengine.config'], cwd=ROOT, capture_output=True,
                                     text=True, env=dict(os.environ, **{name: value}))
             assert result.returncode == 1 and f'{name}={value} in .env is not a whole number from' in result.stderr
         for value, expected in (('', False), ('false', False), (' TRUE ', True)):
@@ -662,7 +663,7 @@ class TestStartup:
         assert 'ERRORENGINE_HTTPS=yes in .env is not true or false' in caplog.text
 
     def test_the_limits_of_a_setting_are_allowed(self, monkeypatch):
-        from config import whole_number
+        from errorengine.config import whole_number
         for value in ('1', '65535'):
             monkeypatch.setenv('ERRORENGINE_PORT', value)
             assert whole_number('ERRORENGINE_PORT', 5000, (1, 65535)) == int(value)
@@ -672,14 +673,14 @@ class TestStartup:
 
     def test_attempts_and_threads_are_at_least_one(self):
         # 0, or less, works as 1 and does not stop ErrorEngine
-        code = 'import config; print(config.Config.NOTIFY_ATTEMPTS, config.Config.SCHEDULER_MAX_WORKERS)'
+        code = 'from errorengine import config; print(config.Config.NOTIFY_ATTEMPTS, config.Config.SCHEDULER_MAX_WORKERS)'
         result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, text=True,
                                 env=dict(os.environ, NOTIFY_ATTEMPTS='0', SCHEDULER_MAX_WORKERS='-3'))
         assert result.stdout.split() == ['1', '1'], result.stderr
 
     def test_listening_beyond_this_computer_is_told_apart(self):
         # Without HTTPS, serve.py warns for the first four: the password would cross the network in clear
-        from utils import reached_from_other_computers
+        from errorengine.utils import reached_from_other_computers
         hosts = ('0.0.0.0', '::', '192.168.1.10', 'erp-monitor', '127.0.0.1', '::1', 'localhost', ' 127.0.0.2 ')
         assert [reached_from_other_computers(host) for host in hosts] == [True] * 4 + [False] * 4
 
@@ -770,7 +771,7 @@ class TestStartup:
         assert not any(l.startswith('gunicorn') for l in lines)
 
     def test_development_server_local_only_without_reloader(self):
-        tree = ast.parse((ROOT / 'app.py').read_text(encoding='utf-8'))
+        tree = ast.parse((PACKAGE / 'app.py').read_text(encoding='utf-8'))
         main = next(node for node in tree.body if isinstance(node, ast.If)
                     and ast.unparse(node.test) == "__name__ == '__main__'")
         run = next(node for node in ast.walk(main) if isinstance(node, ast.Call)

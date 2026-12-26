@@ -10,8 +10,8 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import text
 
-import migrations
-from models import db, ErrorRecord, SchemaMigration
+from errorengine import migrations
+from errorengine.models import db, ErrorRecord, SchemaMigration
 from tests.helpers import make_query
 
 
@@ -23,7 +23,7 @@ def add_error(query, error_hash, resolved=False, data=None):
     error = ErrorRecord(query_id=query.id, error_hash=error_hash)
     error.set_error_data(data or {'ID': 1})
     if resolved:
-        from utils import get_utc_now
+        from errorengine.utils import get_utc_now
         error.resolved_at = get_utc_now()
     db.session.add(error)
     db.session.commit()
@@ -39,7 +39,7 @@ def test_a_new_database_has_them_all(app):
 
 def file_database(tmp_path, monkeypatch):
     """The app at every create_app on the same SQLite file, as at each start of ErrorEngine."""
-    import config
+    from errorengine import config
     monkeypatch.setattr(config.TestingConfig, 'SQLALCHEMY_DATABASE_URI',
                         f"sqlite:///{(tmp_path / 'errorengine.db').as_posix()}")
 
@@ -52,7 +52,7 @@ def stop(app):
 
 def test_a_database_of_an_older_version_stops_errorengine(tmp_path, monkeypatch, caplog):
     """Tables without migrations 1 and 2: it has to go through 2.6.1 first, and nothing is changed."""
-    from app import create_app
+    from errorengine.app import create_app
     file_database(tmp_path, monkeypatch)
     stop(create_app('testing'))
     app = create_app('testing')
@@ -62,7 +62,7 @@ def test_a_database_of_an_older_version_stops_errorengine(tmp_path, monkeypatch,
             connection.execute(text('DROP TABLE schema_migrations'))
             connection.execute(text('ALTER TABLE error_records DROP COLUMN notified_to'))
     stop(app)
-    with caplog.at_level(logging.CRITICAL, logger='migrations'), pytest.raises(SystemExit):
+    with caplog.at_level(logging.CRITICAL, logger='errorengine.migrations'), pytest.raises(SystemExit):
         create_app('testing')
     assert 'The database is of an older version: update to 2.6.1 first' in caplog.text
     with sqlite3.connect(tmp_path / 'errorengine.db') as connection:

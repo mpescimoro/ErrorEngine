@@ -23,4 +23,5 @@ def test_modules_are_named_only_in_edges():
     assert not found, found
     # The check sees what it looks for: edges.py names them
     assert {target.split('.')[0] for _, target in targets_written_as_text(ROOT / 'tests' / 'edges.py')} >= {
-        'monitor_service', 'email_service', 'notification_service', 'routes', 'utils', 'smtplib', 'requests'}
+        'errorengine', 'smtplib', 'requests'}
+    assert MODULES >= {'errorengine', 'serve'}

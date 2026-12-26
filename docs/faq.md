@@ -100,7 +100,7 @@ Stop ErrorEngine and copy the database (with the `-wal` and `-shm` files if pres
 
 ### Can I export the errors?
 
-The active ones, through the API: `GET /api/errors`, see [API](api-reference.md). A notification email with more errors than `EMAIL_MAX_ROWS` attaches them all in a CSV file. Exporting the resolved ones is planned, see the [roadmap](../ROADMAP.md).
+The active ones, through the API: `GET /api/errors`, see [API](api-reference.md). A notification email with more errors than `EMAIL_MAX_ROWS` attaches them all in a CSV file. Exporting the resolved ones is planned, see the [roadmap](ROADMAP.md).
 
 ---
 

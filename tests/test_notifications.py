@@ -8,10 +8,10 @@ import pytest
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
-from channels import CHANNEL_TYPES
-from channels.base import Message, Sent
-from models import db, RoutingRule, ErrorRecord, NotificationChannel
-from utils import get_utc_now
+from errorengine.notifications.channels import CHANNEL_TYPES
+from errorengine.notifications.channels.base import Message, Sent
+from errorengine.models import db, RoutingRule, ErrorRecord, NotificationChannel
+from errorengine.utils import get_utc_now
 from tests.helpers import make_query, read
 from tests import edges
 
@@ -51,7 +51,7 @@ def make_old_error(query):
 
 def remind(query, errors=ERRORS):
     """The reminders of these errors, as records not saved with ids from 11: (emails, channel deliveries)."""
-    from monitor_service import monitor_service
+    from errorengine.monitor_service import monitor_service
     records = [ErrorRecord(id=error_id, query_id=query.id) for error_id in range(11, 11 + len(errors))]
     for record, error in zip(records, errors):
         record.set_error_data(error)
@@ -109,7 +109,7 @@ class TestRecordedRecipients:
 
     @edges.source()
     def test_each_error_has_its_recipients(self, mock_execute, app, send_email, send_channels):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(**ROUTING_HELPDESK)
         mock_execute.return_value = read(['ID', 'TEAM'], ERRORS)
 
@@ -127,7 +127,7 @@ class TestRecordedRecipients:
     @edges.source()
     def test_error_of_several_teams_in_configuration_order(self, mock_execute, app, send_email, send_channels):
         """An error that matches two rules: addresses in configuration order, the helpdesk last."""
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(routing_enabled=True, routing_default_recipients='helpdesk@x.it', rules=[
             ('anna@x.it, luca@x.it, helpdesk@x.it', [('USER', 'USER01')]),
             ('giulia@x.it, anna@x.it, helpdesk@x.it', [('USER', 'USER01')]),
@@ -141,7 +141,7 @@ class TestRecordedRecipients:
 
     @edges.source()
     def test_routing_off_all_recipients_in_configuration_order(self, mock_execute, app, send_email, send_channels):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(email_recipients='b@x.it, a@x.it, c@x.it')
         mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
@@ -152,7 +152,7 @@ class TestRecordedRecipients:
 
     @edges.source()
     def test_failed_email_recipient_not_recorded(self, mock_execute, app, send_channels):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(**ROUTING_HELPDESK)
         mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[1]])
 
@@ -168,7 +168,7 @@ class TestRecordedRecipients:
     @edges.source()
     def test_reminder_adds_the_new_recipients(self, mock_execute, app, send_email, send_channels):
         """If the rules change, whoever receives the reminder is added to the list."""
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(reminder_enabled=True, reminder_interval_minutes=60, reminder_max_count=3,
                            **ROUTING_HELPDESK)
         mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
@@ -189,7 +189,7 @@ class TestRecordedRecipients:
 
     @edges.source()
     def test_channel_only_no_address(self, mock_execute, app, channel, send_email, send_channels):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='')
         mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
@@ -234,7 +234,7 @@ class TestChannels:
     @edges.source()
     def test_no_delivery_errors_not_notified(self, mock_execute, app, channel, send_email):
         """If the channel fails, the error is not marked as notified."""
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='')
         mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
@@ -271,7 +271,7 @@ class TestChannels:
         assert json.loads(request.call_args.kwargs['data'])['errors'] == [{'AMOUNT': '12.50'}]
 
     def test_new_errors_reach_the_channels_with_their_ids(self, app, channel, send_email, send_channels):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='')
         with edges.source(return_value=read(['ID', 'TEAM'], ERRORS[:2])):
             monitor_service.check_query(query, force=True)
@@ -290,7 +290,7 @@ CHANNEL_CONFIGS = {
 
 def received_by(channel_type, query, errors=ERRORS[:2], **kwargs):
     """What the channel receives: the webhook JSON, the Telegram text, the Teams card or the Slack message."""
-    from notification_service import notification_service
+    from errorengine.notifications.notification_service import notification_service
     channel = NotificationChannel(name=channel_type, channel_type=channel_type,
                                   config=json.dumps(CHANNEL_CONFIGS[channel_type]))
     db.session.add(channel)
@@ -376,7 +376,7 @@ class TestChannelMessages:
         assert result.permanent and 'redirects to http://169.254.169.254/x' in result.message
 
     def test_slack_failing_query_alert(self, app):
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
         query = make_query()
         query.notification_channels.append(NotificationChannel(
             name='Slack', channel_type='slack', config=json.dumps(CHANNEL_CONFIGS['slack'])))
@@ -389,7 +389,7 @@ class TestChannelMessages:
         assert message['text'] == 'Failing' and message['blocks'][1]['text']['text'] == 'Last error: <x>'
 
     def test_teams_failing_query_alert_is_text(self, app):
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
         query = make_query()
         query.notification_channels.append(NotificationChannel(
             name='Teams', channel_type='teams', config=json.dumps(CHANNEL_CONFIGS['teams'])))
@@ -400,7 +400,7 @@ class TestChannelMessages:
         assert json.loads(post.call_args.kwargs['data'])['sections'][0]['markdown'] is False
 
     def test_webhook_failing_query_alert_in_utc(self, app):
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
         query = make_query()
         query.notification_channels.append(NotificationChannel(
             name='Hook', channel_type='webhook', config=json.dumps(CHANNEL_CONFIGS['webhook'])))
@@ -414,7 +414,7 @@ class TestChannelMessages:
 
     def test_no_links_to_errorengine(self, app):
         # With a single account, whoever receives the notifications usually cannot sign in
-        from email_service import email_service
+        from errorengine.notifications.email_service import email_service
         query = make_query()
         assert 'url' not in received_by('webhook', query)
         assert 'http' not in received_by('telegram', query)
@@ -424,7 +424,7 @@ class TestChannelMessages:
         assert 'href=' not in deliver.call_args.args[2]
 
     def test_reminders_reach_the_channels_as_reminders(self, app, channel, send_email, send_channels):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='', reminder_enabled=True,
                            reminder_interval_minutes=60, reminder_max_count=3)
         error = make_old_error(query)
@@ -476,7 +476,7 @@ class TestWhatEachTypeSends:
     @pytest.mark.parametrize('kind', ['webhook', 'telegram', 'teams', 'slack'])
     def test_new_errors_and_a_message_of_the_service(self, app, kind):
         from datetime import datetime, timezone
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
 
         class Clock(datetime):
             @classmethod
@@ -509,8 +509,8 @@ class TestChannelTypes:
     """Each type of channel declares what the pages and the encryption of its settings need."""
 
     def test_every_type_declares_itself(self):
-        from channels import REGISTRY
-        from channels.base import ChannelType, Field, Guide
+        from errorengine.notifications.channels import REGISTRY
+        from errorengine.notifications.channels.base import ChannelType, Field, Guide
         assert list(CHANNEL_TYPES) == list(REGISTRY)
         for key, kind in CHANNEL_TYPES.items():
             assert kind.name == key and kind.label and kind.short_name and kind.icon and kind.color and kind.tint
@@ -519,8 +519,8 @@ class TestChannelTypes:
             assert kind.send is not ChannelType.send and kind.read_form.__func__ is not ChannelType.read_form.__func__
 
     def test_the_settings_not_declared_secret_are_the_only_ones_in_clear(self, app):
-        from encryption import PREFIX
-        from models import CHANNEL_CLEAR
+        from errorengine.encryption import PREFIX
+        from errorengine.models import CHANNEL_CLEAR
         assert CHANNEL_CLEAR == ('method', 'chat_id')
         channel = NotificationChannel(name='Bot', channel_type='telegram')
         channel.set_config({'bot_token': '1:secret', 'chat_id': '-100'})
@@ -529,7 +529,7 @@ class TestChannelTypes:
 
     def test_a_setting_secret_in_one_type_is_secret_in_all(self):
         """The settings in clear are one list for all the types: a url in clear for a new type would be for webhooks."""
-        from channels import CLEAR_SETTINGS
+        from errorengine.notifications.channels import CLEAR_SETTINGS
         secret = {field.name for kind in CHANNEL_TYPES.values() for field in kind.fields if field.secret}
         assert secret & set(CLEAR_SETTINGS) == set()
 
@@ -540,7 +540,7 @@ class TestEmailFromTheScheduler:
     def test_email_created_outside_a_request(self, app):
         """Template context processors (e.g. the signed-in user) must not block emails."""
         from flask import has_request_context
-        from email_service import email_service
+        from errorengine.notifications.email_service import email_service
         query = make_query(email_recipients='a@x.it, b@x.it')
         assert not has_request_context()
 
@@ -559,7 +559,7 @@ class TestReminders:
 
     def test_a_reminder_that_reaches_nobody_is_not_counted(self, app):
         """It goes out at the next check."""
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(email_recipients='ops@x.it', reminder_enabled=True,
                            reminder_interval_minutes=60, reminder_max_count=3)
         error = make_old_error(query)
@@ -569,7 +569,7 @@ class TestReminders:
 
     def test_channel_only_reminder_updates_the_counters(self, app, channel, send_email, send_channels):
         """Without updating the counters the reminder would go out at every check."""
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='', reminder_enabled=True,
                            reminder_interval_minutes=60, reminder_max_count=3)
         error = make_old_error(query)
@@ -584,7 +584,7 @@ class TestReminders:
 
     @edges.source()
     def test_reminders_counted_in_the_log(self, mock_execute, app, channel, send_email, send_channels):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(channels=[channel], email_recipients='a@x.it', reminder_enabled=True,
                            reminder_interval_minutes=60, reminder_max_count=3)
         make_old_error(query)
@@ -596,7 +596,7 @@ class TestReminders:
         assert result['emails_sent'] == 1
 
     def test_a_refused_recipient_is_not_counted_as_reminded(self, app):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(email_recipients='ops@x.it, bad@x.it', reminder_enabled=True,
                            reminder_interval_minutes=60, reminder_max_count=3)
         error = make_old_error(query)
@@ -620,7 +620,7 @@ class TestMessageLimits:
         assert values['Error 1'] == f"ID: {'c' * 56}" and values['Error 2'] == f"ID: {'d' * 53}..."
 
     def test_slack_title_is_cut_at_150(self, app):
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
         query = make_query()
         query.notification_channels.append(NotificationChannel(
             name='Slack', channel_type='slack', config=json.dumps(CHANNEL_CONFIGS['slack'])))
@@ -633,7 +633,7 @@ class TestMessageLimits:
         assert header == 'T' * 149 + 'x'
 
     def test_the_sending_counts_the_channels_reached(self, app):
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
         good, also_good, down = (NotificationChannel(name=name, channel_type='webhook',
                                                      config=json.dumps({'url': f'https://example.invalid/{name}'}))
                                  for name in ('good', 'also-good', 'down'))
@@ -646,7 +646,7 @@ class TestMessageLimits:
             ('good', True), ('also-good', True), ('down', False)]
 
     def test_a_service_message_to_a_webhook_uses_its_method_address_and_headers(self, app):
-        from notification_service import notification_service
+        from errorengine.notifications.notification_service import notification_service
         config = {'url': 'https://example.invalid/alerts', 'method': 'put', 'headers': {'X-Team': 'ops'}}
         query = make_query(channels=[NotificationChannel(name='Hook', channel_type='webhook',
                                                          config=json.dumps(config))])

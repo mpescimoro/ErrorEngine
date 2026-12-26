@@ -5,11 +5,11 @@ Resolved after: an error the query no longer returns is resolved after that many
 import re
 from datetime import timedelta
 
-from models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
-from monitor_service import monitor_service
+from errorengine.models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
+from errorengine.monitor_service import monitor_service
 from tests.helpers import make_query, read
 from tests import edges
-from utils import get_utc_now
+from errorengine.utils import get_utc_now
 
 ROWS = [{'ID': str(i)} for i in range(5)]
 

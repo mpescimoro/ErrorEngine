@@ -5,8 +5,8 @@ import itertools
 
 import pytest
 
-from models import NotificationChannel, RoutingCondition, db
-from routing_service import (OPERATORS, apply_routing_rules, channels_for, evaluate_condition, get_field_value,
+from errorengine.models import NotificationChannel, RoutingCondition, db
+from errorengine.notifications.routing_service import (OPERATORS, apply_routing_rules, channels_for, evaluate_condition, get_field_value,
                              get_operators_list, get_routing_summary, route_each)
 from tests.helpers import make_query
 

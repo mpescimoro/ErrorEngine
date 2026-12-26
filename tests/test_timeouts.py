@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
-from models import db, MonitoredQuery, DatabaseConnection
-from utils import get_utc_now
+from errorengine.models import db, MonitoredQuery, DatabaseConnection
+from errorengine.utils import get_utc_now
 from tests import helpers
 from tests import edges
 
@@ -26,7 +26,7 @@ class TestTimeouts:
 
     def test_postgres(self):
         pytest.importorskip('psycopg')
-        from db_drivers.postgres import PostgresDriver
+        from errorengine.sources.db_drivers.postgres import PostgresDriver
         driver = PostgresDriver(connect_timeout=15, query_timeout=300)
         with patch('psycopg.connect') as connect:
             driver.connect('h', 5432, 'db', 'u', 'p')
@@ -42,7 +42,7 @@ class TestTimeouts:
 
     def test_mysql_also_bounds_the_server_greeting(self):
         pytest.importorskip('pymysql')
-        from db_drivers.mysql import MySQLDriver
+        from errorengine.sources.db_drivers.mysql import MySQLDriver
         with patch('pymysql.connect') as connect:
             MySQLDriver(connect_timeout=15, query_timeout=300).connect('h', 3306, 'db', 'u', 'p')
         assert connect.call_args.kwargs['connect_timeout'] == 15
@@ -50,7 +50,7 @@ class TestTimeouts:
 
     def test_sqlserver(self):
         pytest.importorskip('pymssql')
-        from db_drivers.sqlserver import SQLServerDriver
+        from errorengine.sources.db_drivers.sqlserver import SQLServerDriver
         with patch('pymssql.connect') as connect:
             SQLServerDriver(connect_timeout=15, query_timeout=300).connect('h', 1433, 'db', 'u', 'p')
         assert connect.call_args.kwargs['login_timeout'] == 15
@@ -58,14 +58,14 @@ class TestTimeouts:
 
     def test_oracle(self):
         pytest.importorskip('oracledb')
-        from db_drivers.oracle import OracleDriver
+        from errorengine.sources.db_drivers.oracle import OracleDriver
         with patch('oracledb.connect') as connect:
             connection = OracleDriver(connect_timeout=15, query_timeout=300).connect('h', 1521, 'SVC', 'u', 'p')
         assert connect.call_args.kwargs['tcp_connect_timeout'] == 15.0
         assert connection.call_timeout == 300000
 
     def test_sqlite_stops_the_long_query(self):
-        from db_drivers.sqlite import SQLiteDriver
+        from errorengine.sources.db_drivers.sqlite import SQLiteDriver
         driver = SQLiteDriver(connect_timeout=5, query_timeout=1)
         endless = ('WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) '
                    'SELECT COUNT(*) FROM n')
@@ -88,13 +88,13 @@ class TestTimeouts:
         db.session.flush()
         query = make_query(email_recipients='ops@x.it', db_connection_id=connection.id,
                            sql_query='SELECT ID, MSG FROM errs')
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         with edges.emails(return_value=OK):
             result = monitor_service.check_query(query, force=True)
         assert result['status'] == 'success' and result['new_errors'] == 1
 
     def test_connection_without_answer_abandoned(self):
-        from db_drivers import base
+        from errorengine.sources.db_drivers import base
         closed = []
 
         class SlowDriver(base.DatabaseDriver):
@@ -122,7 +122,7 @@ class TestTimeouts:
         assert (driver.connect_timeout, driver.query_timeout) == (7, 42)
 
     def test_smtp_with_timeout(self, app):
-        from email_service import email_service
+        from errorengine.notifications.email_service import email_service
         app.config['MAIL_TIMEOUT_SECONDS'] = 12
         with edges.smtp_ssl() as smtp_ssl, edges.smtp() as smtp:
             email_service.test_email('ops@x.it')
@@ -131,7 +131,7 @@ class TestTimeouts:
         assert constructor.return_value.quit.called
 
     def test_http_uses_the_configured_timeout(self, app):
-        from data_sources import HttpSource
+        from errorengine.sources.data_sources import HttpSource
         app.config['HTTP_TIMEOUT_SECONDS'] = 9
         with edges.http_request() as request:
             request.return_value.json.return_value = []
@@ -203,7 +203,7 @@ class TestIsolatedScheduler:
             assert health.status_code == 200 and health.get_json()['status'] == 'busy'
             checks = health.get_json()['checks']
             assert (checks['scheduler'], checks['queries_running'], checks['queries_waiting']) == ('busy', 1, 1)
-            with caplog.at_level(logging.WARNING, logger='scheduler'):
+            with caplog.at_level(logging.WARNING, logger='errorengine.scheduler'):
                 scheduler_pool.dispatch_due_queries(file_app)
                 scheduler_pool.dispatch_due_queries(file_app)
             busy_lines = [r.getMessage() for r in caplog.records if 'threads busy' in r.getMessage()]
@@ -218,10 +218,10 @@ class TestLocksAtStartup:
     """A lock still there when ErrorEngine starts was left by a check cut short: nothing runs yet."""
 
     def test_released(self, app, caplog):
-        import scheduler
+        from errorengine import scheduler
         stuck = make_query(name='Stuck', locked_at=get_utc_now())
         make_query(name='Free')
-        with caplog.at_level(logging.WARNING, logger='scheduler'):
+        with caplog.at_level(logging.WARNING, logger='errorengine.scheduler'):
             assert scheduler.release_locks(app) == 1
         db.session.expire_all()
         assert db.session.get(MonitoredQuery, stuck.id).locked_at is None

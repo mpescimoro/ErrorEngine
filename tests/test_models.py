@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import pytest
 
-from models import MonitoredQuery, ErrorRecord
-from utils import get_utc_now
+from errorengine.models import MonitoredQuery, ErrorRecord
+from errorengine.utils import get_utc_now
 
 
 def test_the_data_of_an_error_come_back_as_saved():

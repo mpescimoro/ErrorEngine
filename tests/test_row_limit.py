@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
+from errorengine.models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
 from tests import helpers
 from tests.helpers import job_result
 from tests import edges
@@ -54,8 +54,8 @@ class Rows:
 class TestDrivers:
 
     def test_sqlite_reads_up_to_the_limit(self, tmp_path):
-        from db_drivers import TooManyRows
-        from db_drivers.sqlite import SQLiteDriver
+        from errorengine.sources.db_drivers import TooManyRows
+        from errorengine.sources.db_drivers.sqlite import SQLiteDriver
         path = str(source(tmp_path, 30))
         for limit in (30, None):   # exactly the limit is allowed; None: no limit
             driver = SQLiteDriver(max_rows=limit)
@@ -68,7 +68,7 @@ class TestDrivers:
 
     @pytest.mark.parametrize('db_type', ['postgres', 'mysql', 'sqlserver', 'oracle'])
     def test_database_drivers_stop_past_the_limit(self, db_type):
-        from db_drivers import DRIVERS, TooManyRows
+        from errorengine.sources.db_drivers import DRIVERS, TooManyRows
         if db_type not in DRIVERS:
             pytest.skip(f'{db_type} driver not installed')
         connection = MagicMock()
@@ -82,7 +82,7 @@ class TestDrivers:
         assert len(DRIVERS[db_type]().execute_query(connection, 'SELECT ID FROM T')[1]) == 1000
 
     def test_ibm_i_stops_past_the_limit(self, monkeypatch):
-        from db_drivers import ibmi, TooManyRows
+        from errorengine.sources.db_drivers import ibmi, TooManyRows
         monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
         value = MagicMock()
         value.getClass.return_value.getName.return_value = 'java.lang.Integer'
@@ -106,8 +106,8 @@ class TestDrivers:
 
     def test_as400_stops_past_the_limit(self):
         pytest.importorskip('ibm_db')
-        from db_drivers import TooManyRows
-        from db_drivers.as400 import AS400Driver
+        from errorengine.sources.db_drivers import TooManyRows
+        from errorengine.sources.db_drivers.as400 import AS400Driver
         with edges.ibm_db() as ibm_db:
             ibm_db.num_fields.return_value = 1
             ibm_db.field_name.return_value = 'ID'
@@ -122,7 +122,7 @@ class TestDrivers:
 class TestChecks:
 
     def test_past_the_limit_the_check_fails_and_changes_nothing(self, app, tmp_path):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         app.config['MAX_ROWS'] = 20
         path = source(tmp_path, 5)
         connection = DatabaseConnection(name='Source', db_type='sqlite', database=str(path), is_active=True)
@@ -154,7 +154,7 @@ class TestChecks:
         assert data['valid'] is False and 'more than 20 rows' in data['error']
 
     def test_http_source_past_the_limit(self, app):
-        from data_sources import test_query_source
+        from errorengine.sources.data_sources import test_query_source
         app.config['MAX_ROWS'] = 20
         query = MonitoredQuery(name='Problems', source_type='http', key_fields='id')
         query.set_source_config({'url': 'https://api.example.com/problems'})

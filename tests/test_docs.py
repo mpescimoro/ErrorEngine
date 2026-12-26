@@ -6,8 +6,9 @@ import ast
 import re
 from pathlib import Path
 
-from version import __version__
+from errorengine.version import __version__
 
+from errorengine import PACKAGE, STATIC, TEMPLATES
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = sorted((ROOT / 'docs').glob('*.md'))
 CONFIGURATION = (ROOT / 'docs' / 'configuration.md').read_text(encoding='utf-8')
@@ -47,7 +48,7 @@ def test_the_driver_table_matches_what_the_drivers_declare():
     Name, what pip installs (as requirements.txt), port, and the ; refused where the driver joins the fields; and a
     point for each driver on what stands below the check.
     """
-    from db_drivers import ALL_DRIVERS
+    from errorengine.sources.db_drivers import ALL_DRIVERS
     requirements = (ROOT / 'requirements.txt').read_text(encoding='utf-8')
     table = CONFIGURATION.split('| Database | Library | Port | Notes |\n', 1)[1].split('\n\n', 1)[0]
     rows = {cells[0]: cells[1:] for cells in
@@ -65,7 +66,7 @@ def test_the_driver_table_matches_what_the_drivers_declare():
 
 
 def test_links_point_to_existing_files_and_headings():
-    for page in [ROOT / 'README.md', ROOT / 'CONTRIBUTING.md'] + DOCS:
+    for page in [ROOT / 'README.md', ROOT / '.github' / 'CONTRIBUTING.md'] + DOCS:
         text = page.read_text(encoding='utf-8')
         for target in re.findall(r'\]\(([^)\s]+)\)', text):
             if target.startswith(('http://', 'https://', 'mailto:')):
@@ -92,7 +93,7 @@ def test_api_reference_lists_existing_endpoints(app):
 
 
 def test_the_api_reference_lists_what_the_token_can_change(app):
-    from auth import TOKEN_ACTIONS
+    from errorengine.auth import TOKEN_ACTIONS
     reference = (ROOT / 'docs' / 'api-reference.md').read_text(encoding='utf-8')
     documented = set(re.findall(r'^\| (POST|PUT|DELETE) \| `([^`?]+)', reference, re.M))
     actions = {(method, re.sub(r'<(?:\w+:)?\w+>', '{id}', rule.rule)) for rule in app.url_map.iter_rules()
@@ -101,7 +102,7 @@ def test_the_api_reference_lists_what_the_token_can_change(app):
 
 
 def test_routing_operators_match_the_code():
-    from routing_service import OPERATORS
+    from errorengine.notifications.routing_service import OPERATORS
     doc = (ROOT / 'docs' / 'routing-rules.md').read_text(encoding='utf-8')
     documented = re.findall(r'^\| `(\w+)` \|', doc, re.M)
     assert sorted(documented) == sorted(OPERATORS)
@@ -110,7 +111,7 @@ def test_routing_operators_match_the_code():
 
 
 def test_email_template_variables_match_the_code():
-    tree = ast.parse((ROOT / 'email_service.py').read_text(encoding='utf-8'))
+    tree = ast.parse((PACKAGE / 'notifications' / 'email_service.py').read_text(encoding='utf-8'))
     context = next(node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == 'context' for t in node.targets)
                    and isinstance(node.value, ast.Call) and getattr(node.value.func, 'id', '') == 'dict')
@@ -131,13 +132,14 @@ def test_python_versions_match_the_ci():
 
 def test_docs_use_the_interface_labels():
     """Buttons and menus named in the docs exist in the templates."""
-    templates = ' '.join(p.read_text(encoding='utf-8') for p in (ROOT / 'templates').glob('*.html'))
-    templates += (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+    templates = ' '.join(p.read_text(encoding='utf-8') for p in TEMPLATES.glob('*.html'))
+    templates += (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
     # The types of database, as the connection form shows them, and the fields and guides of the types of channel
-    from db_drivers import ALL_DRIVERS
+    from errorengine.sources.db_drivers import ALL_DRIVERS
     templates += ' '.join(driver.label for driver in ALL_DRIVERS.values())
-    templates += ' '.join(path.read_text(encoding='utf-8') for path in (ROOT / 'channels').glob('*.py'))
-    for page in [ROOT / 'README.md'] + DOCS:
+    templates += ' '.join(path.read_text(encoding='utf-8') for path in (PACKAGE / 'notifications' / 'channels').glob('*.py'))
+    # The ROADMAP names what is not there yet
+    for page in [ROOT / 'README.md'] + [doc for doc in DOCS if doc.name != 'ROADMAP.md']:
         for label in re.findall(r'\*\*([A-Z][A-Za-z ]+?)\*\*', page.read_text(encoding='utf-8')):
             if label in ('Required', 'Log', 'Network access', 'External monitoring', 'Backup',
                          'Requirements', 'Windows', 'Linux', 'Databases and APIs', 'Notifications',

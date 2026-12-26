@@ -9,10 +9,10 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import event
 
-from models import db, ErrorRecord
+from errorengine.models import db, ErrorRecord
 from tests.helpers import make_query
 from tests import edges
-from utils import get_utc_now, local_to_utc
+from errorengine.utils import get_utc_now, local_to_utc
 
 COUNT = {'n': 0}
 

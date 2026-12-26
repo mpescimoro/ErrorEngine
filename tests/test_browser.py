@@ -14,10 +14,10 @@ from datetime import timedelta
 import pytest
 from werkzeug.security import generate_password_hash
 
-from app import CONTENT_SECURITY_POLICY
-from models import (db, DatabaseConnection, EmailLog, ErrorRecord, MonitoredQuery, NotificationChannel,
+from errorengine.app import CONTENT_SECURITY_POLICY
+from errorengine.models import (db, DatabaseConnection, EmailLog, ErrorRecord, MonitoredQuery, NotificationChannel,
                     NotificationPause, QueryLog, RoutingCondition, RoutingRule)
-from utils import get_utc_now
+from errorengine.utils import get_utc_now
 
 REQUIRED = os.environ.get('TEST_BROWSER') == 'required'
 if REQUIRED:
@@ -34,9 +34,9 @@ PAGES = ['/', '/queries', '/queries/new', '/queries/1', '/queries/1/edit', '/que
 @pytest.fixture(scope='module')
 def server(tmp_path_factory):
     """ErrorEngine on a database file with a little of everything, served on a free port."""
-    import config
+    from errorengine import config
     from werkzeug.serving import make_server
-    from app import create_app
+    from errorengine.app import create_app
     folder = tmp_path_factory.mktemp('browser')
     source = folder / 'source.db'
     connection = sqlite3.connect(source)

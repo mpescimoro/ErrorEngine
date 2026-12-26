@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from models import db, DatabaseConnection
+from errorengine.models import db, DatabaseConnection
 from tests.helpers import job_result
 from tests import edges
 
@@ -86,7 +86,7 @@ class TestDeclarations:
     """The connection form shows the fields each driver declares, with their names."""
 
     def test_the_form(self, app, client):
-        from db_drivers import DRIVERS
+        from errorengine.sources.db_drivers import DRIVERS
         html = client.get('/connections/new').get_data(as_text=True)
         for db_type, driver in DRIVERS.items():
             option = re.search(rf'<option value="{db_type}"[^>]*>', html).group()
@@ -148,7 +148,7 @@ class TestWrites:
 
     @pytest.mark.parametrize('db_type', ['sqlite', 'postgres', 'mysql', 'sqlserver', 'oracle'])
     def test_committed_only_where_allowed_and_a_statement_without_rows_is_not_an_error(self, db_type):
-        from db_drivers import DRIVERS
+        from errorengine.sources.db_drivers import DRIVERS
         if db_type not in DRIVERS:
             pytest.skip(f'{db_type} driver not installed')
         connection = Transaction()
@@ -158,7 +158,7 @@ class TestWrites:
 
     def test_postgres_asks_the_database_to_refuse_changes(self):
         """Where writes are not allowed, BEGIN READ ONLY before the statement: refused also what the text hides."""
-        from db_drivers import DRIVERS
+        from errorengine.sources.db_drivers import DRIVERS
         if 'postgres' not in DRIVERS:
             pytest.skip('postgres driver not installed')
         events, reader, writer = [], Transaction(), Transaction()
@@ -175,7 +175,7 @@ class TestWrites:
         psycopg = pytest.importorskip('psycopg')
         from datetime import date, datetime, time, timezone
         from psycopg.adapt import AdaptersMap, Transformer
-        from db_drivers.postgres import _values_as_psycopg2
+        from errorengine.sources.db_drivers.postgres import _values_as_psycopg2
         adapters = AdaptersMap(psycopg.adapters)
         _values_as_psycopg2(adapters)
 
@@ -198,7 +198,7 @@ class TestWrites:
         """
         import sqlite3
         from contextlib import closing
-        from db_drivers.sqlite import SQLiteDriver
+        from errorengine.sources.db_drivers.sqlite import SQLiteDriver
         path = tmp_path / 'source.db'
         with closing(sqlite3.connect(path)) as c, c:
             c.execute('CREATE TABLE t (id INTEGER)')
@@ -217,7 +217,7 @@ class TestWrites:
         assert not (tmp_path / 'other.db').exists()
 
     def test_ibm_i_jt400_keeps_autocommit_and_reads_nothing_after_an_insert(self, monkeypatch):
-        from db_drivers import ibmi
+        from errorengine.sources.db_drivers import ibmi
         monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
 
         class Statement:
@@ -240,7 +240,7 @@ class TestWrites:
 
     def test_ibm_i_ibm_db_keeps_autocommit_and_reads_nothing_after_an_insert(self):
         pytest.importorskip('ibm_db')
-        from db_drivers.as400 import AS400Driver
+        from errorengine.sources.db_drivers.as400 import AS400Driver
         with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
             ibm_db.num_fields.return_value = 0
@@ -255,7 +255,7 @@ class TestWrites:
 @pytest.fixture
 def jt400(monkeypatch):
     """IBM i without Java: the URLs JT400 is asked to connect to."""
-    from db_drivers import ibmi
+    from errorengine.sources.db_drivers import ibmi
     urls = []
     java_sql = types.ModuleType('java.sql')
     java_sql.DriverManager = types.SimpleNamespace(getConnection=lambda url, user, password: urls.append(url))
@@ -271,14 +271,14 @@ class TestFieldsOfAS400AndIBMi:
 
     @pytest.mark.parametrize('field', ['host', 'database', 'username'])
     def test_a_semicolon_is_refused_before_connecting(self, jt400, field):
-        from db_drivers.ibmi import IBMiDriver
+        from errorengine.sources.db_drivers.ibmi import IBMiDriver
         fields = {'host': 'erp.local', 'port': 446, 'database': 'LIB', 'username': 'USER', 'password': 'pass;word'}
         fields[field] += ';HOSTNAME=elsewhere'
         says = f"{'Username' if field == 'username' else field.capitalize()}: the character ; is not allowed"
         assert IBMiDriver().test_connection(**fields) == {'status': 'error', 'message': says}
         assert jt400 == []
         if importlib.util.find_spec('ibm_db'):
-            from db_drivers.as400 import AS400Driver
+            from errorengine.sources.db_drivers.as400 import AS400Driver
             with edges.ibm_db() as ibm_db:
                 assert AS400Driver().test_connection(**fields)['message'] == says
                 ibm_db.connect.assert_not_called()
@@ -295,7 +295,7 @@ class TestFieldsOfAS400AndIBMi:
 
     def test_jt400_reads_only_where_writes_are_not_allowed(self, jt400):
         """Its properties after the fields, read only last: where a property comes twice, the last one counts."""
-        from db_drivers.ibmi import IBMiDriver
+        from errorengine.sources.db_drivers.ibmi import IBMiDriver
         for writes in (False, True):
             IBMiDriver(connect_timeout=15, query_timeout=30, writes=writes).connect('erp.local', None, 'LIB', 'USER',
                                                                                    'pw')
@@ -307,7 +307,7 @@ class TestFieldsOfAS400AndIBMi:
 @pytest.mark.parametrize('db_type', ['sqlite', 'oracle', 'postgres', 'mysql', 'sqlserver', 'as400', 'ibmi'])
 def test_a_connection_that_fails_says_why_without_its_secrets(monkeypatch, db_type):
     """Every driver, AS/400 and IBM i too: the error of the test of a connection goes through the same redaction."""
-    from db_drivers import ALL_DRIVERS
+    from errorengine.sources.db_drivers import ALL_DRIVERS
     driver = ALL_DRIVERS[db_type]()
 
     def refused(*args):
@@ -318,7 +318,7 @@ def test_a_connection_that_fails_says_why_without_its_secrets(monkeypatch, db_ty
 
 
 def test_jvm_started_once_with_threads_in_parallel(monkeypatch):
-    from db_drivers import ibmi
+    from errorengine.sources.db_drivers import ibmi
     started = []
 
     def start_jvm(**kwargs):
@@ -356,7 +356,7 @@ def test_a_java_that_does_not_start_says_why_at_every_check(monkeypatch):
     JPype refuses Java 8 once it has started it, and a JVM does not start twice in a process: the checks after the
     first said only "No module named 'java'".
     """
-    from db_drivers import ibmi
+    from errorengine.sources.db_drivers import ibmi
     started = []
 
     def start_jvm(**kwargs):
@@ -378,7 +378,7 @@ def test_a_java_that_does_not_start_says_why_at_every_check(monkeypatch):
 
 
 def test_big_integer_decimal_stays_exact():
-    from db_drivers.ibmi import IBMiDriver
+    from errorengine.sources.db_drivers.ibmi import IBMiDriver
 
     class BigDecimal:
         def __init__(self, text):

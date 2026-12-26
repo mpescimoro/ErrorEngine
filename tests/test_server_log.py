@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from utils import format_size, server_log_info
+from errorengine.utils import format_size, server_log_info
 
 ROOT = Path(__file__).resolve().parent.parent
 

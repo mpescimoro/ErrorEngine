@@ -5,9 +5,9 @@ from datetime import timedelta
 
 import pytest
 
-from models import db, ErrorRecord, MonitoredQuery, DatabaseConnection, NotificationChannel
-from utils import get_utc_now
-from version import __version__
+from errorengine.models import db, ErrorRecord, MonitoredQuery, DatabaseConnection, NotificationChannel
+from errorengine.utils import get_utc_now
+from errorengine.version import __version__
 from tests.helpers import job_result
 from tests import edges
 
@@ -143,7 +143,7 @@ def test_statistics_cleanup_and_health(client):
 class TestConnectionTest:
 
     def test_the_edit_form_with_the_password_empty_tests_the_fields_typed(self, client, monkeypatch):
-        from db_drivers.postgres import PostgresDriver
+        from errorengine.sources.db_drivers.postgres import PostgresDriver
         seen = []
 
         def test_connection(self, host, port, database, username, password):

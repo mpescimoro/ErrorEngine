@@ -8,10 +8,10 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from datetime import timedelta
-from app import create_app
-from models import (db, MonitoredQuery, RoutingRule, RoutingCondition,
+from errorengine.app import create_app
+from errorengine.models import (db, MonitoredQuery, RoutingRule, RoutingCondition,
                     ErrorRecord, QueryLog, EmailLog, DatabaseConnection)
-from utils import get_utc_now
+from errorengine.utils import get_utc_now
 
 
 @pytest.fixture(scope='function')
@@ -34,7 +34,7 @@ def file_app(tmp_path, monkeypatch):
     For tests where other threads use the database: the in-memory one is a single
     connection shared by all threads, and sqlite3 fails when two use it at once.
     """
-    import config
+    from errorengine import config
     monkeypatch.setattr(config.TestingConfig, 'SQLALCHEMY_DATABASE_URI',
                         f"sqlite:///{(tmp_path / 'errorengine.db').as_posix()}")
     app = create_app('testing')
@@ -48,7 +48,7 @@ def file_app(tmp_path, monkeypatch):
 @pytest.fixture
 def scheduler_pool():
     """The scheduler module with a new thread pool, shut down at the end."""
-    import scheduler
+    from errorengine import scheduler
     scheduler._executor = None
     scheduler._in_flight.clear()
     scheduler._waiting.clear()

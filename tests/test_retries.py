@@ -11,9 +11,9 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from unittest.mock import MagicMock, patch
 
-from channels.base import ChannelType, Sent
-from models import db, MonitoredQuery, ErrorRecord, EmailLog, NotificationChannel
-from utils import get_utc_now
+from errorengine.notifications.channels.base import ChannelType, Sent
+from errorengine.models import db, MonitoredQuery, ErrorRecord, EmailLog, NotificationChannel
+from errorengine.utils import get_utc_now
 from tests import helpers
 from tests.helpers import make_channel
 from tests import edges
@@ -28,7 +28,7 @@ DOWN = {'success': False, 'message': 'Connection refused', 'email_unavailable': 
 
 def run(query, rows=ROWS, email=None):
     """Runs a check with a simulated source and email delivery."""
-    from monitor_service import monitor_service
+    from errorengine.monitor_service import monitor_service
     with edges.source(return_value=helpers.read(*rows)), \
          edges.emails(**({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
         result = monitor_service.check_query(query, force=True)
@@ -165,7 +165,7 @@ REFUSED_RESULT = {'success': False, 'message': 'Refused by the mail server: ops@
 
 def run_check(query, email_result=None, channel_result=None):
     """A check that finds one error; email and channels answer as given."""
-    from monitor_service import monitor_service
+    from errorengine.monitor_service import monitor_service
     with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}])), \
          edges.emails(return_value=email_result or {'success': True}), \
          edges.channel_send(return_value=channel_result or Sent(True, 'OK')):
@@ -292,7 +292,7 @@ class TestDeliveries:
 
 def deliver(query, email=None):
     """The scheduler's delivery of the pending notifications: the source is not read again."""
-    from monitor_service import monitor_service
+    from errorengine.monitor_service import monitor_service
     with edges.source() as source, \
          edges.emails(**({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
         result = monitor_service.deliver_pending(query)
@@ -304,7 +304,7 @@ class TestRetriesBetweenChecks:
     """A failed notification does not wait for the query's next check."""
 
     def test_daily_query_retried_by_the_scheduler(self, app):
-        import scheduler
+        from errorengine import scheduler
         query = make_query(email_recipients='ops@x.it', check_interval_minutes=1440)
         run(query, email=DOWN)
         assert scheduler.queries_with_due_retries() == []  # the first wait is not over
@@ -330,7 +330,7 @@ class TestRetriesBetweenChecks:
         assert timedelta(minutes=4) < error.notify_retry_at - get_utc_now() <= timedelta(minutes=5)
 
     def test_outside_the_time_window_too(self, app):
-        import scheduler
+        from errorengine import scheduler
         query = make_query(email_recipients='ops@x.it')
         run(query, email=DOWN)
         tomorrow = (get_utc_now() + timedelta(days=1)).isoweekday()
@@ -341,7 +341,7 @@ class TestRetriesBetweenChecks:
         assert scheduler.queries_with_due_retries() == [query.id]
 
     def test_not_for_inactive_queries_or_resolved_errors(self, app):
-        import scheduler
+        from errorengine import scheduler
         paused = make_query(name='Paused', email_recipients='ops@x.it')
         gone = make_query(name='Gone', email_recipients='ops@x.it')
         run(paused, email=DOWN)
@@ -357,7 +357,7 @@ class TestRetriesBetweenChecks:
     def test_a_lock_that_cannot_be_taken_is_not_a_failure_of_the_source(self, app):
         # ErrorEngine's own database (locked by another writer): the source was not even read
         import sqlalchemy.exc
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(email_recipients='ops@x.it')
         held_since = get_utc_now()
         query.locked_at = held_since
@@ -402,7 +402,8 @@ class TestRetriesBetweenChecks:
 def delivery_log(caplog):
     """What the delivery wrote in the log: everything but the start and end lines of the check."""
     return [r for r in caplog.records
-            if r.name in ('monitor_service', 'email_service', 'notification_service')
+            if r.name in ('errorengine.monitor_service', 'errorengine.notifications.email_service',
+                          'errorengine.notifications.notification_service')
             and r.levelno >= logging.INFO
             and not r.getMessage().startswith('Running query') and ' done: ' not in r.getMessage()]
 
@@ -414,7 +415,7 @@ class TestOneLogLinePerAttempt:
     """A delivery attempt writes one line: the errors, what went out, what is still pending and why."""
 
     def check(self, query, caplog, smtp=None):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         caplog.clear()
         with caplog.at_level(logging.INFO), \
              edges.source(return_value=FIFTY), \
@@ -423,7 +424,7 @@ class TestOneLogLinePerAttempt:
         return delivery_log(caplog)
 
     def test_email_down_then_delivered_at_the_next_attempt(self, app, caplog):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(email_recipients='ops@x.it, it@x.it')
         lines = self.check(query, caplog, smtp={'side_effect': OSError('Connection refused')})
         assert len(lines) == 1 and lines[0].levelno == logging.WARNING
@@ -506,7 +507,7 @@ class TestNotDelivered:
         assert error.resolved_at is None and error.undeliverable and not error.email_sent
 
     def test_the_cleanup_keeps_it(self, app):
-        from cleanup_service import cleanup_service
+        from errorengine.cleanup_service import cleanup_service
         _, error = self.given_up()
         cleanup_service.run_full_cleanup()
         assert db.session.get(ErrorRecord, error.id) is not None
@@ -618,14 +619,14 @@ class TestRefusedRecipients:
     """A recipient the mail server refuses has not received the email: the server's reason, address by address."""
 
     def check(self, query, refused):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}])), \
              edges.smtp_ssl() as smtp:
             smtp.return_value.sendmail.return_value = refused
             monitor_service.check_query(query, force=True)
 
     def test_tried_again_alone(self, app):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = make_query(email_recipients='ops@x.it, bad@x.it')
         self.check(query, REFUSED)
         error = records(query)[1]
@@ -643,7 +644,7 @@ class TestRefusedRecipients:
 
     def test_refused_every_time_ends_not_delivered(self, app):
         import smtplib
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         app.config['NOTIFY_ATTEMPTS'] = 2
         query = make_query(email_recipients='ops@x.it, bad@x.it')
         self.check(query, REFUSED)

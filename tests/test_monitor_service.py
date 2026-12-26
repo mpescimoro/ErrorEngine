@@ -5,11 +5,11 @@ logs, key fields, disabled connections, the data of an active error.
 from datetime import datetime, time, timedelta
 from unittest.mock import patch
 
-from models import db, ErrorRecord, QueryLog, DatabaseConnection
-from monitor_service import monitor_service
+from errorengine.models import db, ErrorRecord, QueryLog, DatabaseConnection
+from errorengine.monitor_service import monitor_service
 from tests.helpers import make_query, read
 from tests import edges
-from utils import get_utc_now
+from errorengine.utils import get_utc_now
 
 ROWS = [{'ID': '001', 'CODE': 'ERR001'}, {'ID': '002', 'CODE': 'ERR002'}]
 

@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from db_drivers import get_driver
+from errorengine.sources.db_drivers import get_driver
 
 SERVERS = {name: os.environ.get(f'TEST_{name.upper()}_URL') for name in ('postgres', 'pgbouncer', 'mysql', 'mariadb')}
 DB_TYPES = {'postgres': 'postgres', 'pgbouncer': 'postgres', 'mysql': 'mysql', 'mariadb': 'mysql'}

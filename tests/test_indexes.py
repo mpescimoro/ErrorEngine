@@ -5,7 +5,7 @@ Indexes of the internal database: a new database gets them from the models, an e
 import pytest
 from sqlalchemy import inspect, text
 
-from models import db, ensure_indexes
+from errorengine.models import db, ensure_indexes
 
 NEW_INDEXES = {
     'error_records': {'ix_error_records_query_active', 'ix_error_records_resolved_at', 'ix_error_records_first_seen_at'},

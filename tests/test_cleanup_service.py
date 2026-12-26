@@ -4,8 +4,8 @@ Cleanup: by retention every night, or everything by hand; the active errors are 
 The fixtures hold a recent and an old record of each kind (run log of 60 days, email of 120, error resolved 100
 days ago) and 2 active errors; the tests run with 1 day of retention (config.TestingConfig).
 """
-from cleanup_service import cleanup_service
-from models import ErrorRecord, QueryLog, EmailLog
+from errorengine.cleanup_service import cleanup_service
+from errorengine.models import ErrorRecord, QueryLog, EmailLog
 
 KEPT_ERRORS = ['hash_active_001', 'hash_active_002', 'hash_resolved_recent']
 
@@ -47,9 +47,9 @@ def test_a_cleanup_that_fails_deletes_nothing_and_the_others_go_on(app, sample_e
                                                                      caplog):
     import logging
     from unittest.mock import patch
-    from models import db
+    from errorengine.models import db
     with patch.object(db.session, 'commit', side_effect=Exception('database is locked')), \
-            caplog.at_level(logging.ERROR, logger='cleanup_service'):
+            caplog.at_level(logging.ERROR, logger='errorengine.cleanup_service'):
         assert deleted(cleanup_service.run_full_cleanup()) == (0, 0, 0)
     for kind in ('QueryLog', 'EmailLog', 'ErrorRecord'):
         assert f'{kind} cleanup error: database is locked' in caplog.text
@@ -68,7 +68,7 @@ def test_every_night_at_three_from_the_scheduler(app, scheduler_pool, caplog):
                                             misfire_grace_time=3600)]
     nightly = aps.task.return_value.call_args_list[1].args[0]
     with patch.object(cleanup_service, 'run_full_cleanup', return_value={'query_logs_deleted': 2}) as run, \
-            caplog.at_level(logging.INFO, logger='scheduler'):
+            caplog.at_level(logging.INFO, logger='errorengine.scheduler'):
         nightly()
     assert run.called and "Scheduled cleanup done: {'query_logs_deleted': 2}" in caplog.text
     # An error is written in the log; the scheduler goes on

@@ -11,16 +11,17 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
-from models import (db, MonitoredQuery, ErrorRecord, EmailLog, DatabaseConnection, RoutingRule,
+from errorengine.models import (db, MonitoredQuery, ErrorRecord, EmailLog, DatabaseConnection, RoutingRule,
                     NotificationChannel)
-from utils import get_utc_now, get_local_now, local_day_start_utc, format_local
-from version import __version__
+from errorengine.utils import get_utc_now, get_local_now, local_day_start_utc, format_local
+from errorengine.version import __version__
 from tests import helpers
 from tests import edges
 
 
 make_query = partial(helpers.make_query, email_recipients='ops@x.it')
 
+from errorengine import STATIC, TEMPLATES
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -210,7 +211,7 @@ def test_every_type_of_channel_has_its_icon_and_color(app, client):
     From _channel.html, on every page: the query form had no icon for Slack. The color is the one of the
     declaration, from the sheet /channel-types.css, which has a class for each type.
     """
-    from routes.web import CHANNEL_TYPES
+    from errorengine.pages.routes.web import CHANNEL_TYPES
     for kind in CHANNEL_TYPES:
         helpers.make_channel(f'{kind} room', kind)
     query_form = client.get('/queries/new').get_data(as_text=True)
@@ -460,7 +461,7 @@ class TestStatisticsOfOneQuery:
         assert re.search(rf'<option value="{stock.id}"\s+selected>Stock</option>', html)
         html = client.get(f'/queries/{stock.id}').get_data(as_text=True)
         assert f'id="queryStatsContainer" data-query-id="{stock.id}"' in html
-        js = (ROOT / 'static' / 'js' / 'pages' / 'query_detail.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'pages' / 'query_detail.js').read_text(encoding='utf-8')
         assert """href="/stats?query_id=' + queryId""" in js
 
 
@@ -469,14 +470,14 @@ class TestStatisticsOfOneQuery:
 class TestSourceChecks:
 
     def test_routing_rule_keeps_its_state(self):
-        js = (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         assert "is_active: document.getElementById('ruleIsActive').checked" in js
         assert 'is_active: true,' not in js
-        form = (ROOT / 'templates' / 'query_form.html').read_text(encoding='utf-8')
+        form = (TEMPLATES / 'query_form.html').read_text(encoding='utf-8')
         assert 'id="ruleIsActive"' in form and 'max="1000"' in form
 
     def test_run_now_and_resolve_say_what_happens(self):
-        js = (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         run = js[js.index('async run(queryId)'):]
         run = run[:run.index('setTimeout')]
         # The source was read, but the notifications did not all go out
@@ -487,22 +488,22 @@ class TestSourceChecks:
     def test_every_action_of_the_pages_is_defined(self):
         """A data-action or data-change names an action of static/js, and each action is used: a misspelled one
         would do nothing, without a word."""
-        scripts = [path.read_text(encoding='utf-8') for path in (ROOT / 'static' / 'js').rglob('*.js')]
-        common = (ROOT / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        scripts = [path.read_text(encoding='utf-8') for path in (STATIC / 'js').rglob('*.js')]
+        common = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         common = common[common.index('const actions = {'):]
         defined = set(re.findall(r"^    '([a-z-]+)':", common[:common.index('\n};')], re.M))
         defined |= {name for text in scripts for name in re.findall(r"^actions\['([a-z-]+)'\] =", text, re.M)}
-        pages = [path.read_text(encoding='utf-8') for path in (ROOT / 'templates').rglob('*.html')]
+        pages = [path.read_text(encoding='utf-8') for path in TEMPLATES.rglob('*.html')]
         used = {name for text in pages + scripts for name in re.findall(r'data-(?:action|change)="([^"]+)"', text)}
         assert len(defined) > 30 and used == defined
 
     def test_sql_warning_answers_before_closing(self):
-        form = (ROOT / 'static' / 'js' / 'pages' / 'query_form.js').read_text(encoding='utf-8')
+        form = (STATIC / 'js' / 'pages' / 'query_form.js').read_text(encoding='utf-8')
         handler = form[form.index("fresh.addEventListener('click'"):]
         assert handler.index('resolve(true)') < handler.index('modal.close()')
 
     def test_css_rules(self):
-        css = (ROOT / 'static' / 'css' / 'app.css').read_text(encoding='utf-8')
+        css = (STATIC / 'css' / 'app.css').read_text(encoding='utf-8')
         assert '.btn-warning {' in css
         assert '.table th.text-right' in css
         assert '.form-switch .form-check-input:checked::after' in css

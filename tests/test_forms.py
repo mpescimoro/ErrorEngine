@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from models import db, MonitoredQuery, DatabaseConnection, NotificationChannel
+from errorengine.models import db, MonitoredQuery, DatabaseConnection, NotificationChannel
 
 
 @pytest.fixture

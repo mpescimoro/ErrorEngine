@@ -6,7 +6,7 @@ import json
 import pytest
 import requests
 
-from models import db, ErrorRecord
+from errorengine.models import db, ErrorRecord
 from tests.helpers import make_query
 from tests import edges
 
@@ -19,7 +19,7 @@ def http_response(body, status=200):
 
 
 def test_api_key_from_the_form_is_sent(app):
-    from data_sources import HttpSource
+    from errorengine.sources.data_sources import HttpSource
     with edges.http_request(return_value=http_response([{'ID': 1}])) as req:
         HttpSource().execute({'url': 'https://api.x.com/items', 'auth_type': 'api_key', 'auth_token': 'K-123'})
     assert req.call_args.kwargs['headers']['X-API-Key'] == 'K-123'
@@ -27,7 +27,7 @@ def test_api_key_from_the_form_is_sent(app):
 
 def test_api_key_in_the_query_string_is_a_parameter(app):
     """Encoded by requests, and not part of the URL that the form shows."""
-    from data_sources import HttpSource
+    from errorengine.sources.data_sources import HttpSource
     with edges.http_request(return_value=http_response([{'ID': 1}])) as req:
         HttpSource().execute({'url': 'https://api.x.com/items?page=1', 'auth_type': 'api_key',
                                   'auth_token': 'K&1 2', 'api_key_name': 'key', 'api_key_in': 'query'})
@@ -39,7 +39,7 @@ def test_api_key_in_the_query_string_is_a_parameter(app):
 
 
 def test_rows_that_are_not_objects_are_a_source_failure(app):
-    from data_sources import HttpSource
+    from errorengine.sources.data_sources import HttpSource
     for body in (['A-1', 'A-2'], [{'ID': 1}, 2]):
         with edges.http_request(return_value=http_response(body)):
             with pytest.raises(ValueError, match='not objects with fields'):
@@ -48,14 +48,14 @@ def test_rows_that_are_not_objects_are_a_source_failure(app):
 
 def test_a_single_object_is_a_source_failure_not_one_error(app):
     # {"status": "ok"} would be an error that never resolves
-    from data_sources import HttpSource
+    from errorengine.sources.data_sources import HttpSource
     with edges.http_request(return_value=http_response({'status': 'ok'})):
         with pytest.raises(ValueError, match='an object, not a list of rows: set the JSON path'):
             HttpSource().execute({'url': 'https://api.x.com/health'})
 
 
 def test_the_columns_are_the_fields_of_every_row(app):
-    from data_sources import HttpSource
+    from errorengine.sources.data_sources import HttpSource
     body = [{'ID': 1, 'STATE': 'late'}, {'ID': 2, 'STATE': 'late', 'NOTE': 'only here'}]
     with edges.http_request(return_value=http_response(body)):
         columns, rows = HttpSource().execute({'url': 'https://api.x.com/items'})
@@ -65,13 +65,13 @@ def test_the_columns_are_the_fields_of_every_row(app):
 class TestJsonPath:
 
     def test_missing_step_is_a_source_failure(self, app):
-        from data_sources import HttpSource
+        from errorengine.sources.data_sources import HttpSource
         with edges.http_request(return_value=http_response({'status': 'error', 'message': 'rate limit exceeded'})):
             with pytest.raises(ValueError, match="'data' not found"):
                 HttpSource().execute({'url': 'https://api.x.com', 'response_path': 'data.items'})
 
     def test_list_index_in_the_path(self, app):
-        from data_sources import HttpSource
+        from errorengine.sources.data_sources import HttpSource
         body = {'data': [{'rows': [{'ID': 1}, {'ID': 2}]}]}
         with edges.http_request(return_value=http_response(body)):
             columns, rows = HttpSource().execute({'url': 'https://api.x.com', 'response_path': 'data.0.rows'})
@@ -81,7 +81,7 @@ class TestJsonPath:
         query = make_query(source_type='http', email_recipients='ops@x.it')
         query.set_source_config({'url': 'https://api.x.com', 'response_path': 'data.items'})
         db.session.commit()
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         good = http_response({'data': {'items': [{'ID': 1}, {'ID': 2}]}})
         bad = http_response({'status': 'error', 'message': 'rate limit exceeded'})
         with edges.emails(return_value={'success': True}) as send:
@@ -99,8 +99,8 @@ class TestJsonPath:
 
 def test_http_query_with_a_leftover_connection_reads_http(app):
     """Queries switched to HTTP before 2.4 kept their database connection: HTTP wins."""
-    from data_sources import execute_query_source
-    from models import DatabaseConnection
+    from errorengine.sources.data_sources import execute_query_source
+    from errorengine.models import DatabaseConnection
     connection = DatabaseConnection(name='ERP', db_type='sqlite', database=':memory:')
     db.session.add(connection)
     db.session.flush()
@@ -117,7 +117,7 @@ def test_http_query_with_a_leftover_connection_reads_http(app):
 
 def test_bearer_token_from_the_form_is_sent(app):
     """In the request, not in the settings: they stay as saved."""
-    from data_sources import HttpSource
+    from errorengine.sources.data_sources import HttpSource
     config = {'url': 'https://api.x.com/items', 'auth_type': 'bearer', 'auth_token': 'T-1',
               'headers': {'Accept': 'application/json'}}
     with edges.http_request(return_value=http_response([{'ID': 1}])) as req:
@@ -129,7 +129,7 @@ def test_bearer_token_from_the_form_is_sent(app):
 def test_the_timeout_without_flask_and_with_it(app):
     # The tests use the sources without the app: there the timeout is the default of config.py
     import threading
-    from data_sources import _default_http_timeout
+    from errorengine.sources.data_sources import _default_http_timeout
     app.config['HTTP_TIMEOUT_SECONDS'] = 12
     assert _default_http_timeout() == 12
     outside = []

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.6
+
+**Check before upgrading.** The code moved into `errorengine/`: in the root stay what starts ErrorEngine (`serve.py`, `start.bat`, `start.sh`), the requirements, the tests and the documents. Update with git, or unpack the full zip into a new folder and copy `.env`, `instance/` (the database), `logs/` and `lib/jt400.jar` into it. The zip of the changes, unpacked over the old folder, works too but cannot remove the old files: they stay in the root, unused. After an update with git, the folders `channels/`, `db_drivers/` and `routes/` can stay with only `__pycache__` in them: delete them. Your own email templates move from `templates/email/` to `errorengine/pages/templates/email/`. The Windows service and the scheduled tasks start `serve.py` as before; Flask's development server is now `python -m errorengine.app`.
+
+**Changed**
+- The code is in `errorengine/`, grouped by role: `sources/` (where the rows come from, with the database drivers), `notifications/` (email, channels, routing rules and the pause) and `pages/` (routes, validators, templates and static files). The files keep their names
+- The folders ErrorEngine uses are named once, in `errorengine/__init__.py`: the templates, the static files, the email templates, `lib/jt400.jar` and `instance/`, where the database stays also if the code were installed elsewhere
+- `CONTRIBUTING.md` is in `.github/`, with a line for each folder and module; `ROADMAP.md` is in `docs/`
+- In the log, the name of each module starts with `errorengine.`, as `errorengine.monitor_service`
+
 ## 2.6.5
 
 **Check before upgrading.** IBM i needs Java 11 or later, where Java 8 was enough: with Java 8 every check on IBM i fails with `Java version too old`, so install a newer Java and point `JAVA_HOME` to it ([IBM i driver](docs/ibmi-driver.md)). `requirements.txt` installs JPype 1.8.1 in place of 1.5.1, as `start.bat` and `start.sh` do at the next start; installed by hand, run `pip install -r requirements.txt`. On IBM i a column of binary data, as a CHAR FOR BIT DATA (CCSID 65535), now shows as `<binary>`, as with the other drivers: as a key field it makes the check fail, where its bytes read as text could make different rows one error, so turn it into text in the query.

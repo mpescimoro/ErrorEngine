@@ -7,7 +7,7 @@ from functools import partial
 
 import pytest
 
-from models import db, EmailLog
+from errorengine.models import db, EmailLog
 from tests import helpers
 from tests.helpers import make_channel
 from tests import edges
@@ -19,14 +19,14 @@ OK = {'success': True}
 
 
 def fail(query, message='ORA-12541: TNS:no listener'):
-    from monitor_service import monitor_service
+    from errorengine.monitor_service import monitor_service
     with edges.source(side_effect=Exception(message)):
         return monitor_service.check_query(query, force=True)
 
 
 def succeed(query):
     """A check that reads the source again."""
-    from monitor_service import monitor_service
+    from errorengine.monitor_service import monitor_service
     with edges.source(return_value=helpers.read(['ID'], [{'ID': 1}])), \
          edges.emails(return_value=OK):
         return monitor_service.check_query(query, force=True)
@@ -73,7 +73,7 @@ class TestFailingSourceAlert:
     def test_after_a_failure_the_scheduler_retries_right_away(self, app):
         """A failed daily query is retried at the next scheduler round."""
         from datetime import datetime, timedelta
-        from utils import local_to_utc
+        from errorengine.utils import local_to_utc
         query = make_query(email_recipients='ops@x.it', check_interval_minutes=1440,
                            schedule_days='1,2,3,4,5,6,7')
         today = datetime(2026, 10, 30, 8, 0)
@@ -145,7 +145,7 @@ class TestFailingSourceAlert:
 
     def test_real_service_email(self, app):
         """send_system_notification builds the email without the user templates and logs it."""
-        from email_service import email_service
+        from errorengine.notifications.email_service import email_service
         query = make_query(email_recipients='ops@x.it')
         with edges.smtp_ssl() as smtp_ssl, edges.smtp() as smtp:
             result = email_service.send_system_notification(
@@ -215,7 +215,7 @@ class TestRetriesSlowDown:
         assert waits == [None, 1, 2, 4, 5, 5]
 
     def test_not_due_before_the_wait_is_over(self, app):
-        from utils import utc_to_local
+        from errorengine.utils import utc_to_local
         query = make_query(check_interval_minutes=1440)
         query.last_check_at = FIXED - timedelta(days=1)   # it worked yesterday: today's run is due
         for _ in range(3):
@@ -274,6 +274,6 @@ def test_a_failing_check_from_the_scheduler_is_in_the_server_log(app, scheduler_
     for status, logged in (('error', True), ('success', False)):
         caplog.clear()
         with edges.checks(return_value={'status': status, 'error_message': 'ORA-12541'}), \
-                caplog.at_level(logging.ERROR, logger='scheduler'):
+                caplog.at_level(logging.ERROR, logger='errorengine.scheduler'):
             scheduler_pool._run_query(app, query.id)
         assert ('Scheduler: error in Critical - ORA-12541' in caplog.text) is logged, status

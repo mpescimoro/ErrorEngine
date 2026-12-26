@@ -7,10 +7,10 @@ import socket
 
 import pytest
 
-from channels import CHANNEL_TYPES
-from channels.base import Message
-from models import db, MonitoredQuery
-from utils import forbidden_destination
+from errorengine.notifications.channels import CHANNEL_TYPES
+from errorengine.notifications.channels.base import Message
+from errorengine.models import db, MonitoredQuery
+from errorengine.utils import forbidden_destination
 from tests import edges
 
 REFUSED = 'link-local or a cloud metadata service'
@@ -63,7 +63,7 @@ class TestForbiddenDestination:
 class TestCallers:
 
     def test_an_http_source_is_not_called(self, app):
-        from data_sources import test_query_source
+        from errorengine.sources.data_sources import test_query_source
         query = MonitoredQuery(name='Metadata', source_type='http', key_fields='id')
         query.set_source_config({'url': 'http://169.254.169.254/latest/meta-data/'})
         with edges.http_request() as request:
@@ -72,7 +72,7 @@ class TestCallers:
         request.assert_not_called()
 
     def test_the_check_fails_as_a_source_that_cannot_be_read(self, app):
-        from monitor_service import monitor_service
+        from errorengine.monitor_service import monitor_service
         query = MonitoredQuery(name='Metadata', source_type='http', key_fields='id')
         query.set_source_config({'url': 'http://169.254.169.254/latest/meta-data/iam/', 'method': 'GET'})
         db.session.add(query)

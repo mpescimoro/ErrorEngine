@@ -5,9 +5,9 @@ to the other pages, the totals of the whole list.
 import re
 from datetime import timedelta
 
-from models import db, ErrorRecord, QueryLog
+from errorengine.models import db, ErrorRecord, QueryLog
 from tests.helpers import make_query
-from utils import get_utc_now
+from errorengine.utils import get_utc_now
 
 
 def add_errors(query, count, **fields):

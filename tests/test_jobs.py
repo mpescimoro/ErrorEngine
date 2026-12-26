@@ -6,8 +6,8 @@ import threading
 
 import pytest
 
-import jobs
-from models import db
+from errorengine import jobs
+from errorengine.models import db
 from tests.helpers import job_result, make_query
 from tests import edges
 
@@ -83,7 +83,7 @@ def test_a_job_that_breaks_says_why(threaded):
 
 def test_a_job_that_breaks_is_in_the_log_and_one_that_works_is_not(app, caplog):
     import logging
-    with caplog.at_level(logging.ERROR, logger='jobs'):
+    with caplog.at_level(logging.ERROR, logger='errorengine.jobs'):
         jobs.start(lambda: 1 / 0)
         assert 'Background job failed: division by zero' in caplog.text
         caplog.clear()

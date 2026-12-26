@@ -3,7 +3,7 @@ Tests for updating the schema of existing databases (ensure_schema): the columns
 """
 import pytest
 from sqlalchemy import inspect, text
-from models import db, ensure_schema
+from errorengine.models import db, ensure_schema
 
 
 def columns(table='error_records'):
