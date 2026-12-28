@@ -10,6 +10,8 @@ Set it per query in the **Email template** field:
 | `{custom}` | `errorengine/pages/templates/email/custom.html` (letters, digits, `-` and `_` only) |
 | HTML code | The HTML itself, also when it starts and ends with Jinja code such as `{% if ... %}` |
 
+To make your own, copy `default.html` in the same folder, e.g. as `orders.html`, change the copy and write `{orders}` in the field: the next email uses it, and an update of ErrorEngine leaves it there. With Docker the templates are in the image: after a change, `docker compose up -d`.
+
 If a template cannot be used (missing file, syntax error), the email goes out with the default template.
 
 **Send sample email**, under the template in the query form, sends the email as the form is now, saved or not, with the rows of **Test query** or the latest errors of the query, to the addresses you type. A template that cannot be used is reported there instead.

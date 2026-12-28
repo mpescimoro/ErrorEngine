@@ -52,19 +52,27 @@ With **Pause notifications** on the Dashboard, for up to 3 days, or through the 
 
 ### ErrorEngine does not start
 
-Look at the console or at `logs/errorengine.log`: it stops right away and says why. When `ERRORENGINE_ENCRYPTION_KEY` is no longer in `.env`, put it back from its copy, see [Saved passwords and tokens](configuration.md#saved-passwords-and-tokens). When the port is taken, ErrorEngine is often already running, as a service or a scheduled task; otherwise `ERRORENGINE_PORT` chooses another port.
+Look at the console or at `logs/errorengine.log`: it stops right away and says why.
+
+- "The dependencies are not all installed": the reason is in the lines above it. A database driver that your system does not support can be left out, see [Database drivers](configuration.md#database-drivers).
+- "ERRORENGINE_ENCRYPTION_KEY is missing": the key is no longer in `.env`. Put it back from its copy, see [Saved passwords and tokens](configuration.md#saved-passwords-and-tokens).
+- "Cannot listen": the port is taken, often by ErrorEngine itself, already running as a service or a scheduled task. Otherwise `ERRORENGINE_PORT` chooses another port.
 
 ### Other computers cannot open it
 
-Only the computer ErrorEngine runs on reaches it, unless the settings say otherwise: see Network access in [Running in production](configuration.md#running-in-production).
+Only the computer ErrorEngine runs on reaches it, unless you say otherwise: see [From other computers](installation.md#from-other-computers).
 
 ### Nobody can sign in
 
 The sign-in page says what is wrong:
 
-- There is no password yet: start ErrorEngine with `start.bat` or `start.sh`, which ask for it, see [Sign-in](configuration.md#sign-in). Until then scripts with the API token are refused too.
+- There is no password yet, or nobody remembers it: one command chooses a new one, see [Sign-in](configuration.md#sign-in). Without a password scripts with the API token are refused too.
 - After 5 wrong passwords in a row from the same address, that address waits a minute. Behind a reverse proxy without `ERRORENGINE_TRUSTED_PROXY`, the wait applies to everyone.
 - With `ERRORENGINE_HTTPS=true`, open ErrorEngine with `https://`.
+
+### A database is missing from the connection form, or IBM i does not connect
+
+**Settings** shows the drivers that are ready, under **Database connections**, and what the others need: see [Database drivers](configuration.md#database-drivers), and for IBM i its [own page](ibmi-driver.md).
 
 ### Emails are not sent
 
@@ -93,9 +101,13 @@ Set `TIMEZONE` (e.g. `Europe/Rome`) in `.env` and restart.
 
 ## Data
 
-### How do I back up?
+### How do I back up, or move to another computer?
 
-Stop ErrorEngine and copy the database (with the `-wal` and `-shm` files if present) and `.env`, in two copies: see [Maintenance](configuration.md#maintenance).
+`.\start.bat --backup`, or `bash start.sh --backup`, copies the database while ErrorEngine runs; keep `.env` too, in another place. `--restore` puts the copy back, there or on another computer: see [Backup and restore](installation.md#backup-and-restore).
+
+### How do I update?
+
+Replace the files, make a backup, start: see [Updating](installation.md#updating).
 
 ### Where are the logs?
 

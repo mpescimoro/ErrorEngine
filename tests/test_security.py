@@ -583,7 +583,7 @@ class TestStartup:
     @pytest.mark.parametrize('script', ['start.bat', 'start.sh'])
     def test_scripts_start_serve_py(self, script):
         lines = [line.strip() for line in (ROOT / script).read_text(encoding='utf-8').splitlines()]
-        assert len([line for line in lines if re.search(r'python(\.exe)? serve\.py --ask-password$', line)]) == 1
+        assert len([line for line in lines if re.search(r'python(\.exe)? serve\.py --ask-password (%\*|"\$@")$', line)]) == 1
         # Nor the development server in another way
         assert not [line for line in lines if 'flask' in line.lower() or 'errorengine.app' in line]
 

@@ -90,8 +90,8 @@ def init_auth(app):
 def _configuration_problem(config) -> str:
     """What is missing to use the login (empty string when everything is fine)."""
     if not config.get('LOGIN_PASSWORD_HASH'):
-        return ("There is no password yet (ERRORENGINE_PASSWORD_HASH in .env): start ErrorEngine in a terminal with "
-                "start.bat or start.sh, which ask for it.")
+        return ("There is no password yet (ERRORENGINE_PASSWORD_HASH in .env): start.bat and start.sh ask for it in "
+                "the terminal, or run serve.py --set-password there, then restart ErrorEngine.")
     return ''
 
 

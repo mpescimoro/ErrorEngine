@@ -161,13 +161,16 @@ class TestAtStart:
             ['errorengine.db'], ['errorengine.db', 'errorengine.db-shm'],
             ['errorengine.db', 'errorengine.db-shm', 'errorengine.db-wal'])
 
-    def test_the_next_start_changes_nothing(self, file_app):
+    def test_the_next_start_changes_nothing(self, file_app, caplog):
         db.create_all()
         saved_with_an_older_key(file_app)
         encrypt_saved_secrets()
         before = raw_database()
-        found = encrypt_saved_secrets()
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger='errorengine.encryption'):
+            found = encrypt_saved_secrets()
         assert (found['older'], found['saved'], found['rebuilt']) == (0, False, False)
+        assert [record.getMessage().split(': ')[-1] for record in caplog.records] == ['the other keys can be removed']
         assert raw_database() == before
 
     def test_a_rebuild_that_fails_is_tried_at_every_start(self, file_kept_as_is, caplog):

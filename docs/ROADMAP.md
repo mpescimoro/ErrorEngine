@@ -2,17 +2,9 @@
 
 Planned work, in order. Released versions are in [CHANGELOG.md](../CHANGELOG.md).
 
-## Next
+## Next: 3.0.0, the public launch
 
-The work before the public launch, below.
-
-## Before public launch
-
-A patch of 2.6 for each step, up to 3.0.0, the public launch.
-
-- [ ] **2.6.8 Distribution.** Every database driver installed by default, and `requirements-override.txt` for who chooses their own. Every dependency pinned to a version, the indirect ones too, so that two installations are the same. Docker image. A backup of ErrorEngine's database while it runs, and the way back tried
-
-3.0.0 does not come out while one of these is true:
+The steps before it are done, each with a patch of 2.6. It does not come out while one of these is true:
 
 1. a known way past the check of statements that change data, with no test and no documentation
 2. a saved password that can go to a host other than the saved one
@@ -51,7 +43,8 @@ A patch of 2.6 for each step, up to 3.0.0, the public launch.
 
 ## Development
 
-- Tests of the pages in a real browser; SQL Server tested against a real server in CI, as PostgreSQL, MySQL and MariaDB are
+- SQL Server tested against a real server in CI, as PostgreSQL, MySQL and MariaDB are
+- The tests and `start.bat` on Windows too, in CI
 - A clock the tests can move, and tests of a failure at each step of a check (read, compare, save, notify)
 - The foreign keys of SQLite enforced (`PRAGMA foreign_keys`), once every delete in the code is checked against them
 - Project guidelines and policies: security reporting (SECURITY.md) and feature requests (REQUESTS.md).

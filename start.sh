@@ -1,6 +1,6 @@
 #!/bin/bash
-# Prepares Python, then starts ErrorEngine: the settings of the first start, the log and the address to open are up to
-# serve.py
+# Prepares Python, then starts ErrorEngine: the settings of the first start, the log, the address to open and the
+# options (start.sh --help) are up to serve.py
 cd "$(dirname "$0")" || exit 1
 
 if [ ! -d venv ]; then
@@ -14,10 +14,13 @@ if [ ! -d venv ]; then
     python3 -m venv venv || { rm -rf venv; exit 1; }
 fi
 
+# Who chooses the database drivers lists them in the second file
+drivers=requirements-drivers.txt
+[ -f requirements-override.txt ] && drivers=requirements-override.txt
 echo "[INFO] Checking the dependencies (the first time takes a few minutes)..."
-if ! venv/bin/python -m pip install -r requirements.txt --quiet --disable-pip-version-check; then
+if ! venv/bin/python -m pip install -r requirements.txt -r $drivers --quiet --disable-pip-version-check; then
     echo "[ERROR] The dependencies are not all installed: the reason is above."
     exit 1
 fi
 
-exec venv/bin/python serve.py --ask-password
+exec venv/bin/python serve.py --ask-password "$@"

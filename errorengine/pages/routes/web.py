@@ -17,7 +17,7 @@ from errorengine.notifications.email_service import email_service, subject_warni
 from errorengine.notifications.notification_pause import paused_until
 from errorengine.notifications.routing_service import get_operators_list
 from errorengine.pages.validators import validate_email_list
-from errorengine.sources.db_drivers import DRIVERS, DRIVER_LABELS, write_keyword
+from errorengine.sources.db_drivers import ALL_DRIVERS, DRIVER_LABELS, write_keyword
 from errorengine.utils import comma_list, counted, local_day_start_utc, server_log_info
 from errorengine.version import __version__
 
@@ -620,7 +620,8 @@ def settings():
     return render_template('settings.html', scheduler_status=get_scheduler_status(),
                            failing_queries=failing_queries, version=__version__,
                            database=database, server_log=server_log_info(),
-                           email_status=email_service.status())
+                           email_status=email_service.status(),
+                           drivers=[(driver, driver.needs()) for driver in ALL_DRIVERS.values()])
 
 
 # --- Database connections ---
@@ -673,7 +674,8 @@ def render_connection_form(conn, form=None):
                                  DatabaseConnection._password).filter_by(id=conn.id).one()
     keeps = (saved is not None and bool(saved[2])
              and database_server(saved[0], saved[1]) == database_server(conn.host, conn.port))
-    return render_template('connection_form.html', connection=conn, editing=editing, drivers=DRIVERS,
+    return render_template('connection_form.html', connection=conn, editing=editing, drivers=ALL_DRIVERS,
+                           needs={db_type: driver.needs() for db_type, driver in ALL_DRIVERS.items()},
                            password_hint=secret_hint(form is not None and bool(form.get('password')), keeps))
 
 

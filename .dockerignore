@@ -1,0 +1,15 @@
+# What the image does not need, or must not hold: the settings with the password and the key, the data
+.env*
+*.env
+!.env.example
+*.db
+compose*.yaml
+instance
+logs
+venv
+.venv
+.git
+.github
+docs
+tests
+**/__pycache__

@@ -17,6 +17,7 @@ from werkzeug.security import generate_password_hash
 from errorengine.app import CONTENT_SECURITY_POLICY
 from errorengine.models import (db, DatabaseConnection, EmailLog, ErrorRecord, MonitoredQuery, NotificationChannel,
                                 NotificationPause, QueryLog, RoutingCondition, RoutingRule)
+from errorengine.sources.db_drivers import ALL_DRIVERS
 from errorengine.utils import get_utc_now
 
 REQUIRED = os.environ.get('TEST_BROWSER') == 'required'
@@ -369,16 +370,19 @@ def test_the_lists_of_connections_and_channels(server, browser):
     page.close()
 
 
-def test_the_connection_form(server, browser):
+def test_the_connection_form(server, browser, monkeypatch):
     app, base = server
+    monkeypatch.setattr(ALL_DRIVERS['ibmi'], 'needs', lambda: ['Java 11 or later'])
     page = Page(browser, base, '/connections/new')
     page.page.select_option('#db_type', 'sqlite')
     assert not page.page.is_visible('#networkFields')
     assert page.page.inner_text('#databaseLabel').strip() != 'Database'
     page.page.select_option('#db_type', 'ibmi')
     assert page.page.is_visible('#networkFields') and not page.page.is_visible('#portField')
+    # What this computer still needs: only under the type it is about
+    assert 'needs Java 11 or later' in page.page.inner_text('[data-needs-of]:visible')
     page.page.select_option('#db_type', 'postgres')
-    assert page.page.is_visible('#portField')
+    assert page.page.is_visible('#portField') and page.page.locator('[data-needs-of]:visible').count() == 0
     assert page.page.get_attribute('#port', 'placeholder') == 'Default: 5432'
     page.close()
     page = Page(browser, base, '/connections/1/edit')

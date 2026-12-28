@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_driver.html" import driver_needs %}
 
 {% block title %}Settings - ErrorEngine{% endblock %}
 
@@ -130,6 +131,19 @@
                 <div class="flex items-center justify-center p-md">
                     <div class="spinner"></div>
                 </div>
+            </div>
+
+            <!-- Drivers of this computer: the ready ones, and what the others need -->
+            <div class="mt-md pt-md border-top" id="drivers">
+                <div class="text-muted mb-sm">Drivers</div>
+                <div class="flex flex-wrap gap-xs">
+                    {% for driver, needs in drivers if not needs %}
+                    <span class="badge badge-success">{{ driver.label }}</span>
+                    {% endfor %}
+                </div>
+                {% for driver, needs in drivers if needs %}
+                <div class="mt-sm text-sm">{{ driver_needs(driver, needs) }}</div>
+                {% endfor %}
             </div>
         </div>
     </div>

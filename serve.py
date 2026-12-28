@@ -17,9 +17,10 @@ Ctrl+C, or SIGTERM (kill, systemctl stop, docker stop), stops it once the querie
 running have finished.
 
 Address, port, threads and reverse proxy: settings in .env, see docs/configuration.md. The first start writes the
-ones ErrorEngine cannot work without (errorengine/first_start.py); with --ask-password, as start.bat and start.sh run
-it, it also asks for the password when there is none yet.
+ones ErrorEngine cannot work without (errorengine/first_start.py). A new password or key, a backup and its restore
+are options of this command, which then does only that: serve.py --help lists them.
 """
+import argparse
 import ipaddress
 import logging
 import os
@@ -93,9 +94,13 @@ def warn_about_permissions(app):
                        + ' '.join(shlex.quote(path) for path in open_files))
 
 
-def say_where_to_open(host: str, port: int, https: bool):
+def say_where_to_open(host: str, port: int, https: bool, in_container: bool):
     """The address for a browser, and who reaches it."""
     from errorengine.utils import reached_from_other_computers
+    if in_container:
+        logger.info(f"Ready on port {port} of the container: the ports in compose.yaml say who reaches it, and at "
+                    "which address")
+        return
     # 0.0.0.0 and :: stand for all the addresses of this computer: not one to open
     name = {'0.0.0.0': '127.0.0.1', '::': '::1'}.get(host, host)
     address = f"http://{f'[{name}]' if ':' in name else name}:{port}"
@@ -103,7 +108,7 @@ def say_where_to_open(host: str, port: int, https: bool):
         logger.info(f"Ready on {address}: open ErrorEngine at the https:// address of its reverse proxy")
     elif not reached_from_other_computers(host):
         logger.info(f"Ready: open {address}. Only this computer reaches it: to open it from the others see "
-                    "Network access in docs/configuration.md")
+                    "docs/installation.md, From other computers")
     else:
         logger.info(f"Ready: open {address}, or from the other computers the address of this one")
         logger.warning(f"Listening on {host} without HTTPS: from other computers the password and the session "
@@ -111,15 +116,42 @@ def say_where_to_open(host: str, port: int, https: bool):
                        "ERRORENGINE_HTTPS=true, or set ERRORENGINE_HOST=127.0.0.1")
 
 
+def read_arguments():
+    parser = argparse.ArgumentParser(prog='serve.py', description='Starts ErrorEngine. With one of the last options '
+                                     'it does only that, and stops.')
+    parser.add_argument('--ask-password', action='store_true',
+                        help='before starting, ask for the password if there is none yet (start.bat and start.sh do)')
+    parser.add_argument('--in-container', action='store_true',
+                        help='listen to who reaches the container, in place of ERRORENGINE_HOST (the Dockerfile does)')
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument('--set-password', action='store_true', help='ask for a new password, for the next start')
+    only.add_argument('--change-key', action='store_true',
+                      help='put a new key before the one that encrypts the saved passwords, for the next start')
+    only.add_argument('--backup', nargs='?', const='', metavar='FOLDER',
+                      help='copy the database, also while ErrorEngine runs, to this folder (instance/backups unless '
+                           'told), or to this file if it ends in .db')
+    only.add_argument('--restore', metavar='FILE',
+                      help='put a backup in place of the database, with ErrorEngine stopped')
+    return parser.parse_args()
+
+
 def main():
-    from errorengine.first_start import complete_settings
-    complete_settings(ask_password='--ask-password' in sys.argv)
+    arguments = read_arguments()
+    if arguments.backup is not None or arguments.restore is not None:
+        from errorengine import backup
+        sys.exit(backup.run(arguments.backup, arguments.restore))
+    from errorengine.first_start import change_key, complete_settings, set_password
+    if arguments.set_password:
+        return set_password()
+    if arguments.change_key:
+        return change_key()
+    complete_settings(arguments.ask_password)
     # Only now: config.py reads the settings when it is imported
     from waitress import create_server
     from errorengine.app import create_app
     from errorengine.config import whole_number
 
-    host = os.environ.get('ERRORENGINE_HOST') or '127.0.0.1'
+    host = '0.0.0.0' if arguments.in_container else os.environ.get('ERRORENGINE_HOST') or '127.0.0.1'
     port = whole_number('ERRORENGINE_PORT', 5000, between=(1, 65535))
     threads = max(1, whole_number('ERRORENGINE_THREADS', 4))
     proxy = (os.environ.get('ERRORENGINE_TRUSTED_PROXY') or '').strip()
@@ -159,7 +191,7 @@ def main():
     logger.info(f"Web server: up to {threads} requests at a time")
     if proxy:
         logger.info(f"Trusted reverse proxy: {proxy}")
-    say_where_to_open(host, port, app.config['HTTPS'])
+    say_where_to_open(host, port, app.config['HTTPS'], arguments.in_container)
     try:
         server.run()
     finally:

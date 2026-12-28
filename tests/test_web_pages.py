@@ -397,6 +397,41 @@ def test_settings_show_version_and_internal_database(app, client):
     assert 'Every day at 03:00 (server time)' in html   # the clock of the server, not TIMEZONE
 
 
+def test_the_pages_say_what_a_driver_needs(app, client, monkeypatch):
+    """Of three: one ready, one not installed, one that needs more than what pip installs."""
+    from errorengine.pages.routes import web
+    from errorengine.sources.db_drivers import ALL_DRIVERS
+    monkeypatch.setattr(ALL_DRIVERS['oracle'], 'library', 'not_installed_here')
+    monkeypatch.setattr(ALL_DRIVERS['ibmi'], 'needs', classmethod(lambda cls: ['Java 11 or later', 'lib/jt400.jar']))
+    monkeypatch.setattr(web, 'ALL_DRIVERS', {name: ALL_DRIVERS[name] for name in ('sqlite', 'oracle', 'ibmi')})
+    oracle = r'<strong>Oracle</strong> needs oracledb==[\d.]+:\s*<a href="[^"]+/docs/configuration\.md#database-drivers"'
+    ibmi = (r'<strong>IBM i \(AS/400\)</strong> needs Java 11 or later, lib/jt400\.jar:\s*'
+            r'<a href="[^"]+/docs/ibmi-driver\.md"')
+    drivers = client.get('/settings').get_data(as_text=True).split('id="drivers"', 1)[1].split('<!--', 1)[0]
+    assert re.findall(r'badge-success">([^<]+)<', drivers) == ['SQLite']
+    assert re.search(oracle, drivers) and re.search(ibmi, drivers)
+    form = client.get('/connections/new').get_data(as_text=True)
+    assert re.findall(r'data-needs-of="(\w+)"', form) == ['oracle', 'ibmi']
+    assert re.search(oracle, form) and re.search(ibmi, form)
+
+
+def test_a_connection_keeps_its_type_without_its_driver(app, client, monkeypatch):
+    """Not offered, its type became the first of the list, and the first save changed it."""
+    from errorengine.sources import db_drivers
+    monkeypatch.setattr(db_drivers.ALL_DRIVERS['oracle'], 'library', 'not_installed_here')
+    monkeypatch.delitem(db_drivers.DRIVERS, 'oracle', raising=False)
+    connection = DatabaseConnection(name='Orders', db_type='oracle', host='erp.local', database='X3')
+    db.session.add(connection)
+    db.session.commit()
+    form = FormValues()
+    form.feed(client.get(f'/connections/{connection.id}/edit').get_data(as_text=True))
+    assert form.values['db_type'] == ['oracle']
+    client.post(f'/connections/{connection.id}/edit', data=dict(form.values, name=['Orders of X3']))
+    db.session.refresh(connection)
+    assert (connection.name, connection.db_type) == ('Orders of X3', 'oracle')
+    assert 'Oracle' in client.get('/connections').get_data(as_text=True)
+
+
 # --- Statistics in local time ---
 
 class TestStatisticsLocalTime:

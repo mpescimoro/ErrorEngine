@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -97,6 +97,33 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: pytest tests/test_browser.py
 
+  docker:
+    # The image as docs/installation.md builds it, with Java as for IBM i: it starts healthy, every driver has what it
+    # needs from the system, a backup made in it can be restored
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          cat > compose.override.yaml <<'END'
+          services:
+            errorengine:
+              build:
+                args:
+                  PACKAGES: default-jre-headless
+          END
+      - run: docker compose up -d --wait
+      - run: |
+          docker compose exec -T errorengine python - <<'END'
+          import ibm_db, oracledb, psycopg, pymssql, pymysql
+          from errorengine.sources.db_drivers.jvm import find_java, version
+          assert version(find_java()) >= 11
+          END
+      - run: docker compose exec -T errorengine python serve.py --backup /data/copy.db
+      - run: docker compose stop && docker compose run --rm errorengine --restore /data/copy.db
+      - run: docker compose up -d --wait
+      - run: docker compose logs
+        if: always()
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
@@ -106,4 +133,4 @@ jobs:
           python-version: "3.13"
       - run: pip install pip-audit==2.10.1
       # Fails when a pinned dependency has a known vulnerability
-      - run: pip-audit -r requirements.txt
+      - run: pip-audit -r requirements.txt -r requirements-drivers.txt

@@ -1,14 +1,12 @@
 """
 Database drivers: connections closed through the driver, the default port for a connection
-saved without one, what a statement changes kept only where writes are allowed, the IBM i JVM
-started once, big DECIMAL values kept exact.
+saved without one, what a statement changes kept only where writes are allowed, big DECIMAL
+values kept exact. Java for IBM i is in test_jvm.py.
 """
 import contextlib
 import importlib.util
 import re
 import sys
-import threading
-import time
 import types
 from unittest.mock import MagicMock, patch
 
@@ -261,7 +259,7 @@ def jt400(monkeypatch):
     java_sql.DriverManager = types.SimpleNamespace(getConnection=lambda url, user, password: urls.append(url))
     monkeypatch.setitem(sys.modules, 'java', types.ModuleType('java'))
     monkeypatch.setitem(sys.modules, 'java.sql', java_sql)
-    monkeypatch.setattr(ibmi, '_ensure_jvm', lambda: None)
+    monkeypatch.setattr(ibmi.jvm, 'ensure_started', lambda: None)
     monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
     return urls
 
@@ -274,22 +272,23 @@ class TestFieldsOfAS400AndIBMi:
         from errorengine.sources.db_drivers.ibmi import IBMiDriver
         fields = {'host': 'erp.local', 'port': 446, 'database': 'LIB', 'username': 'USER', 'password': 'pass;word'}
         fields[field] += ';HOSTNAME=elsewhere'
-        says = f"{'Username' if field == 'username' else field.capitalize()}: the character ; is not allowed"
+        label = {'host': 'Host', 'database': 'Library', 'username': 'Username'}[field]
+        says = f'{label}: the character ; is not allowed'
         assert IBMiDriver().test_connection(**fields) == {'status': 'error', 'message': says}
         assert jt400 == []
         if importlib.util.find_spec('ibm_db'):
             from errorengine.sources.db_drivers.as400 import AS400Driver
             with edges.ibm_db() as ibm_db:
-                assert AS400Driver().test_connection(**fields)['message'] == says
+                assert AS400Driver().test_connection(**fields)['message'] == says.replace('Library', 'Database')
                 ibm_db.connect.assert_not_called()
 
     def test_a_saved_connection_too(self, app, jt400):
-        # A saved connection reaches the driver only where JPype is installed: requirements.txt lets you leave it out
+        # A saved connection reaches the driver only where JPype is installed: who chooses the drivers may leave it out
         pytest.importorskip('jpype', reason='the IBM i driver needs JPype, not installed here')
         connection = DatabaseConnection(name='IBM i', db_type='ibmi', host='erp.local', database='LIB;proxy server=x')
         db.session.add(connection)
         db.session.commit()
-        with pytest.raises(ValueError, match='Database: the character ; is not allowed'):
+        with pytest.raises(ValueError, match='Library: the character ; is not allowed'):
             connection.execute_query('SELECT 1 FROM SYSIBM.SYSDUMMY1')
         assert jt400 == []
 
@@ -304,6 +303,16 @@ class TestFieldsOfAS400AndIBMi:
         assert jt400[1] == jt400[0][:-len(';access=read only')]
 
 
+def test_a_connection_whose_driver_is_not_installed_says_what_it_needs(app, monkeypatch):
+    from errorengine.sources import db_drivers
+    monkeypatch.setattr(db_drivers.ALL_DRIVERS['oracle'], 'library', 'not_installed_here')
+    monkeypatch.delitem(db_drivers.DRIVERS, 'oracle', raising=False)
+    with pytest.raises(ValueError, match=r'^The Oracle driver is not installed: it needs oracledb==[\d.]+ \(docs/'):
+        db_drivers.get_driver('oracle')
+    with pytest.raises(ValueError, match='^Unknown type of database: access. The known ones: sqlite, oracle, '):
+        db_drivers.get_driver('access')
+
+
 @pytest.mark.parametrize('db_type', ['sqlite', 'oracle', 'postgres', 'mysql', 'sqlserver', 'as400', 'ibmi'])
 def test_a_connection_that_fails_says_why_without_its_secrets(monkeypatch, db_type):
     """Every driver, AS/400 and IBM i too: the error of the test of a connection goes through the same redaction."""
@@ -315,66 +324,6 @@ def test_a_connection_that_fails_says_why_without_its_secrets(monkeypatch, db_ty
     monkeypatch.setattr(driver, 'open', refused)
     result = driver.test_connection('erp.local', 446, 'LIB', 'admin', 's3cret')
     assert result['status'] == 'error' and 'erp.local' in result['message'] and 's3cret' not in result['message']
-
-
-def test_jvm_started_once_with_threads_in_parallel(monkeypatch):
-    from errorengine.sources.db_drivers import ibmi
-    started = []
-
-    def start_jvm(**kwargs):
-        if started:
-            raise OSError('JVM is already started')
-        time.sleep(0.05)
-        started.append(True)
-
-    fake = types.ModuleType('jpype')
-    fake.isJVMStarted = lambda: bool(started)
-    fake.startJVM = start_jvm
-    monkeypatch.setitem(sys.modules, 'jpype', fake)
-    monkeypatch.setitem(sys.modules, 'jpype.imports', types.ModuleType('jpype.imports'))
-    monkeypatch.setattr(ibmi, '_jvm_started', False)
-    monkeypatch.setattr(ibmi.os.path, 'exists', lambda path: True)
-
-    errors, barrier = [], threading.Barrier(4)
-
-    def worker():
-        barrier.wait()
-        try:
-            ibmi._ensure_jvm()
-        except Exception as e:
-            errors.append(e)
-    threads = [threading.Thread(target=worker) for _ in range(4)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert errors == [] and started == [True]
-
-
-def test_a_java_that_does_not_start_says_why_at_every_check(monkeypatch):
-    """
-    JPype refuses Java 8 once it has started it, and a JVM does not start twice in a process: the checks after the
-    first said only "No module named 'java'".
-    """
-    from errorengine.sources.db_drivers import ibmi
-    started = []
-
-    def start_jvm(**kwargs):
-        started.append(True)
-        raise RuntimeError('Java version too old. Java 9 or later is required')
-
-    fake = types.ModuleType('jpype')
-    fake.isJVMStarted = lambda: bool(started)
-    fake.startJVM = start_jvm
-    monkeypatch.setitem(sys.modules, 'jpype', fake)
-    monkeypatch.setattr(ibmi, '_jvm_started', False)
-    monkeypatch.setattr(ibmi, '_jvm_failure', None)
-    monkeypatch.setattr(ibmi.os.path, 'exists', lambda path: True)
-    for _ in range(3):
-        with pytest.raises(RuntimeError, match=r'^Java did not start: Java version too old\. Java 9 or later is '
-                                               r'required\. IBM i needs Java 11 or later .*restart ErrorEngine'):
-            ibmi._ensure_jvm()
-    assert started == [True]
 
 
 def test_big_integer_decimal_stays_exact():

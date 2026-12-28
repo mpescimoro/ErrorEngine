@@ -1,6 +1,8 @@
 # ============================================
-# ErrorEngine - Requirements (Python 3.11 - 3.14)
+# ErrorEngine - Requirements (Python 3.11 - 3.15)
 # ============================================
+# start.bat, start.sh and the Docker image install these and the database drivers. By hand:
+#   pip install -r requirements.txt -r requirements-drivers.txt
 # Development and tests: pip install -r requirements-dev.txt
 
 # Flask and extensions
@@ -15,29 +17,6 @@ SQLAlchemy==2.0.55
 # Encryption of the passwords saved in the database (ERRORENGINE_ENCRYPTION_KEY)
 cryptography==50.0.2
 
-# Database drivers
-# ----------------
-# All drivers are installed by default: put a '#' in front of the ones you don't use.
-
-# Oracle
-oracledb==26.1.0
-
-# PostgreSQL
-psycopg[binary]==3.3.9
-
-# MySQL
-PyMySQL==1.2.3
-
-# SQL Server
-pymssql==2.4.6
-
-# AS/400 (DB2 via DRDA) - needs DRDA configured on the server
-ibm_db==3.3.0
-
-# IBM i (AS/400 via JDBC) - needs Java 11 or later and lib/jt400.jar, see docs/ibmi-driver.md.
-# 1.8 or later: it detaches from Java the threads that end, one for each connection.
-JPype1==1.8.1
-
 # HTTP/API
 requests==2.34.2
 urllib3==2.8.0
@@ -49,3 +28,21 @@ waitress==3.0.2
 # Utilities
 python-dotenv==1.2.4
 tzlocal==5.4.5
+
+# What the packages above and the drivers need: pinned too, so that two installations are the same
+APScheduler==3.11.4
+blinker==1.9.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+greenlet==3.5.6
+idna==3.22
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+packaging==26.4
+pycparser==3.12
+python-dateutil==4.0.0
+typing_extensions==4.16.0
+tzdata==2026.6

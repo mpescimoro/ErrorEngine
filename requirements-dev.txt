@@ -1,9 +1,10 @@
 # ============================================
 # Development / Testing Dependencies
 # ============================================
-# Install with: pip install -r requirements-dev.txt (includes requirements.txt)
+# Install with: pip install -r requirements-dev.txt (includes the other two)
 
 -r requirements.txt
+-r requirements-drivers.txt
 
 pytest==9.2.0
 

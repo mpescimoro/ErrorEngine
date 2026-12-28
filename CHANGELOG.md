@@ -1,8 +1,33 @@
 # Changelog
 
+## 2.6.8
+
+**Check before upgrading.** The database drivers have a file of their own, `requirements-drivers.txt`, and all of them are installed. If you had put a `#` before some of them in `requirements.txt`, copy the new file as `requirements-override.txt` and delete there the lines you do not need ([Database drivers](docs/configuration.md#database-drivers)). Who installs the packages by hand names both files: `pip install -r requirements.txt -r requirements-drivers.txt`. For IBM i nothing to do: a `JAVA_HOME` already set goes on working.
+
+**Added**
+- Docker: `docker compose run --rm errorengine --set-password`, then `docker compose up -d` ([Installation](docs/installation.md#docker)). The database, the log and the key stay in a volume; the settings go in `compose.override.yaml`, which an update does not touch
+- `.\start.bat --backup`, or `bash start.sh --backup`, copies the database while ErrorEngine runs, and checks the copy. `--restore` puts it back, there or on another computer, and keeps the database it replaces ([Backup and restore](docs/installation.md#backup-and-restore))
+- `--set-password` chooses a new password, and `--change-key` a new key for the saved passwords, without opening `.env`
+- **Settings** shows which database drivers are ready and what the others need. The connection form offers all of them, and says it for the chosen type
+- Python 3.15
+- A guide to the [installation](docs/installation.md) on Windows, Linux and Docker: starting with the computer, HTTPS for the other computers, updating, backup
+
+**Changed**
+- IBM i: ErrorEngine finds Java by itself, where the installers put it, without `JAVA_HOME`, the `Path` or a restart. It passes over a Java older than 11, as the one of java.com, and the log says which one it uses; `ERRORENGINE_JAVA_HOME` in `.env` chooses another one. A JRE is enough. [Its guide](docs/ibmi-driver.md) is written again: install Java, download the driver, create the connection
+- The connection form calls the library of IBM i **Library**, where it said Database
+- Every package is pinned to a version, those that the packages need too: two installations are the same. `requirements.txt` changed, `ibm_db` is 3.4.0
+- `start.bat` with an option ends without waiting for a key, and gives back the exit code
+- After a change of `ERRORENGINE_ENCRYPTION_KEY` the log says at every start that the old key can be removed, as long as it is there
+- git ignores every copy of `.env`, as `.env.bak`, where it ignored `.env` alone
+
+**Fixed**
+- A connection whose driver is not installed was shown in its form as the first type of the list, and a save changed it
+- On Windows ErrorEngine did not find a Java that `java -version` found: the library it starts Java with does not look in the `Path`
+- With the current Python, 3.15, the installation stopped at `ibm_db`, which had no version for it. On ARM, as a Raspberry Pi or Docker on a recent Mac, where it has none, it is left out
+
 ## 2.6.7
 
-**Check before upgrading.** ErrorEngine now answers only the computer it runs on. If others reach it directly, as the browsers of the users, a reverse proxy on another machine or a monitor that reads `/api/health`, or it runs in a container, put `ERRORENGINE_HOST=0.0.0.0` in `.env` first ([Running in production](docs/configuration.md#running-in-production)). Nothing changes behind a proxy on the same machine that forwards to `127.0.0.1` or `localhost`. Scripts that read dates from the API find them all in one form, in UTC: `2026-11-13T17:00:00Z`.
+**Check before upgrading.** ErrorEngine now answers only the computer it runs on. If others reach it directly, as the browsers of the users, a reverse proxy on another machine or a monitor that reads `/api/health`, or it runs in a container, put `ERRORENGINE_HOST=0.0.0.0` in `.env` first ([From other computers](docs/installation.md#from-other-computers)). Nothing changes behind a proxy on the same machine that forwards to `127.0.0.1` or `localhost`. Scripts that read dates from the API find them all in one form, in UTC: `2026-11-13T17:00:00Z`.
 
 **Added**
 - The first start of a new installation writes `.env` by itself: the key that encrypts the saved passwords, the time zone of the computer and the password, which `start.bat` and `start.sh` ask for in the terminal. A `.env` with its key and its password stays as it is. Where the database is already there, a missing key still stops ErrorEngine: a new one could not read the passwords saved with the old one

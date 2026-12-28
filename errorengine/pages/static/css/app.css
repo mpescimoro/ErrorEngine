@@ -119,6 +119,9 @@ h2 { font-size: 1.5rem; }
 h3 { font-size: 1.25rem; }
 h4 { font-size: 1.125rem; }
 
+/* A link inside a text; the others have a class of their own */
+a:not([class]) { color: var(--color-primary-dark); }
+
 .text-muted { color: var(--color-text-muted); }
 .text-success { color: var(--color-success) !important; }
 .text-warning { color: var(--color-warning) !important; }

@@ -66,3 +66,17 @@ curl -H "Authorization: Bearer $TOKEN" "http://localhost:5000/api/stats/overview
 # Health check (no token)
 curl http://localhost:5000/api/health
 ```
+
+In PowerShell:
+
+```powershell
+$headers = @{ Authorization = 'Bearer your-api-token' }
+
+# Active errors
+Invoke-RestMethod http://localhost:5000/api/errors -Headers $headers
+
+# Pause the notifications for 2 hours of planned work, then end the pause
+$pause = 'http://localhost:5000/api/notifications/pause'
+Invoke-RestMethod $pause -Method Post -Headers $headers -ContentType application/json -Body '{"minutes": 120}'
+Invoke-RestMethod $pause -Method Delete -Headers $headers
+```

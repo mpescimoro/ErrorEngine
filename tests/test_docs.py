@@ -30,7 +30,8 @@ def test_every_setting_is_documented():
     documented = {name for pair in documented for name in pair if name}
     example_text = (ROOT / '.env.example').read_text(encoding='utf-8')
     example = set(re.findall(r'^#? ?([A-Z_]{3,})=', example_text, re.M))
-    code = variables_read_by_the_code() - {'PATH'}   # of Windows: where the AS/400 driver puts the DLLs of ibm_db
+    # Written, not read: the DLLs of ibm_db on Windows, and the Java chosen for JPype
+    code = variables_read_by_the_code() - {'PATH', 'JAVA_HOME'}
 
     assert code - documented == set(), 'read by the code, missing from docs/configuration.md'
     assert documented - code == set(), 'in docs/configuration.md, never read by the code'
@@ -40,13 +41,20 @@ def test_every_setting_is_documented():
     assert 'docs/configuration.md' in example_text
 
 
+def test_the_guides_download_the_driver_the_messages_name():
+    from errorengine.sources.db_drivers.jvm import JT400_URL
+    for guide, times in (('docs/ibmi-driver.md', 2), ('lib/README.txt', 2)):
+        text = (ROOT / guide).read_text(encoding='utf-8')
+        assert re.findall(r'https://repo1\S+', text) == [JT400_URL] * times, guide
+
+
 def test_the_driver_table_matches_what_the_drivers_declare():
     """
-    Name, what pip installs (as requirements.txt), port, and the ; refused where the driver joins the fields; and a
-    point for each driver on what stands below the check.
+    Name, what pip installs (as requirements-drivers.txt), port, and the ; refused where the driver joins the fields;
+    and a point for each driver on what stands below the check.
     """
     from errorengine.sources.db_drivers import ALL_DRIVERS
-    requirements = (ROOT / 'requirements.txt').read_text(encoding='utf-8')
+    requirements = (ROOT / 'requirements-drivers.txt').read_text(encoding='utf-8')
     table = CONFIGURATION.split('| Database | Library | Port | Notes |\n', 1)[1].split('\n\n', 1)[0]
     rows = {cells[0]: cells[1:] for cells in
             ([cell.strip() for cell in line.strip('|').split('|')] for line in table.splitlines()[1:])}
@@ -63,18 +71,21 @@ def test_the_driver_table_matches_what_the_drivers_declare():
 
 
 def test_links_point_to_existing_files_and_headings():
-    for page in [ROOT / 'README.md', ROOT / '.github' / 'CONTRIBUTING.md'] + DOCS:
-        text = page.read_text(encoding='utf-8')
-        for target in re.findall(r'\]\(([^)\s]+)\)', text):
-            if target.startswith(('http://', 'https://', 'mailto:')):
-                continue
-            path, _, anchor = target.partition('#')
-            file = (page.parent / path).resolve() if path else page
-            assert file.exists(), f'{page.name}: {target}'
-            if anchor and file.suffix == '.md':
-                headings = re.findall(r'^#+ (.+)$', file.read_text(encoding='utf-8'), re.M)
-                slugs = {re.sub(r'[^a-z0-9 -]', '', h.lower()).strip().replace(' ', '-') for h in headings}
-                assert anchor in slugs, f'{page.name}: {target}'
+    from errorengine.sources.db_drivers import ALL_DRIVERS
+    links = [(page, target) for page in [ROOT / 'README.md', ROOT / '.github' / 'CONTRIBUTING.md'] + DOCS
+             for target in re.findall(r'\]\(([^)\s]+)\)', page.read_text(encoding='utf-8'))]
+    # The pages link the one that says how to get what a driver needs
+    links += [(ROOT / 'docs' / 'pages', driver.guide) for driver in ALL_DRIVERS.values()]
+    for page, target in links:
+        if target.startswith(('http://', 'https://', 'mailto:')):
+            continue
+        path, _, anchor = target.partition('#')
+        file = (page.parent / path).resolve() if path else page
+        assert file.exists(), f'{page.name}: {target}'
+        if anchor and file.suffix == '.md':
+            headings = re.findall(r'^#+ (.+)$', file.read_text(encoding='utf-8'), re.M)
+            slugs = {re.sub(r'[^a-z0-9 -]', '', h.lower()).strip().replace(' ', '-') for h in headings}
+            assert anchor in slugs, f'{page.name}: {target}'
 
 
 def test_api_reference_lists_existing_endpoints(app):
@@ -139,10 +150,8 @@ def test_docs_use_the_interface_labels():
     # The ROADMAP names what is not there yet
     for page in [ROOT / 'README.md'] + [doc for doc in DOCS if doc.name != 'ROADMAP.md']:
         for label in re.findall(r'\*\*([A-Z][A-Za-z ]+?)\*\*', page.read_text(encoding='utf-8')):
-            if label in ('Required', 'Log', 'Network access', 'External monitoring', 'Backup',
-                         'Requirements', 'Windows', 'Linux', 'Databases and APIs', 'Notifications',
-                         'Conditional routing', 'Triage', 'Scheduling', 'Reliable delivery', 'Self', 'Self-hosted',
-                         'Windows service or scheduled task', 'Java', 'JPype', 'jt400', 'ibm_db', 'pyodbc'):
+            if label in ('Databases and APIs', 'Triage', 'Scheduling', 'Reliable delivery',   # features, in the README
+                         'Windows', 'Linux', 'Linux and macOS', 'Docker', 'IIS'):
                 continue
             assert label in templates, f'{page.name}: **{label}**'
 

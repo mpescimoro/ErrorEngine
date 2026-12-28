@@ -1,14 +1,11 @@
 """
 The database drivers: one line each in REGISTRY. A driver is a module of this folder with its class, which
 declares what the form, the documentation and the check of writes need (see DatabaseDriver). Its library is
-imported only to connect: a driver whose library is missing stays known, and is not offered.
+imported only to connect: a driver whose library is missing stays known, and the pages say what it needs.
 """
 import importlib
-import logging
 
 from flask import current_app
-
-logger = logging.getLogger(__name__)
 
 # The type a connection saves: the module of this folder and the class of its driver
 REGISTRY = {
@@ -28,11 +25,9 @@ def _driver_class(path: str):
 
 
 ALL_DRIVERS = {db_type: _driver_class(path) for db_type, path in REGISTRY.items()}
+DRIVER_LABELS = {db_type: driver.label for db_type, driver in ALL_DRIVERS.items()}
 # The drivers whose library is installed: the ones a connection can use
 DRIVERS = {db_type: driver for db_type, driver in ALL_DRIVERS.items() if driver.installed()}
-DRIVER_LABELS = {db_type: driver.label for db_type, driver in DRIVERS.items()}
-for _missing in (driver for db_type, driver in ALL_DRIVERS.items() if db_type not in DRIVERS):
-    logger.debug(f"{_missing.label} driver not available (pip install {_missing.package})")
 
 
 def write_keyword(sql: str, db_type: str = None):
@@ -59,12 +54,11 @@ def row_limit():
 def get_driver(db_type: str, connect_timeout: float = None, query_timeout: float = None, max_rows: int = None,
                writes: bool = False):
     """An instance of the requested driver; writes: whether its connections may change data."""
-    driver_class = DRIVERS.get(db_type.lower())
+    driver_class = ALL_DRIVERS.get(db_type.lower())
     if not driver_class:
-        available = ', '.join(DRIVERS.keys())
-        raise ValueError(
-            f"Driver not supported or not installed: {db_type}. "
-            f"Available: {available}"
-        )
+        raise ValueError(f"Unknown type of database: {db_type}. The known ones: {', '.join(ALL_DRIVERS)}")
+    if db_type.lower() not in DRIVERS:
+        raise ValueError(f"The {driver_class.label} driver is not installed: it needs "
+                         f"{', '.join(driver_class.needs())} (docs/{driver_class.guide})")
     return driver_class(connect_timeout=connect_timeout, query_timeout=query_timeout, max_rows=max_rows,
                         writes=writes)

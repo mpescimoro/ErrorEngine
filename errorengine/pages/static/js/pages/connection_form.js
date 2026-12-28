@@ -1,6 +1,9 @@
 // The fields the selected type needs, as its driver declares them on the option
 function showFieldsOfType() {
-    const driver = document.getElementById('db_type').selectedOptions[0].dataset;
+    const type = document.getElementById('db_type');
+    const driver = type.selectedOptions[0].dataset;
+    document.querySelectorAll('[data-needs-of]').forEach(
+        needs => needs.classList.toggle('hidden', needs.dataset.needsOf !== type.value));
     document.getElementById('port').placeholder = driver.port ? `Default: ${driver.port}` : 'N/A';
     document.getElementById('networkFields').style.display = driver.network === '1' ? 'block' : 'none';
     document.getElementById('portField').style.display = driver.portField === '1' ? '' : 'none';

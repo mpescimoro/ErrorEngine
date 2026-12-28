@@ -1,68 +1,16 @@
 """IBM i (AS/400) driver via JT400 JDBC.
 
 Uses JTOpen (open source) to connect to IBM i.
-Requires: Java 11+, JPype1 1.8.1 (requirements.txt), jt400.jar in lib/
+Requires: Java 11+ (jvm.py finds and starts it), JPype1 1.8.1 (requirements-drivers.txt), jt400.jar in lib/
 
 Why all this mess? See docs/ibmi-driver.md
 """
-import logging
-import os
-import threading
 from datetime import datetime
 from decimal import Decimal
 
-from errorengine import JT400_JAR
+from . import jvm
 from .base import DatabaseDriver
 from .reading import DB2
-
-logger = logging.getLogger(__name__)
-
-_jvm_started = False
-# Queries run in parallel: only one thread may start the JVM, the others wait for it
-_jvm_lock = threading.Lock()
-# Why the JVM did not start: it does not start twice in a process, so every check says why until a restart
-_jvm_failure = None
-
-
-def _ensure_jvm():
-    """Starts the JVM if it is not running yet (once, even with threads in parallel)."""
-    if _jvm_started:
-        return
-    with _jvm_lock:
-        if not _jvm_started:
-            _start_jvm()
-
-
-def _start_jvm():
-    global _jvm_started, _jvm_failure
-    import jpype
-
-    if _jvm_failure:
-        raise RuntimeError(_jvm_failure)
-    if jpype.isJVMStarted():
-        _jvm_started = True
-        return
-
-    # Find jt400.jar
-    jar_path = str(JT400_JAR)
-
-    if not os.path.exists(jar_path):
-        raise FileNotFoundError(
-            f"jt400.jar not found at {jar_path}\n"
-            "Download it from: https://repo1.maven.org/maven2/net/sf/jt400/jt400/20.0.7/jt400-20.0.7.jar\n"
-            "Rename it to jt400.jar and put it in the lib/ folder"
-        )
-
-    try:
-        jpype.startJVM(classpath=[jar_path])
-    except Exception as e:
-        # As with Java 8, which JPype refuses once started: the next checks said only "No module named 'java'"
-        _jvm_failure = (f"Java did not start: {str(e).rstrip('.')}. IBM i needs Java 11 or later "
-                        "(docs/ibmi-driver.md); restart ErrorEngine once it is fixed")
-        raise RuntimeError(_jvm_failure) from e
-    import jpype.imports  # Enables Java imports
-    _jvm_started = True
-    logger.info("JVM started for the IBM i driver")
 
 
 def _attach_as_daemon():
@@ -93,21 +41,28 @@ class IBMiDriver(DatabaseDriver):
     autocommit = True    # as JT400 opens the connection: each statement is saved as it runs
     # JT400 connects to the host servers of IBM i on their own ports: a port typed in the form would not be used
     port_field = False
+    database_label = 'Library'
+    database_help = 'Where the tables are that the query names without a library, e.g. MYLIB'
     library = 'jpype'
     package = 'JPype1'
+    guide = 'ibmi-driver.md'
     semicolon_free = ('host', 'database', 'username')
     reading = DB2
 
+    @classmethod
+    def needs(cls) -> list:
+        return super().needs() or jvm.needs()
+
     def open(self, host: str, port: int, database: str, username: str, password: str):
-        # The JVM starts in the calling thread: the connection thread, which can
+        # Java starts in the calling thread: the connection thread, which can
         # hang on a silent host, attaches as a daemon and does not keep the process alive.
-        # A ; is refused first: without the jar the JVM would fail and hide the reason
+        # A ; is refused first: without the jar Java would not start and hide the reason
         self.check_fields(host, database, username)
-        _ensure_jvm()
+        jvm.ensure_started()
         return super().open(host, port, database, username, password)
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
-        """Connection via JT400 JDBC, once open() has started the JVM."""
+        """Connection via JT400 JDBC, once open() has started Java."""
         _attach_as_daemon()
 
         from java.sql import DriverManager

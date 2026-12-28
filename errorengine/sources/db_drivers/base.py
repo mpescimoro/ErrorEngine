@@ -7,6 +7,7 @@ import logging
 import math
 import threading
 
+from errorengine import ROOT
 from errorengine.utils import redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,8 @@ class DatabaseDriver(ABC):
     # The module it connects with, imported only to connect, and what pip installs for it ('' if nothing)
     library = ''
     package = ''
+    # The document that says how to get what the driver needs, and its heading
+    guide = 'configuration.md#database-drivers'
     # The fields the driver joins into the text of the connection: a ; there would add a setting of its own
     semicolon_free = ()
     # How its database reads the text of a query (reading.Reading): every driver declares it
@@ -161,6 +164,14 @@ class DatabaseDriver(ABC):
     @classmethod
     def installed(cls) -> bool:
         return not cls.library or importlib.util.find_spec(cls.library) is not None
+
+    @classmethod
+    def needs(cls) -> list:
+        """What the driver still needs on this computer, for the pages: its line for pip, if it is not installed."""
+        if cls.installed():
+            return []
+        lines = (ROOT / 'requirements-drivers.txt').read_text(encoding='utf-8').splitlines()
+        return [line for line in lines if line.startswith(f'{cls.package}==')]
 
     def run(self, connection, sql: str) -> tuple:
         """
@@ -204,7 +215,8 @@ class DatabaseDriver(ABC):
         A ; in a field joined into the text of the connection would add a setting of its own, as another host
         where the saved password goes. Refused before connecting, also for a connection saved before.
         """
-        fields = {'host': ('Host', host), 'database': ('Database', database), 'username': ('Username', username)}
+        fields = {'host': ('Host', host), 'database': (self.database_label, database),
+                  'username': ('Username', username)}
         for label, value in (fields[name] for name in self.semicolon_free):
             if value and ';' in str(value):
                 raise ValueError(f"{label}: the character ; is not allowed")

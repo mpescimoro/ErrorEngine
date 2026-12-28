@@ -8,8 +8,14 @@ venv/
 env/
 .venv/
 
-# Environment variables
-.env
+# Settings, with the password and the key: .env and every copy of it (.env.bak, .env_old)
+.env*
+*.env
+!.env.example
+
+# The choices of this installation: the database drivers, and the settings of Docker
+requirements-override.txt
+compose.override.yaml
 
 # Database
 instance/

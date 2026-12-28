@@ -256,12 +256,15 @@ def _log(found: dict, database):
     from errorengine.models import db
     if found['older']:
         logger.info(f"Passwords and tokens of an older key: {found['older']} encrypted again with the first key of "
-                    "ERRORENGINE_ENCRYPTION_KEY" + ('' if found['unreadable'] else ': the other keys can be removed'))
+                    "ERRORENGINE_ENCRYPTION_KEY")
         if database is None and db.engine.url.get_backend_name() != 'sqlite':
             logger.warning("The internal database is not SQLite: the values of the older key may stay in its files "
                            "until its own maintenance removes them")
     if found['rebuilt']:
         logger.info("Database file rebuilt: the old values are no longer in it")
+    if len(_keys()) > 1 and not found['unreadable']:
+        logger.info("Nothing in the database needs more than the first key of ERRORENGINE_ENCRYPTION_KEY: the other "
+                    "keys can be removed")
     if found['unreadable']:
         logger.warning(f"Passwords and tokens that ERRORENGINE_ENCRYPTION_KEY cannot read, in "
                        f"{', '.join(found['unreadable'])}: they were saved with another key. Put that key back in the "
