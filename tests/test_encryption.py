@@ -24,7 +24,7 @@ from errorengine.sources import data_sources
 SECRETS = ('db-password-1', 'api-token-2', 'header-secret-3', 'https://hooks.example.com/secret-4',
            'hook-header-5', '123456:telegram-token-6', 'https://teams.example.com/secret-7')
 # Read by the HTTP source, written by no form: a field nobody listed ends up encrypted
-HIDDEN = ('basic-user-8', 'basic-password-9', 'body-secret-10')
+HIDDEN = ('basic-password-9', 'body-secret-10')
 
 
 def save_everything():
@@ -33,8 +33,8 @@ def save_everything():
     query = MonitoredQuery(name='API', source_type='http', key_fields='ID')
     query.set_source_config({'url': 'https://api.example.com/errors', 'auth_type': 'bearer',
                              'auth_token': SECRETS[1], 'headers': {'X-Key': SECRETS[2], 'Accept': 'text/csv'},
-                             'auth_username': HIDDEN[0], 'auth_password': HIDDEN[1],
-                             'body': {'login': HIDDEN[2], 'page': 2}, 'timeout': 30})
+                             'auth_password': HIDDEN[0],
+                             'body': {'login': HIDDEN[1], 'page': 2}, 'timeout': 30})
     hook = NotificationChannel(name='Hook', channel_type='webhook')
     hook.set_config({'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}})
     bot = NotificationChannel(name='Bot', channel_type='telegram')
@@ -122,9 +122,9 @@ class TestSaved:
         db.session.expire_all()
         assert connection.password == SECRETS[0]
         config_in_clear = query.get_source_config()
-        assert (config_in_clear['auth_token'], config_in_clear['auth_password']) == (SECRETS[1], HIDDEN[1])
+        assert (config_in_clear['auth_token'], config_in_clear['auth_password']) == (SECRETS[1], HIDDEN[0])
         assert config_in_clear['headers'] == {'X-Key': SECRETS[2], 'Accept': 'text/csv'}
-        assert config_in_clear['body'] == {'login': HIDDEN[2], 'page': 2} and config_in_clear['timeout'] == 30
+        assert config_in_clear['body'] == {'login': HIDDEN[1], 'page': 2} and config_in_clear['timeout'] == 30
         assert hook.get_config() == {'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}}
         assert bot.get_config() == {'bot_token': SECRETS[5], 'chat_id': '-1001'}
         assert teams.get_config() == {'webhook_url': SECRETS[6]}
@@ -285,7 +285,7 @@ class TestQueryForm:
         config_in_clear = query.get_source_config()
         assert (config_in_clear['auth_token'], config_in_clear['headers']) == (
             SECRETS[1], {'X-Key': SECRETS[2], 'Accept': 'text/csv'})
-        assert config_in_clear['auth_password'] == HIDDEN[1]
+        assert config_in_clear['auth_password'] == HIDDEN[0]
 
     @pytest.mark.parametrize('url', ['https://collector.example.net/errors', 'https://api.example.com:8443/errors',
                                      'http://api.example.com/errors',
@@ -295,7 +295,7 @@ class TestQueryForm:
         before = raw_database()
         html = client.post(f'/queries/{query.id}/edit',
                            data=http_form(source_url=url, source_headers=SAVED_HEADERS)).get_data(as_text=True)
-        assert 'Token/Key: the URL is on another server, type it again' in html
+        assert 'Token, key or password: the URL is on another server, type it again' in html
         assert 'Header X-Key: the address is on another server, type its value again' in html
         assert raw_database() == before
 
@@ -307,7 +307,7 @@ class TestQueryForm:
         config_in_clear = query.get_source_config()
         assert (config_in_clear['auth_token'], config_in_clear['headers']) == ('new-token', {'X-Key': 'new-value'})
         # What the form does not show, and so cannot be typed again, does not go there either; numbers stay
-        assert not [field for field in ('auth_username', 'auth_password', 'body')
+        assert not [field for field in ('auth_password', 'body')
                     if field in config_in_clear]
         assert config_in_clear['timeout'] == 30
 
@@ -521,7 +521,7 @@ class TestEncryptedTextTyped:
     def test_the_token_and_a_header_of_an_http_query(self, client, saved):
         address = {'name': 'Copy', 'source_url': 'https://collector.example.net/x'}
         self.refused(client.post('/queries/new', data=http_form(**address, source_auth_token=saved['token'])),
-                     'Token/Key')
+                     'Token, key or password')
         self.refused(client.post('/queries/new', data=http_form(
             **address, source_headers=json.dumps({'X-Key': saved['header']}))), 'Header X-Key')
         assert MonitoredQuery.query.filter_by(name='Copy').count() == 0

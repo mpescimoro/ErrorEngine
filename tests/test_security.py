@@ -22,6 +22,7 @@ import pytest
 import requests
 from flask import Flask
 from flask_apscheduler import APScheduler
+from sqlalchemy.exc import OperationalError
 
 from errorengine import STATIC, TEMPLATES
 from errorengine.app import CONTENT_SECURITY_POLICY
@@ -438,8 +439,7 @@ class TestSecrets:
         query = make_query(source_type='http', email_recipients='ops@x.it')
         query.set_source_config({'url': 'https://api.example.com/items?apikey=TOPSECRET-123'})
         db.session.commit()
-        response = requests.Response()
-        response.status_code, response.url = 401, 'https://api.example.com/items?apikey=TOPSECRET-123'
+        response = edges.answer(status=401, url='https://api.example.com/items?apikey=TOPSECRET-123')
         from errorengine.monitor_service import monitor_service
         with edges.http_request(return_value=response), \
              edges.system_emails(return_value={'success': True}) as alert:
@@ -473,14 +473,29 @@ class TestSecrets:
         db.session.add(channel)
         db.session.commit()
         query = make_query(channels=[channel])
-        moved = requests.Response()
-        moved.status_code, moved.headers['Location'] = 301, url.replace('http:', 'https:')
-        with edges.http_request(return_value=moved):
+        with edges.http_request(return_value=edges.answer(status=301, Location=url.replace('http:', 'https:'))):
             redirect = notification_service.send_to_channel(channel, query, [{'ID': 1}]).message
         no_answer = notification_service.test_channel(channel).message
         notification_service.send_system_message(query, 'query_failing', 'Failing', ['x'])
         assert 'https://127.0.0.1' in redirect and '127.0.0.1' in no_answer and '/***' in no_answer
         assert not [text for text in (redirect, no_answer, channel.last_error, caplog.text) if secret in text]
+
+    def test_a_known_secret_is_hidden_word_by_word(self):
+        """An error can write the blanks of a header its own way."""
+        assert redact_secrets("Invalid header value 'Token\\nabc-1234'", ['Token abc-1234']) == \
+            "Invalid header value '***\\n***'"
+        assert redact_secrets('to be or not', ['to be 1234']) == 'to be or not'   # too short to hold a secret
+
+    def test_the_address_of_a_request_is_not_in_the_log_at_any_level(self, app, caplog):
+        """At DEBUG urllib3 writes its path, which in the addresses of many webhooks is the secret."""
+        caplog.set_level(logging.DEBUG)
+        assert not logging.getLogger('urllib3.connectionpool').isEnabledFor(logging.DEBUG)
+
+    def test_a_write_that_fails_does_not_say_the_values(self, app):
+        """They are the rows of the sources, and the log goes to who helps."""
+        with pytest.raises(OperationalError, match='INSERT INTO nowhere') as failed:
+            db.session.execute(db.text('INSERT INTO nowhere VALUES (:value)'), {'value': 'Mario Rossi'})
+        assert 'Mario Rossi' not in str(failed.value)
 
     def test_log_lines_hidden(self):
         stream = io.StringIO()
@@ -716,6 +731,22 @@ class TestStartup:
         made = [tmp_path / name for name in ('ee.db', 'ee.db-wal', 'ee.db-shm') if (tmp_path / name).exists()]
         for path in made + [project / 'logs' / 'errorengine.log']:
             assert path.stat().st_mode & 0o077 == 0, path
+
+    def test_a_request_too_large_for_any_form_is_refused_before_it_arrives(self, tmp_path):
+        """Waitress would take 1 GB, and put it on disk, from who has not signed in."""
+        project, port, env = project_copy(tmp_path)
+        server = start(project, port, env)
+        try:
+            for size, status in ((10 * 1024 ** 2 + 1, 413), (0, 302)):
+                request = http.client.HTTPConnection('127.0.0.1', port, timeout=60)
+                request.putrequest('POST', '/login')
+                request.putheader('Content-Length', str(size))
+                request.endheaders()
+                assert request.getresponse().status == status, size
+                request.close()
+        finally:
+            server.kill()
+            server.wait()
 
     def test_from_the_trusted_proxy_alone_the_client_and_the_host_come_from_its_headers(self, tmp_path):
         project, port, env = project_copy(tmp_path)

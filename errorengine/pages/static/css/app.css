@@ -839,7 +839,7 @@ textarea.form-control {
     text-decoration: underline;
 }
 
-.pause-bar {
+.notice-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -851,7 +851,16 @@ textarea.form-control {
     color: #92400e;
 }
 
-.pause-bar-text {
+.notice-bar-danger {
+    background: var(--color-danger-bg);
+    color: #991b1b;
+}
+
+.notice-bar a {
+    color: inherit;
+}
+
+.notice-bar-text {
     flex: 1 1 16rem;
 }
 

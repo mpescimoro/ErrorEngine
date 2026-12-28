@@ -11,7 +11,10 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from errorengine.models import db, MonitoredQuery, ErrorRecord, EmailLog, NotificationChannel
+from errorengine.monitor_service import listed
 from errorengine.notifications.channels.base import ChannelType, Sent
 from errorengine.utils import get_utc_now
 from tests import helpers
@@ -190,7 +193,7 @@ class TestDeliveries:
         error = ErrorRecord.query.filter_by(query_id=query.id).one()
         assert error.notify_pending is False
         assert error.get_undeliverable()['channels'] == [teams.id]
-        assert 'HTTP 410' in error.last_notify_error
+        assert 'HTTP 410' in error.get_undeliverable()['why'] and error.last_notify_error is None
         assert any(record.levelno == logging.ERROR and 'refused for good by Old Teams' in record.getMessage()
                    for record in caplog.records)
         html = client.get('/errors').get_data(as_text=True)
@@ -232,6 +235,62 @@ class TestDeliveries:
         run_check(query)   # the channel answers again
         assert not error.notify_pending and error.get_notified_channels() == [hook.id]
 
+    def attempts(self, query, number, **results):
+        """The error of the query after so many attempts with the same answers, the waits between them over."""
+        for _ in range(number):
+            ErrorRecord.query.filter_by(query_id=query.id).update({'notify_retry_at': None})
+            db.session.commit()
+            result = run_check(query, **results)
+        return ErrorRecord.query.filter_by(query_id=query.id).one(), result
+
+    @pytest.mark.parametrize('later', [
+        {'success': False, 'message': 'x', 'refused': {'ops@x.it': '451 4.7.1 Greylisted, try again later'}},
+        {'success': False, 'message': '421 4.3.2 Too many messages', 'refused': {}, 'try_later': True}])
+    def test_a_server_that_says_to_try_later_does_not_use_up_the_attempts(self, app, later):
+        """As many do with a server that writes to them for the first time."""
+        query = make_query(email_recipients='ops@x.it')
+        error, _ = self.attempts(query, 8, email_result=later)
+        assert error.notify_pending and error.notify_attempts == 8 and not error.undeliverable
+        assert self.attempts(query, 1)[0].get_notified_to() == ['ops@x.it']
+
+    def test_only_who_refuses_is_given_up(self, app):
+        hook = make_channel('Hook')
+        query = make_query(email_recipients='ops@x.it', channels=[hook])
+        down = Sent(False, 'HTTP 503 Service Unavailable')
+        error, result = self.attempts(query, 5, email_result=REFUSED_RESULT, channel_result=down)
+        given_up = {'recipients': ['ops@x.it'], 'channels': [],
+                    'why': 'Not delivered after 5 attempts: ops@x.it: 550 5.1.1 User unknown'}
+        assert error.get_undeliverable() == given_up
+        assert error.notify_pending and error.last_notify_error == 'Hook: HTTP 503 Service Unavailable'
+        assert result['error_message'].startswith('1 error still to be delivered to Hook; 1 error not delivered to '
+                                                  'ops@x.it (')
+        error, _ = self.attempts(query, 3, email_result=REFUSED_RESULT, channel_result=down)
+        assert error.notify_pending and error.notify_attempts == 8   # still waited for
+        error, _ = self.attempts(query, 1)
+        assert not error.notify_pending and error.get_notified_channels() == [hook.id]
+        assert error.get_undeliverable() == given_up and error.last_notify_error is None   # still to be seen
+
+    def test_a_channel_that_takes_it_and_does_not_answer_is_given_up(self, app):
+        """Each attempt may be one more message there."""
+        hook = make_channel('Hook')
+        query = make_query(email_recipients='', channels=[hook])
+        slow = Sent(False, 'Read timed out.', no_answer=True)
+        assert self.attempts(query, 4, channel_result=slow)[0].notify_pending
+        error, _ = self.attempts(query, 1, channel_result=slow)
+        assert not error.notify_pending and error.get_undeliverable()['channels'] == [hook.id]
+
+    def test_an_unexpected_failure_of_the_channels_uses_up_their_attempts(self, app):
+        """A mistake of ErrorEngine, not a channel to wait for; the emails go on."""
+        ped, it = make_channel('PED room'), make_channel('IT room')
+        query = make_query(channels=[ped, it], routing_enabled=True,
+                           rules=[('ops@x.it', [('ID', '1')], {'channel_ids': f'{it.id}'})])
+        with edges.channels_send(side_effect=RuntimeError('no such column')):
+            error, _ = self.attempts(query, 1)
+            assert error.get_notified_to() == ['ops@x.it'] and error.notify_pending
+            assert error.last_notify_error == 'IT room: no such column'
+            error, _ = self.attempts(query, 4)
+        assert not error.notify_pending and error.get_undeliverable()['channels'] == [it.id]
+
     def test_with_routing_only_the_channels_of_its_rules_wait(self, app):
         """The PED error is for the PED room: the IT room, in no rule, is not missing and is not retried."""
         ped, it = make_channel('PED room'), make_channel('IT room')
@@ -256,11 +315,13 @@ class TestDeliveries:
         assert not ped_error.notify_pending and ped_error.get_notified_channels() == [ped.id]
 
     def test_one_attempt_means_no_retries_even_with_the_service_down(self, app):
-        app.config['NOTIFY_ATTEMPTS'] = 1
-        query = make_query(email_recipients='ops@x.it')
-        run_check(query, email_result=DOWN)
-        error = ErrorRecord.query.filter_by(query_id=query.id).one()
-        assert not error.notify_pending and error.get_undeliverable()['recipients'] == ['ops@x.it']
+        hook, down = make_channel('Hook'), Sent(False, 'HTTP 503')
+        for attempts, given_up in ((1, (['ops@x.it'], [hook.id])), (2, ([], []))):
+            app.config['NOTIFY_ATTEMPTS'] = attempts
+            query = make_query(name=f'{attempts} attempts', email_recipients='ops@x.it', channels=[hook])
+            error, _ = self.attempts(query, attempts, email_result=DOWN, channel_result=down)
+            lost = error.get_undeliverable()
+            assert (lost['recipients'], lost['channels']) == given_up and error.notify_pending is not bool(given_up[0])
 
     def test_attempts_and_waits(self, app, client):
         def until_given_up(name):
@@ -281,13 +342,110 @@ class TestDeliveries:
         waits, error = until_given_up('Default')
         assert waits == [1, 5, 15, 60] and error.notify_attempts == 5
         assert error.get_undeliverable()['recipients'] == ['ops@x.it']
-        assert error.last_notify_error.startswith('Not delivered after 5 attempts')
+        assert error.get_undeliverable()['why'].startswith('Not delivered after 5 attempts')
         assert 'Not delivered' in client.get('/errors').get_data(as_text=True)
         app.config['NOTIFY_ATTEMPTS'] = 7   # beyond the fifth, one an hour
         assert until_given_up('Seven')[0] == [1, 5, 15, 60, 60, 60]
         app.config['NOTIFY_ATTEMPTS'] = 1   # no retries
         waits, error = until_given_up('One')
         assert waits == [] and error.get_undeliverable()['recipients'] == ['ops@x.it']
+
+
+class TestTheAlertOfWhatDoesNotArrive:
+    """The error stays in the pages as Not delivered: who gets the notifications may not look at them."""
+
+    @staticmethod
+    def lose(query, emails=None, row=1, channel=Sent(True, 'OK')):
+        """A new error whose email is refused, with one attempt allowed; the alerts sent."""
+        from errorengine.monitor_service import monitor_service
+        with edges.source(return_value=helpers.read(['ID'], [{'ID': row}])), \
+                edges.emails(return_value=emails or REFUSED_RESULT), edges.channel_send(return_value=channel), \
+                edges.system_emails(return_value={'success': True}) as mail, \
+                edges.channel_system_message(return_value={'total': 1, 'success': 1}) as chat:
+            monitor_service.check_query(query, force=True)
+        return mail, chat
+
+    def test_once_for_each_address_to_the_others(self, app):
+        app.config.update(NOTIFY_ATTEMPTS=1, ADMIN_EMAILS='admin@x.it')
+        hook = make_channel('Hook')
+        query = make_query(email_recipients='ops@x.it', channels=[hook])
+        mail, chat = self.lose(query)
+        assert mail.call_count == chat.call_count == 1
+        recipients, subject, title, lines = mail.call_args.args
+        assert (recipients, subject) == (['admin@x.it'], '[ErrorEngine] Not delivered: Critical')
+        assert 'ops@x.it' in lines[0] and '550 5.1.1 User unknown' in lines[1]
+        assert mail.call_args.kwargs['email_type'] == chat.call_args.args[1] == 'monitor_undelivered'
+        assert chat.call_args.kwargs['channels'] == [hook]
+        mail, chat = self.lose(query, row=2)   # said already
+        assert not mail.called and not chat.called
+        self.lose(query, emails={'success': True, 'recipients': ['ops@x.it']}, row=3)   # it works again
+        mail, chat = self.lose(query, row=4)
+        assert mail.call_count == chat.call_count == 1
+
+    def test_a_channel_that_refuses_and_who_is_left_to_tell(self, app):
+        hook = make_channel('Hook')
+        query = make_query(email_recipients='ops@x.it', channels=[hook])
+        gone = Sent(False, 'HTTP 404 Not Found', permanent=True)
+        mail, chat = self.lose(query, emails={'success': True, 'recipients': ['ops@x.it']}, channel=gone)
+        assert mail.call_args.args[0] == ['ops@x.it'] and 'Hook' in mail.call_args.args[3][0]
+        assert not chat.called
+
+    def test_nobody_left_to_tell(self, app, caplog):
+        """Not taken as said: with an admin added, the next one is."""
+        app.config['NOTIFY_ATTEMPTS'] = 1
+        query = make_query(email_recipients='ops@x.it')
+        assert not self.lose(query)[0].called and 'no recipients for' not in caplog.text
+        app.config['ADMIN_EMAILS'] = 'admin@x.it'
+        assert self.lose(query, row=2)[0].called
+
+
+def test_one_email_per_error_is_saved_as_soon_as_it_has_gone(app):
+    """A stop halfway does not send again those already sent."""
+    query = make_query(email_recipients='ops@x.it', routing_enabled=True, routing_aggregation='per_error',
+                       routing_default_recipients='ops@x.it')
+    sent = []
+
+    def stops_at_the_second(**kwargs):
+        if sent:
+            raise SystemExit
+        sent.append(kwargs['errors'])
+        return {'success': True, 'recipients': kwargs['recipients']}
+    with pytest.raises(SystemExit):
+        run(query, email=stops_at_the_second)
+    db.session.rollback()
+    assert {ID: error.get_notified_to() for ID, error in records(query).items()} == {1: ['ops@x.it'], 2: []}
+    query.locked_at = None
+    db.session.commit()
+    send = deliver(query)
+    assert [[e['ID'] for e in call.kwargs['errors']] for call in send.call_args_list] == [[2]]
+
+
+def test_a_reminder_counts_for_the_errors_it_reached(app):
+    """The others get theirs at the next check, not an interval later."""
+    query = make_query(routing_enabled=True, reminder_enabled=True, reminder_interval_minutes=60,
+                       rules=[('ped@x.it', [('TEAM', 'PED')]), ('it@x.it', [('TEAM', 'IT')])])
+    run(query)
+    ErrorRecord.query.update({'email_sent_at': get_utc_now() - timedelta(hours=2)})
+    db.session.commit()
+    result, _ = run(query, email=lambda **kwargs: OK if kwargs['recipients'] == ['ped@x.it'] else DOWN)
+    assert result['reminders_sent'] == 1
+    assert {ID: error.reminder_count for ID, error in records(query).items()} == {1: 1, 2: 0}
+    _, send = run(query)
+    assert [call.kwargs['recipients'] for call in send.call_args_list] == [['it@x.it']]
+
+
+def test_a_wait_saved_with_the_clock_ahead_is_over(app):
+    """No wait is that long, but that of a pause."""
+    from errorengine import scheduler
+    query = make_query(email_recipients='ops@x.it')
+    run(query, email=DOWN)
+    for ahead, due in ((timedelta(minutes=64), []), (timedelta(days=1), [query.id])):
+        ErrorRecord.query.update({'notify_retry_at': get_utc_now() + ahead})
+        db.session.commit()
+        assert scheduler.queries_with_due_retries() == due
+    ErrorRecord.query.update({'held_until': get_utc_now() + ahead})
+    db.session.commit()
+    assert scheduler.queries_with_due_retries() == []
 
 
 def deliver(query, email=None):
@@ -305,7 +463,7 @@ class TestRetriesBetweenChecks:
 
     def test_daily_query_retried_by_the_scheduler(self, app):
         from errorengine import scheduler
-        query = make_query(email_recipients='ops@x.it', check_interval_minutes=1440)
+        query = make_query(email_recipients='ops@x.it', check_interval_minutes=1440, total_emails_sent=5)
         run(query, email=DOWN)
         assert scheduler.queries_with_due_retries() == []  # the first wait is not over
         wait_for_retry(query)
@@ -318,7 +476,7 @@ class TestRetriesBetweenChecks:
         assert send.call_args.kwargs['columns'] == ['ID', 'TEAM']
         assert all(not e.notify_pending and e.email_sent for e in records(query).values())
         assert scheduler.queries_with_due_retries() == []
-        assert query.total_emails_sent == 1
+        assert query.total_emails_sent == 6
 
     def test_still_failing_waits_longer(self, app):
         query = make_query(email_recipients='ops@x.it', check_interval_minutes=1440)
@@ -365,7 +523,9 @@ class TestRetriesBetweenChecks:
         locked = sqlalchemy.exc.OperationalError('UPDATE monitored_queries', {}, Exception('database is locked'))
         with patch.object(monitor_service, '_acquire_lock', side_effect=locked):
             result = monitor_service.check_query(query, force=True)
-        assert result['status'] == 'skipped' and 'the lock could not be taken' in result['error_message']
+        assert (result['status'], result['error_message']) == (
+            'skipped', 'Not checked: the internal database does not take changes '
+                       '((builtins.Exception) database is locked)')
         db.session.expire_all()
         query = db.session.get(MonitoredQuery, query.id)
         # Not counted as a failure, and the lock, maybe another's, left where it was
@@ -474,10 +634,24 @@ class TestOneLogLinePerAttempt:
         assert 'Hook: HTTP 503' in message
 
     def test_nobody_to_notify(self, app, caplog):
+        """A choice, not a problem: who uses only the pages. A problem with recipients, and the email off."""
         query = make_query(email_recipients='')
         lines = self.check(query, caplog)
+        assert len(lines) == 1 and lines[0].levelno == logging.INFO
+        assert 'no recipients, only the pages show them' in lines[0].getMessage()
+        app.config['MAIL_SERVER'] = ''
+        lines = self.check(make_query(name='Critical too', email_recipients='ops@x.it'), caplog)
         assert len(lines) == 1 and lines[0].levelno == logging.WARNING
-        assert 'no recipients' in lines[0].getMessage()
+        assert 'no recipients (email is off)' in lines[0].getMessage()
+        with edges.channel_send(return_value=Sent(True, 'OK')):
+            lines = self.check(make_query(name='In a channel', email_recipients='', channels=[make_channel('Hook')]),
+                               caplog)
+        assert 'delivered to Hook' in lines[0].getMessage() and 'no recipients' not in lines[0].getMessage()
+
+
+def test_a_list_says_how_many_more():
+    assert listed(['a', 'b', 'a', 'c'], 3) == 'a, b, c' and listed('abcd', 3) == 'a, b, c and 1 more'
+    assert listed(range(12)) == '0, 1, 2, 3, 4, 5, 6, 7, 8, 9 and 2 more' and listed([], 3) == ''
 
 
 class TestNotDelivered:
@@ -486,8 +660,7 @@ class TestNotDelivered:
     def given_up(self):
         teams = make_channel('Teams IT', channel_type='teams')
         query = make_query(email_recipients='ops@x.it', channels=[teams])
-        failing = Sent(False, 'HTTP 503 Service Unavailable')
-        # The address refused: the attempts run out, for the channel that did not answer too
+        failing = Sent(False, 'HTTP 404 Not Found', permanent=True)
         run_check(query, email_result=REFUSED_RESULT, channel_result=failing)
         error = ErrorRecord.query.filter_by(query_id=query.id).one()
         error.notify_attempts = 4   # as if the first four had failed
@@ -518,7 +691,8 @@ class TestNotDelivered:
         # Visible text, not only a tooltip
         assert 'Not delivered</span>' in html
         assert re.search(r'>\s*to ops@x\.it, Teams IT\s*<', html)
-        assert re.search(r'>\s*Not delivered after 5 attempts: [^<]*User unknown', html)
+        assert re.search(r'>\s*Not delivered: Teams IT: HTTP 404 Not Found\. Not delivered after 5 attempts: '
+                         r'ops@x\.it: 550 5\.1\.1 User unknown\s*<', html)
         listed = re.compile(r'class="query-name">\s*Other\s*</a>')
         failed = client.get('/errors?delivery=failed').get_data(as_text=True)
         assert re.search(r'class="query-name">\s*Critical\s*</a>', failed) and not listed.search(failed)
@@ -542,15 +716,10 @@ def five_minute_query(minutes, errors_from, server_up_from, app, pool):
     `minutes` minutes. errors_from: {error ID: minute it appears}; the mail server answers
     from server_up_from on. Returns the events: (minute, 'check') and (minute, 'sent' or 'failed', IDs).
     """
-    clock = {'now': START}
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return clock['now'].astimezone(tz) if tz else clock['now'].replace(tzinfo=None)
+    clock = helpers.MovingClock(START)
 
     def minute():
-        return int((clock['now'] - START).total_seconds() // 60)
+        return int((clock.time - START).total_seconds() // 60)
 
     events = []
 
@@ -563,12 +732,12 @@ def five_minute_query(minutes, errors_from, server_up_from, app, pool):
         events.append((minute(), 'sent' if up else 'failed', [e['ID'] for e in kwargs['errors']]))
         return OK if up else DOWN
 
-    with edges.clock(Clock):
+    with clock.running():
         query = make_query(email_recipients='ops@x.it', check_interval_minutes=5)
         with edges.source(side_effect=source), \
              edges.emails(side_effect=send):
             for m in range(minutes):
-                clock['now'] = START + timedelta(minutes=m)
+                clock.time = START + timedelta(minutes=m)
                 pool.dispatch_due_queries(app)
                 pool.shutdown(wait=True)   # the next tick finds this one finished
     db.session.expire_all()
@@ -654,4 +823,5 @@ class TestRefusedRecipients:
         error = records(query)[1]
         assert not error.notify_pending and error.get_notified_to() == ['ops@x.it']
         assert error.get_undeliverable()['recipients'] == ['bad@x.it']
-        assert error.last_notify_error == 'Not delivered after 2 attempts: bad@x.it: 550 5.1.1 User unknown'
+        assert error.get_undeliverable()['why'] == ('Not delivered after 2 attempts: bad@x.it: 550 5.1.1 User '
+                                                    'unknown')

@@ -22,9 +22,8 @@ The steps before it are done, each with a patch of 2.6. It does not come out whi
 - Error history with search and export
 - Several users with the same rights, and a log of who did what
 - API: every read documented, a read-only token
-- Notifications sent from a queue of their own: attempts counted for each recipient and channel, not for the error, and a check that no longer waits for its deliveries; an alert to `ERRORENGINE_ADMIN_EMAILS` when a notification ends as **Not delivered**
+- Notifications sent from a queue of their own: attempts counted for each recipient and channel, not for the error, and a check that no longer waits for its deliveries
 - A database that does not answer holds back no other: a limit on the checks running at once on each connection, and a connection that fails for all its queries waits as one, instead of query by query
-- A limit in bytes on the answer of an HTTP source and on a value in an email, as `MAX_ROWS` limits the rows
 - `MAX_ROWS` limits the memory too: rows read from PostgreSQL and MySQL a few at a time (server-side cursors), as their drivers load the whole result before ErrorEngine counts it
 - Read-only enforced by Oracle (`SET TRANSACTION READ ONLY`), tried on a real server
 - IBM i without Java on the computer of ErrorEngine, through Mapepire: a server by IBM installed on the IBM i, with a client in Python
@@ -38,13 +37,12 @@ The steps before it are done, each with a patch of 2.6. It does not come out whi
 - Google Chat, ntfy, signed webhooks
 - A notice when an error is resolved
 - Reminders that go to another recipient after some hours
-- Basic auth and a request body in the form of HTTP sources (the source reads them already)
+- A request body in the form of HTTP sources (the source reads it already)
 - **Statistics** in a few milliseconds with months of errors too, with indexes that hold the columns it reads
 
 ## Development
 
 - SQL Server tested against a real server in CI, as PostgreSQL, MySQL and MariaDB are
 - The tests and `start.bat` on Windows too, in CI
-- A clock the tests can move, and tests of a failure at each step of a check (read, compare, save, notify)
 - The foreign keys of SQLite enforced (`PRAGMA foreign_keys`), once every delete in the code is checked against them
 - Project guidelines and policies: security reporting (SECURITY.md) and feature requests (REQUESTS.md).

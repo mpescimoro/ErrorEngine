@@ -42,6 +42,14 @@ def masked_headers(headers) -> str:
     return json.dumps({name: SAVED for name in headers}, ensure_ascii=False)
 
 
+def password_in(url) -> bool:
+    """Whether an address holds a user name or a password, as https://user:password@host."""
+    try:
+        return bool(parse_url((url or '').strip()).auth)
+    except ValueError:
+        return False
+
+
 def server_of(url) -> tuple:
     """
     Scheme, host and port of an address as requests reads it to connect: a saved secret goes only to the server
@@ -67,6 +75,8 @@ def headers_from_form(text: str, kept, problems: list, example: str, elsewhere=(
         problems.append(f'Headers must be a JSON object, e.g. {example}')
         return kept
     for name, value in headers.items():
+        if isinstance(value, str):
+            value = headers[name] = value.strip()   # pasted with a space around, no server takes it
         if encrypted_text(value):
             problems.append(f'Header {name}: {ENCRYPTED_TYPED}')
         if value != SAVED:

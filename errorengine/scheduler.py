@@ -3,6 +3,8 @@ Every minute the job picks the queries to run and hands them to a thread
 pool: a slow or stuck source takes a single thread and does not stop the others.
 A query that is still running is not started a second time. Notifications that
 failed are sent again when their wait is over, without waiting for the next check.
+A query that is due and is not checked, whatever the reason, is said: in the pages,
+in the health check, and with an alert.
 """
 import logging
 import threading
@@ -13,8 +15,8 @@ from flask_apscheduler import APScheduler
 
 from errorengine.cleanup_service import cleanup_service
 from errorengine.models import db, MonitoredQuery, ErrorRecord
-from errorengine.monitor_service import monitor_service
-from errorengine.utils import get_utc_now
+from errorengine.monitor_service import ALREADY_RUNNING, monitor_service
+from errorengine.utils import first_line, get_utc_now
 
 logger = logging.getLogger(__name__)
 scheduler = APScheduler()
@@ -22,10 +24,18 @@ scheduler = APScheduler()
 _executor = None
 _in_flight = set()          # ids of the queries currently running
 _waiting = {}               # id: when it was handed to the pool, until a thread takes it
+_due_since = {}             # id: when it was found due, until a check of it ends
+_not_checked = {}           # id: why its last check did not start
 _lock = threading.Lock()
-_state = {'last_tick_at': None, 'max_workers': None, 'busy': False}
+# late_told: the queries that an alert has said are not checked, told_at when; telling: an alert is on its way
+_state = {'last_tick_at': None, 'max_workers': None, 'busy': False, 'late_told': set(), 'told_at': None,
+          'telling': False}
 # Longer than a round: a burst of queries due in the same minute is not a sign of trouble
 BUSY_AFTER = timedelta(minutes=1)
+# Due for this long and not being checked: its checks end without a trace, as when the disk is full
+LATE_AFTER = timedelta(minutes=5)
+# When more queries become late after an alert, as each at its own time with a full disk: one more alert, not one each
+LATE_AGAIN = timedelta(hours=1)
 
 
 def _get_executor(app) -> ThreadPoolExecutor:
@@ -52,13 +62,22 @@ def _run_query(app, query_id: int):
             query = db.session.get(MonitoredQuery, query_id)
             if query is None or not query.is_active:
                 return
-            result = monitor_service.check_query(query)
+            # force: it was inside its time window when it came due, and may have waited for a thread since
+            result = monitor_service.check_query(query, force=True)
+            with _lock:
+                if result['status'] == 'skipped':
+                    _not_checked[query_id] = result['error_message']
+                else:
+                    _due_since.pop(query_id, None)
+                    _not_checked.pop(query_id, None)
             if result['status'] == 'skipped':
-                logger.debug(f"Scheduler: {query.name} skipped - {result['error_message']}")
+                logger.debug(f"Scheduler: {result['query_name']} skipped - {result['error_message']}")
             elif result['status'] == 'error':
-                logger.error(f"Scheduler: error in {query.name} - {result['error_message']}")
+                logger.error(f"Scheduler: error in {result['query_name']} - {result['error_message']}")
     except Exception as e:
         logger.exception(f"Scheduler: exception in query {query_id}: {e}")
+        with _lock:
+            _not_checked[query_id] = first_line(e)
     finally:
         with _lock:
             _in_flight.discard(query_id)
@@ -115,7 +134,7 @@ def dispatch_due_queries(app) -> list:
     started = []
     with app.app_context():
         _state['last_tick_at'] = get_utc_now()
-        due = []
+        due, not_started = [], []
         for query in MonitoredQuery.query.filter_by(is_active=True).all():
             if query.connection_disabled():
                 continue
@@ -123,6 +142,7 @@ def dispatch_due_queries(app) -> list:
                 should_run, reason = query.should_run_now()
             except Exception as e:
                 logger.error(f"Scheduler: schedule calculation failed for {query.name}: {e}")
+                not_started.append(query.id)
                 continue
             if should_run:
                 logger.debug(f"Scheduler: starting check {query.name} ({reason})")
@@ -131,7 +151,9 @@ def dispatch_due_queries(app) -> list:
                 logger.debug(f"Scheduler: {query.name} not due - {reason}")
         # A check sends the pending notifications itself
         retries = queries_with_due_retries(exclude={query_id for query_id, _ in due})
+        _note_due([query_id for query_id, _ in due] + not_started)
         _say_when_busy()
+        _say_when_late(app)
 
     for query_id, name in due:
         if _hand_over(_run_query, app, query_id):
@@ -144,6 +166,76 @@ def dispatch_due_queries(app) -> list:
     return started
 
 
+def query_names(query_ids) -> list:
+    """The names of these queries, in order."""
+    return sorted(query.name for query in MonitoredQuery.query.filter(MonitoredQuery.id.in_(query_ids)))
+
+
+def _note_due(query_ids: list):
+    """Since when each query is due; one that is due no more has been checked, or changed."""
+    now = get_utc_now()
+    with _lock:
+        for query_id in set(_due_since) - set(query_ids):
+            del _due_since[query_id]
+            _not_checked.pop(query_id, None)
+        for query_id in query_ids:
+            _due_since.setdefault(query_id, now)
+
+
+def late_queries() -> list:
+    """
+    The ids of the queries that are due and are not checked: for LATE_AFTER, or for longer than a check can take while
+    one is running or waits for a thread.
+    """
+    now, longest = get_utc_now(), monitor_service.longest_check()
+    with _lock:
+        return sorted(query_id for query_id, since in _due_since.items()
+                      if now - since > (longest if query_id in _in_flight
+                                        or _not_checked.get(query_id) == ALREADY_RUNNING else LATE_AFTER))
+
+
+def live_summary() -> dict:
+    """What the pages refresh on: the active errors, and whether some queries are not being checked."""
+    summary = ErrorRecord.active_summary()
+    if late_queries():
+        summary['signature'] += '-late'
+    return summary
+
+
+def _say_when_late(app):
+    """
+    The alert that some queries are not checked and, later, that all are: from a thread of its own, as those of the
+    pool may all be taken. Not sent (a pause, an email server that does not answer), it is tried again at the next
+    round.
+    """
+    late, told = set(late_queries()), _state['late_told']
+    if late:
+        due = late - told and (not told or get_utc_now() - _state['told_at'] >= LATE_AGAIN)
+    else:
+        due = bool(told)
+    if _state['telling'] or not due:
+        return
+    with _lock:
+        reasons = {query_id: _not_checked[query_id] for query_id in late if query_id in _not_checked}
+    if late:
+        logger.error(f"Scheduler: due and not checked: {', '.join(query_names(late))}")
+    else:
+        logger.info("Scheduler: every query is checked again")
+
+    def tell():
+        try:
+            with app.app_context():
+                if monitor_service.tell_late(late, reasons):
+                    _state.update(late_told=late, told_at=get_utc_now())
+        except Exception as e:
+            logger.error(f"Scheduler: the alert about the queries not checked was not sent: {e}")
+        finally:
+            _state['telling'] = False
+
+    _state['telling'] = True
+    threading.Thread(target=tell, name='late-alert', daemon=True).start()
+
+
 def _say_when_busy():
     """
     In the log, once, when a query has waited longer than a round for a thread: which queries hold
@@ -154,9 +246,8 @@ def _say_when_busy():
         running = _in_flight - set(_waiting)
     busy = oldest is not None and get_utc_now() - oldest > BUSY_AFTER
     if busy and not _state['busy']:
-        names = sorted(q.name for q in MonitoredQuery.query.filter(MonitoredQuery.id.in_(running)))
         logger.warning(f"Scheduler: all {_state['max_workers']} threads busy for more than a minute, queries are "
-                       f"waiting; running: {', '.join(names) or '-'}. Check these queries or raise "
+                       f"waiting; running: {', '.join(query_names(running)) or '-'}. Check these queries or raise "
                        "SCHEDULER_MAX_WORKERS")
     elif _state['busy'] and not busy:
         logger.info("Scheduler: threads free again, no query waiting")

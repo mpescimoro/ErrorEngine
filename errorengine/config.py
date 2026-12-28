@@ -1,6 +1,7 @@
 """
 ErrorEngine application configuration
 """
+import hashlib
 import logging
 import os
 import secrets
@@ -82,6 +83,9 @@ class Config:
     CSRF_DISABLED = False
     # The session expires after N hours of inactivity
     PERMANENT_SESSION_LIFETIME = timedelta(hours=whole_number('ERRORENGINE_SESSION_HOURS', 12, between=(1, 8760)))
+    # A name for each installation: a browser sends the cookies of a computer to all its ports, and two ErrorEngine on
+    # it would sign each other out
+    SESSION_COOKIE_NAME = f'errorengine_{hashlib.sha256(ENCRYPTION_KEY.encode()).hexdigest()[:8]}'
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = 'Lax'
     # The cookie goes out again only when the session changes (something the user does): the requests
@@ -127,8 +131,9 @@ class Config:
     # Queries run in parallel: a slow source does not block the others (0 or less: 1)
     SCHEDULER_MAX_WORKERS = max(1, whole_number('SCHEDULER_MAX_WORKERS', 4))
 
-    # HTTP/API timeout for external sources
+    # HTTP: the longest wait for the server to say something, and the largest answer of a source (0 = no limit)
     HTTP_TIMEOUT_SECONDS = whole_number('HTTP_TIMEOUT_SECONDS', 30, between=(1, 3600))
+    HTTP_MAX_MB = whole_number('HTTP_MAX_MB', 50, between=(0, 10000))
 
     # Database source timeouts (seconds)
     DB_CONNECT_TIMEOUT_SECONDS = whole_number('DB_CONNECT_TIMEOUT_SECONDS', 15, between=(1, 3600))

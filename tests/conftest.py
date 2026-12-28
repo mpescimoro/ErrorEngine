@@ -42,14 +42,22 @@ def file_app(tmp_path, monkeypatch):
         db.engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def nothing_remembered():
+    """What the checks and the scheduler remember by the id of a query, which every test starts again from 1."""
+    from errorengine import scheduler
+    from errorengine.monitor_service import monitor_service
+    monitor_service.__init__()
+    for known in (scheduler._in_flight, scheduler._waiting, scheduler._due_since, scheduler._not_checked):
+        known.clear()
+    scheduler._state.update(busy=False, late_told=set(), telling=False)
+
+
 @pytest.fixture
 def scheduler_pool():
     """The scheduler module with a new thread pool, shut down at the end."""
     from errorengine import scheduler
     scheduler._executor = None
-    scheduler._in_flight.clear()
-    scheduler._waiting.clear()
-    scheduler._state['busy'] = False
     yield scheduler
     scheduler.shutdown(wait=True)
 

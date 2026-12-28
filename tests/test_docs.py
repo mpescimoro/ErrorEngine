@@ -62,7 +62,9 @@ def test_the_driver_table_matches_what_the_drivers_declare():
     for driver in ALL_DRIVERS.values():
         library, port, notes = rows[driver.label]
         assert library.startswith(f'`{driver.package}`' if driver.package else 'built in'), driver.label
-        assert not driver.package or re.search(rf'^{re.escape(driver.package)}==', requirements, re.M), driver.label
+        if driver.package:
+            line = re.search(rf'^(# )?{re.escape(driver.package)}==', requirements, re.M)
+            assert line and ('Not installed by default' in notes) == bool(line[1]), driver.label
         assert port == (str(driver.default_port) if driver.network and driver.port_field else ''), driver.label
         assert ('`;`' in notes) == bool(driver.semicolon_free), driver.label
     # And what stands below the check of writes on its database, read-only mode or rollback

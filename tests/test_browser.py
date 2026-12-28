@@ -255,6 +255,21 @@ def test_run_now_and_the_switch_of_a_query(server, browser):
         page.close()
 
 
+def test_the_bar_of_the_queries_that_are_not_checked(server, browser):
+    """It comes and goes with the refresh of the pages."""
+    from errorengine import scheduler
+    app, base = server
+    page = Page(browser, base, '/')
+    assert page.page.locator('.notice-bar-danger').count() == 0
+    scheduler._due_since[1] = get_utc_now() - timedelta(minutes=10)
+    page.page.evaluate('liveUpdates.check()')
+    page.page.wait_for_selector('.notice-bar-danger:has-text("ErrorEngine is not checking Late orders:")')
+    scheduler._due_since.clear()
+    page.page.evaluate('liveUpdates.check()')
+    page.page.wait_for_selector('.notice-bar-danger', state='detached')
+    page.close()
+
+
 def test_the_actions_of_an_error(server, browser):
     app, base = server
     page = Page(browser, base, '/errors')
@@ -421,6 +436,11 @@ def test_the_query_form(server, browser):
     page.page.fill('#sql_query', "SELECT id AS ID FROM orders")
     page.page.click('button:has-text("Test query")')
     page.page.wait_for_selector('#testResults .alert-success')
+    page.page.fill('#sql_query', "SELECT id AS ID, status AS STATUS FROM orders")
+    page.page.fill('#key_fields', 'status')
+    page.page.click('button:has-text("Test query")')
+    page.page.wait_for_selector('#testResults .alert-warning:has-text("2 rows are 1 error: those with the same status '
+                                'count as one.")')
     page.page.fill('#sql_query', 'DELETE FROM orders')
     page.page.click('button:has-text("Test query")')
     page.page.wait_for_selector('#testResults .alert-danger:has-text("DELETE")')

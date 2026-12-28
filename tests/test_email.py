@@ -139,6 +139,18 @@ class TestSmtp:
         assert result['success'] and parsedate_to_datetime(message['Date']).tzinfo is not None
         assert message['Message-ID'].endswith('@x.it>')
 
+    def test_its_lines_are_as_short_as_mail_servers_take_them(self, app):
+        """998 characters at most, whatever the rows hold: one of 5000 without a break made Exchange refuse it."""
+        from errorengine.notifications.email_service import email_service
+        value = 'à' * 1900
+        with edges.smtp_ssl() as smtp_ssl:
+            assert email_service.send_error_notification(make_query(), [{'ID': value}], ['ID'], ['ops@x.it'])['success']
+        sent = smtp_ssl.return_value.sendmail.call_args.args[2]
+        assert max(len(line) for line in sent.splitlines()) < 200 and sent.isascii()
+        parts = [part.get_payload(decode=True).decode('utf-8') for part in email.message_from_string(sent).walk()
+                 if part.get_content_maintype() == 'text']
+        assert len(parts) == 2 and all(value in part for part in parts)
+
     def test_sender_falls_back_to_the_user_name(self, app):
         result, _, smtp_ssl = self.send(app, MAIL_DEFAULT_SENDER='', MAIL_USERNAME='alerts@x.it')
         assert result['success'] and smtp_ssl.return_value.sendmail.call_args.args[0] == 'alerts@x.it'
@@ -164,6 +176,17 @@ class TestSmtp:
             result = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['ops@x.it'])
         assert result['success'] is False and result['email_unavailable'] is True
 
+    def test_a_notification_the_server_does_not_take_now_can_be_tried_later(self, app):
+        """4xx, as when it gets too many: not 5xx, which refuses this email for good."""
+        import smtplib
+        from errorengine.notifications.email_service import email_service
+        for code, later in ((451, True), (499, True), (500, False), (552, False)):
+            with edges.smtp_ssl() as smtp_ssl:
+                smtp_ssl.return_value.sendmail.side_effect = smtplib.SMTPDataError(code, b'said so')
+                result = email_service.send_error_notification(make_query(name=str(code)), [{'ID': 1}], ['ID'],
+                                                               ['ops@x.it'])
+            assert (result['success'], result['email_unavailable'], result['try_later']) == (False, False, later), code
+
     def test_every_address_refused(self, app):
         import smtplib
         from errorengine.notifications.email_service import email_service
@@ -182,6 +205,15 @@ class TestSmtp:
         assert result['success'] is True and result['recipients'] == ['ops@x.it']
         assert EmailLog.query.one().error_message == 'Refused by the mail server: bad@x.it: 550 5.1.1 User unknown'
         assert 'bad@x.it: 550 5.1.1 User unknown' in caplog.text
+
+
+    def test_a_service_email_that_cannot_be_recorded_has_gone_all_the_same(self, app, caplog):
+        """As with a full disk, which may be what it says."""
+        from errorengine.notifications.email_service import email_service
+        with edges.smtp_ssl(), edges.full_disk('INSERT INTO email_logs'):
+            result = email_service.send_system_notification(['ops@x.it'], 'S', 'T', ['line'], make_query(),
+                                                            'monitor_late')
+        assert result['success'] is True and "Service email 'S' not saved in the email log" in caplog.text
 
 
 class TestSmtpTls:

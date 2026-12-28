@@ -106,7 +106,6 @@ class TestColumnsWithTheSameName:
             ibmi.IBMiDriver().run(Connection(), 'SELECT 1 AS ID, 2 AS ID FROM SYSIBM.SYSDUMMY1')
 
     def test_refused_by_ibm_db_too(self):
-        pytest.importorskip('ibm_db')
         from errorengine.sources.db_drivers.as400 import AS400Driver
         with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
@@ -153,7 +152,6 @@ class TestOneFormForEveryDriver:
 
     def test_ibm_db_decimals_read_as_numbers(self):
         """ibm_db gives DECIMAL, NUMERIC and DECFLOAT as text; a CHAR that reads as a number stays text."""
-        pytest.importorskip('ibm_db')
         from errorengine.sources.db_drivers.as400 import AS400Driver
         types = {'AMOUNT': 'decimal', 'RATE': 'real', 'CODE': 'string', 'COMMA': 'decimal'}
         with edges.ibm_db() as ibm_db:

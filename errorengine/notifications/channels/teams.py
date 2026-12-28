@@ -31,7 +31,7 @@ class Teams(CardChannel):
                 {"name": "Errors still active" if reminder else "New errors", "value": str(len(errors))},
                 {"name": "Time", "value": format_local_now('%d/%m/%Y %H:%M')},
             ]
-            facts += [{"name": f"Error {i + 1}", "value": preview(error, 60)} for i, error in enumerate(errors[:3])]
+            facts += [{"name": f"Error {i + 1}", "value": preview(error)} for i, error in enumerate(errors[:3])]
             summary = (f"ErrorEngine reminder: {len(errors)} errors still active" if reminder
                        else f"ErrorEngine: {len(errors)} new errors")
             section = {"activityTitle": f"{message.query.name}",

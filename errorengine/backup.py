@@ -98,7 +98,9 @@ def _copy(source: Path, target: Path):
                 raise BackupError(f'{source} is damaged: {damage}')
         os.replace(part, target)
     finally:
-        part.unlink(missing_ok=True)
+        # The journal too, which stays when the disk fills up
+        for left in (part, part.with_name(f'{part.name}-journal')):
+            left.unlink(missing_ok=True)
 
 
 def _refuse_if_running(database: Path):

@@ -9,7 +9,7 @@ RUN if [ -n "$PACKAGES" ]; then \
         && apt-get install -y --no-install-recommends $PACKAGES && rm -rf /var/lib/apt/lists/*; \
     fi
 
-# Every database driver, or those of requirements-override.txt, as start.sh does
+# The database drivers of requirements-drivers.txt, or those of requirements-override.txt, as start.sh does
 WORKDIR /app
 COPY requirements*.txt ./
 RUN drivers=requirements-drivers.txt; \

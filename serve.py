@@ -185,7 +185,9 @@ def main():
     from_proxy = {'trusted_proxy': proxy,
                   'trusted_proxy_headers': 'x-forwarded-for x-forwarded-host x-forwarded-proto'} if proxy else {}
     # ident='': the responses do not name the web server
-    server = create_server(app, sockets=[sock], threads=threads, ident='', **from_proxy)
+    # Waitress takes requests of 1 GB, and puts them on disk before anyone has signed in: no form gets near 10 MB
+    server = create_server(app, sockets=[sock], threads=threads, ident='', max_request_body_size=10 * 1024 ** 2,
+                           **from_proxy)
     # kill, systemctl stop and docker stop send SIGTERM: the same orderly stop as Ctrl+C
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     logger.info(f"Web server: up to {threads} requests at a time")

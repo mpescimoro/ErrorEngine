@@ -104,7 +104,6 @@ class TestDrivers:
         assert len(ibmi.IBMiDriver(max_rows=3).execute_query(connection(3), 'SELECT ID FROM T')[1]) == 3
 
     def test_as400_stops_past_the_limit(self):
-        pytest.importorskip('ibm_db')
         from errorengine.sources.db_drivers.as400 import AS400Driver
         with edges.ibm_db() as ibm_db:
             ibm_db.num_fields.return_value = 1
@@ -156,9 +155,7 @@ class TestChecks:
         app.config['MAX_ROWS'] = 20
         query = MonitoredQuery(name='Problems', source_type='http', key_fields='id')
         query.set_source_config({'url': 'https://api.example.com/problems'})
-        response = MagicMock(status_code=200, url='https://api.example.com/problems')
-        response.json.return_value = [{'id': i} for i in range(25)]
-        with edges.http_request(return_value=response):
+        with edges.http_request(side_effect=lambda **asked: edges.answer([{'id': i} for i in range(25)])):
             result = test_query_source(query)
             assert result['success'] is False and 'more than 20 rows' in result['message']
             app.config['MAX_ROWS'] = 25

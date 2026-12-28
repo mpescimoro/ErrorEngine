@@ -7,10 +7,13 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
 import requests
+import urllib3
 
 from errorengine.utils import REDIRECTS, forbidden_destination, redact_secrets
 
 ERROR_EVENTS = ('errors_detected', 'errors_reminder')
+# Of an error in a chat: its values one after the other, as far as they fit
+PREVIEW_CHARS = 300
 
 
 @dataclass
@@ -39,10 +42,14 @@ class Message:
 
 @dataclass
 class Sent:
-    """How a send went. permanent: the server refused it for good, as a wrong address, so it is not tried again."""
+    """
+    How a send went. permanent: the server refused it for good, as a wrong address, so it is not tried again.
+    no_answer: the server got it and did not say how it went, so each attempt may be one more message.
+    """
     success: bool
     message: str
     permanent: bool = False
+    no_answer: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,11 @@ class ChannelType:
         raise NotImplementedError
 
     @staticmethod
+    def failed(error: requests.RequestException, secrets: list) -> Sent:
+        """A send that got no HTTP answer, or not a whole one: secrets, those of the channel, stay out of the reason."""
+        return Sent(False, redact_secrets(str(error), secrets), no_answer=isinstance(error, requests.ReadTimeout))
+
+    @staticmethod
     def http_failure(status: int, reason: str = '') -> Sent:
         """
         A failed HTTP answer. 4xx, but 408 and 429, is a refusal for good (a wrong address, credentials...):
@@ -151,31 +163,41 @@ class CardChannel(ChannelType):
         """The message as the service takes it."""
         raise NotImplementedError
 
+    @staticmethod
+    def _said(response) -> str:
+        """What a refusal says when it is a word or two, as Slack's no_service for a webhook removed."""
+        try:
+            text = response.raw.read1(200, decode_content=True).decode('utf-8', 'replace').strip()
+        except urllib3.exceptions.HTTPError:
+            return ''
+        return text if len(text) <= 100 and '\n' not in text else ''
+
     def post_card(self, webhook_url: str, card: dict) -> Sent:
         refusal = forbidden_destination(webhook_url)
         if refusal:
             return Sent(False, refusal, permanent=True)
         try:
             body = json.dumps(card, default=str, ensure_ascii=False).encode('utf-8')
-            # Followed, a redirect would take the errors to a server the address check has not seen
-            response = requests.post(webhook_url, data=body, timeout=self.timeout,
-                                     headers={'Content-Type': 'application/json'}, allow_redirects=False)
-            # Workflows webhooks answer 202 Accepted: any 2xx means delivered
-            if 200 <= response.status_code < 300:
-                return Sent(True, 'Sent')
-            if response.status_code in REDIRECTS:
-                return self.redirect_refusal(response, webhook_url, [webhook_url])
-            failure = self.http_failure(response.status_code, response.reason)
-            # Slack says why in a word, as no_service for a webhook removed
-            said = response.text.strip() if isinstance(response.text, str) else ''
-            if said and len(said) <= 100 and '\n' not in said:
-                failure.message += f": {redact_secrets(said, [webhook_url])}"
-            return failure
+            # Followed, a redirect would take the errors to a server the address check has not seen. stream: how it
+            # went is in the first lines of the answer, and the rest may never end
+            with requests.post(webhook_url, data=body, timeout=self.timeout, stream=True,
+                               headers={'Content-Type': 'application/json'}, allow_redirects=False) as response:
+                # Workflows webhooks answer 202 Accepted: any 2xx means delivered
+                if 200 <= response.status_code < 300:
+                    return Sent(True, 'Sent')
+                if response.status_code in REDIRECTS:
+                    return self.redirect_refusal(response, webhook_url, [webhook_url])
+                failure = self.http_failure(response.status_code, response.reason)
+                said = self._said(response)
+                if said:
+                    failure.message += f": {redact_secrets(said, [webhook_url])}"
+                return failure
         except requests.RequestException as e:
-            return Sent(False, redact_secrets(str(e), [webhook_url]))
+            return self.failed(e, [webhook_url])
 
 
-def preview(error: dict, limit: int) -> str:
-    """The first two fields of an error, cut to limit characters."""
-    text = " | ".join(f"{key}: {value}" for key, value in list(error.items())[:2])
-    return text[:limit - 3] + "..." if len(text) > limit else text
+def preview(error: dict) -> str:
+    """The values of an error in one line, cut to PREVIEW_CHARS."""
+    text = ' | '.join(f'{key}: {value}' for key, value in error.items())
+    text = ' '.join(text.split())
+    return text[:PREVIEW_CHARS - 1] + '…' if len(text) > PREVIEW_CHARS else text

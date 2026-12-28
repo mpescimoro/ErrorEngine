@@ -3,8 +3,12 @@ The check of a query: errors found, seen again and resolved, the time window, a 
 logs, key fields, disabled connections, the data of an active error.
 """
 from datetime import datetime, time, timedelta
+from unittest.mock import patch
 
-from errorengine.models import db, ErrorRecord, QueryLog, DatabaseConnection
+import pytest
+from sqlalchemy.exc import OperationalError
+
+from errorengine.models import db, DatabaseConnection, ErrorRecord, MonitoredQuery, QueryLog
 from errorengine.monitor_service import monitor_service
 from errorengine.utils import get_utc_now
 from tests import edges
@@ -65,11 +69,12 @@ def test_statistics_and_log_of_a_run(app, sample_query):
 def test_active_errors_and_status(app, sample_query, sample_errors_in_db):
     # The fixture: 2 active errors, 2 resolved
     assert len(monitor_service.get_active_errors(sample_query.id)) == len(monitor_service.get_active_errors()) == 2
-    status = monitor_service.get_query_status(sample_query)
+    query = db.session.get(MonitoredQuery, sample_query.id)   # in the session of the check, as everywhere
+    status = monitor_service.get_query_status(query)
     assert status['name'] == 'Test Query' and {'active_errors', 'is_active'} <= set(status)
     assert status['last_execution'] is None                # never run
-    check(sample_query, ROWS)
-    last = monitor_service.get_query_status(sample_query)['last_execution']
+    check(query, ROWS)
+    last = monitor_service.get_query_status(query)['last_execution']
     assert (last['status'], last['rows_returned']) == ('success', 2)
 
 
@@ -144,9 +149,139 @@ def test_last_error_at_moves_only_with_new_errors(app, sample_query):
 
 def test_a_lock_lasts_longer_than_the_longest_check(app):
     # Connection and query timeouts, plus ten minutes for the notifications
-    assert monitor_service._lock_ttl() == timedelta(seconds=15 + 300 + 600)
+    assert monitor_service.longest_check() == timedelta(seconds=15 + 300 + 600)
     app.config.update(DB_CONNECT_TIMEOUT_SECONDS=30, DB_QUERY_TIMEOUT_SECONDS=1200)
-    assert monitor_service._lock_ttl() == timedelta(seconds=30 + 1200 + 600)
+    assert monitor_service.longest_check() == timedelta(seconds=30 + 1200 + 600)
+
+
+class TestAQueryThatChangesDuringItsCheck:
+    """The rows that were read are those of the query as it was: they are dropped, and the next check reads it again."""
+
+    @staticmethod
+    def check_while(query, change, rows=ROWS):
+        """A check during which this change is saved from elsewhere, as a form does."""
+        def source(_):
+            change()
+            db.session.commit()
+            return read(('ID', 'CODE'), rows)
+        with edges.source(side_effect=source), edges.emails(return_value={'success': True}) as send:
+            return monitor_service.check_query(query, force=True), send
+
+    def test_what_says_where_the_rows_are_or_which_errors_they_are(self, app):
+        query = make_query(sql_query='SELECT old', email_recipients='ops@x.it')
+        check(query, ROWS)
+        for number, (field, value) in enumerate((('sql_query', 'SELECT new'), ('key_fields', 'CODE'),
+                                                 ('source_type', 'http'), ('source_config', '{}'),
+                                                 ('db_connection_id', 7), ('locked_at', get_utc_now()))):
+            def change():
+                MonitoredQuery.query.filter_by(id=query.id).update({field: value}, synchronize_session=False)
+            result, send = self.check_while(query, change, rows=[{'ID': f'new {number}', 'CODE': ''}])
+            assert (result['status'], result['rows_returned'], result['new_errors']) == ('skipped', 0, 0), field
+            assert 'changed or deleted during its check' in result['error_message'] and not send.called
+            db.session.expire_all()
+            # The lock is released, unless another check has taken it
+            assert (query.locked_at is None) is (field != 'locked_at')
+        # The errors found before are as they were, none resolved
+        assert [error.resolved_at for error in ErrorRecord.query.filter_by(query_id=query.id)] == [None, None]
+        assert ErrorRecord.query.count() == 2
+
+    def test_the_rest_of_the_form_does_not_count(self, app):
+        query = make_query(email_recipients='ops@x.it')
+        result, send = self.check_while(query, lambda: MonitoredQuery.query.filter_by(id=query.id).update(
+            {'name': 'Renamed', 'email_recipients': 'new@x.it', 'is_active': False}))
+        assert (result['status'], result['new_errors']) == ('success', 2)
+        assert send.call_args.kwargs['recipients'] == ['new@x.it']
+
+    def test_deleted(self, app):
+        """Nothing of it is saved: an error without its query would break the list of errors, and be taken by the next
+        query, which gets the same id."""
+        query = make_query(email_recipients='ops@x.it')
+        for source_fails in (False, True):
+            query = make_query(name=f'Deleted {source_fails}', email_recipients='ops@x.it')
+            query_id = query.id
+
+            def delete():
+                MonitoredQuery.query.filter_by(id=query_id).delete()
+                if source_fails:
+                    db.session.commit()
+                    raise RuntimeError('no such table')
+            result, send = self.check_while(query, delete)
+            assert result['status'] == 'skipped' and result['query_name'] == f'Deleted {source_fails}'
+            assert ErrorRecord.query.count() == QueryLog.query.count() == 0 and not send.called
+
+
+class TestAFullDisk:
+    """A check that cannot save what it found does not end as if all were well."""
+
+    def test_the_errors_not_saved_are_a_failure_of_the_query(self, app):
+        query = make_query(email_recipients='ops@x.it')
+        with edges.full_disk('INSERT INTO error_records'):
+            result, _ = check(query, ROWS)
+        assert (result['status'], result['new_errors'], result['resolved_errors']) == ('error', 0, 0)
+        assert result['error_message'] == ('The internal database does not take changes ((sqlite3.OperationalError) '
+                                           'database or disk is full)')
+        assert query.consecutive_failures == 1 and query.locked_at is None and ErrorRecord.query.count() == 0
+
+    def test_when_nothing_can_be_saved_it_raises_and_the_next_check_takes_the_lock_it_left(self, app, caplog):
+        query = make_query(email_recipients='ops@x.it')
+        with edges.full_disk('INSERT'), pytest.raises(OperationalError, match='database or disk is full'):
+            check(query, ROWS)
+        assert 'its failure could not be saved' in caplog.text
+        db.session.expire_all()
+        assert query.locked_at is not None and ErrorRecord.query.count() == 0
+        result, _ = check(query, ROWS)   # room again
+        assert (result['status'], result['new_errors']) == ('success', 2) and query.locked_at is None
+
+    def test_a_lock_left_by_a_delivery_too(self, app):
+        query = make_query(email_recipients='ops@x.it')
+        with edges.source(return_value=read(('ID', 'CODE'), ROWS)), \
+                edges.emails(return_value={'success': False, 'email_unavailable': True}):
+            monitor_service.check_query(query, force=True)
+        ErrorRecord.query.update({'notify_retry_at': None})
+        db.session.commit()
+        with edges.full_disk('UPDATE monitored_queries SET updated_at=?, locked_at=?, total_emails_sent'), \
+                edges.emails(return_value={'success': True}), pytest.raises(OperationalError):
+            monitor_service.deliver_pending(query)
+        db.session.expire_all()
+        assert query.locked_at is not None
+        assert check(query, ROWS)[0]['status'] == 'success'
+
+    def test_a_lock_of_another_check_is_not_taken(self, app):
+        query = make_query(locked_at=get_utc_now())
+        result, source = check(query, ROWS)
+        assert result['status'] == 'skipped' and 'already running' in result['error_message'] and not source.called
+
+
+def test_a_stop_before_the_delivery_loses_no_notification(app):
+    """The new errors are saved as still to be notified: whoever starts next sends them."""
+    from errorengine import scheduler
+    query = make_query(email_recipients='ops@x.it')
+    with patch.object(monitor_service, '_notify', side_effect=SystemExit), pytest.raises(SystemExit):
+        check(query, ROWS)
+    assert scheduler.queries_with_due_retries() == [query.id]
+    scheduler.release_locks(app)   # as the start does
+    with edges.emails(return_value={'success': True}) as send:
+        monitor_service.deliver_pending(query)
+    assert [error['ID'] for error in send.call_args.kwargs['errors']] == ['001', '002']
+
+
+def test_rows_with_the_same_key_fields_are_one_error_and_the_run_says_so(app):
+    query = make_query(key_fields='CODE', email_recipients='ops@x.it')
+    rows = [{'ID': 1, 'CODE': 'A'}, {'ID': 2, 'CODE': 'A'}, {'ID': 3, 'CODE': 'B'}]
+    result, _ = check(query, rows)
+    assert (result['status'], result['rows_returned'], result['new_errors']) == ('success', 3, 2)
+    assert result['error_message'] == '3 rows are 2 errors: those with the same CODE count as one'
+    assert QueryLog.query.one().error_message == result['error_message']
+    assert check(query, rows[1:])[0]['error_message'] is None
+
+
+def test_half_a_character_does_not_stop_the_query(app):
+    """An API that cuts a text at a length leaves half an emoji, which no database takes: a ? in its place."""
+    query = make_query(email_recipients='ops@x.it')
+    rows = [{'ID': 'a \ud83d', 'CODE': 'b \ude00'}]
+    assert check(query, rows)[0]['new_errors'] == 1
+    assert check(query, rows)[0]['new_errors'] == 0   # the same error
+    assert ErrorRecord.query.one().get_error_data() == {'ID': 'a ?', 'CODE': 'b ?'}
 
 
 class TestTheDataOfAnActiveError:

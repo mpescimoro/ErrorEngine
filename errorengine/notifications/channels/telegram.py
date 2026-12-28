@@ -4,7 +4,7 @@ from html import escape
 import requests
 
 from errorengine.form_secrets import ENCRYPTED_TYPED, encrypted_text
-from errorengine.utils import format_local_now, redact_secrets
+from errorengine.utils import format_local_now
 from .base import ChannelType, Field, Guide, Sent, preview
 
 
@@ -60,7 +60,7 @@ class Telegram(ChannelType):
         ]
         if errors:
             lines += ["", "<b>Details:</b>"]
-            lines += [f"• {escape(preview(error, 80))}" for error in errors[:5]]
+            lines += [f"• {escape(preview(error))}" for error in errors[:5]]
             if len(errors) > 5:
                 lines.append(f"<i>...and {len(errors) - 5} more</i>")
         return "\n".join(lines)
@@ -80,4 +80,4 @@ class Telegram(ChannelType):
             failure.message = data.get('description') or failure.message
             return failure
         except requests.RequestException as e:
-            return Sent(False, redact_secrets(str(e), [bot_token]))
+            return self.failed(e, [bot_token])

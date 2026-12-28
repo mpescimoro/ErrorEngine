@@ -1,6 +1,7 @@
 """
 Models of the internal database (SQLite by default).
 """
+import difflib
 import hashlib
 import json
 import logging
@@ -12,18 +13,24 @@ from sqlalchemy import false, inspect, text
 from errorengine.encryption import encrypt, decrypt, encrypt_fields, decrypt_fields, unreadable, UnreadableSecret
 from errorengine.notifications.channels import CLEAR_SETTINGS
 from errorengine.sources import db_drivers
-from errorengine.utils import comma_list, field_value, get_local_now, get_utc_now, local_to_utc, utc_to_local
+from errorengine.utils import (comma_list, field_value, get_local_now, get_utc_now, local_to_utc, utc_to_local,
+                               whole_text)
 
 logger = logging.getLogger(__name__)
 
 db = SQLAlchemy()
+
+# A time saved further ahead than this comes from a clock that was ahead, and has been put right since
+CLOCK_SLACK = timedelta(minutes=5)
+# The longest wait before a retry, of a source as of a notification (monitor_service.py)
+LONGEST_WAIT = timedelta(minutes=60)
 
 # The subject of the notification emails, unless the query has its own
 DEFAULT_SUBJECT = '[ErrorEngine] New errors: {query_name}'
 
 # The settings the forms show, saved in clear: every other text of the settings is encrypted (encryption.py),
 # so that a field nobody listed is not left in clear. Those of an HTTP source:
-SOURCE_CLEAR = ('url', 'method', 'auth_type', 'api_key_name', 'api_key_in', 'response_path')
+SOURCE_CLEAR = ('url', 'method', 'auth_type', 'auth_username', 'api_key_name', 'api_key_in', 'response_path')
 # Those of a channel, as its type declares them
 CHANNEL_CLEAR = CLEAR_SETTINGS
 
@@ -269,17 +276,28 @@ class MonitoredQuery(db.Model):
 
         return utc_to_local(current_slot), utc_to_local(next_slot)
 
+    def _last_check(self, now_utc):
+        """When it last ran, None if never: a time ahead of now does not count, or no check would come until then."""
+        ahead = self.last_check_at is not None and self.last_check_at > now_utc + CLOCK_SLACK
+        return None if ahead else self.last_check_at
+
+    def _retry_at(self, now_utc):
+        """Until when a source that keeps failing is left alone, None when it is not: no longer than a wait can be."""
+        ahead = self.failure_retry_at is not None and self.failure_retry_at > now_utc + LONGEST_WAIT + CLOCK_SLACK
+        return None if ahead else self.failure_retry_at
+
     def get_next_run_time(self, now=None):
         """Computes when the query will run next (taking the time window into account)."""
         if now is None:
             now = get_local_now()
 
         current_slot, next_slot = self.get_next_scheduled_time(now)
+        last_check, retry_at = self._last_check(local_to_utc(now)), self._retry_at(local_to_utc(now))
 
         # Which slot is the next one to run: compared in UTC, as in the hour that comes twice the local times
         # do not tell which came first
-        if self.last_check_at is not None:
-            if self.last_check_at >= local_to_utc(current_slot):
+        if last_check is not None:
+            if last_check >= local_to_utc(current_slot):
                 target_slot = next_slot
             else:
                 target_slot = current_slot
@@ -290,8 +308,8 @@ class MonitoredQuery(db.Model):
             target_slot = current_slot if local_to_utc(current_slot) >= local_to_utc(now) else next_slot
 
         # A source that keeps failing is tried again when its wait is over (should_run_now)
-        if self.failure_retry_at is not None and self.failure_retry_at > local_to_utc(target_slot):
-            target_slot = utc_to_local(self.failure_retry_at)
+        if retry_at is not None and retry_at > local_to_utc(target_slot):
+            target_slot = utc_to_local(retry_at)
 
         # Move forward until the slot falls inside the active days and the time window, from First run at. A
         # query that can run finds it within 8 days: a week of days off, and the day it starts from
@@ -335,18 +353,20 @@ class MonitoredQuery(db.Model):
 
         # After failed runs the next one waits (MonitorService._mark_failure): no thread for a failing source
         # at every round. Compared in UTC, as in the hour that comes twice local times do not tell which came first
-        if self.failure_retry_at is not None and local_to_utc(now) < self.failure_retry_at:
-            retry_at = utc_to_local(self.failure_retry_at)
-            return False, f"Source failing: next attempt at {retry_at.strftime('%H:%M')}"
+        now_utc = local_to_utc(now)
+        retry_at = self._retry_at(now_utc)
+        if retry_at is not None and now_utc < retry_at:
+            return False, f"Source failing: next attempt at {utc_to_local(retry_at).strftime('%H:%M')}"
 
         current_slot, next_slot = self.get_next_scheduled_time(now)
 
         # Never run yet: run if we are in the current slot
-        if self.last_check_at is None:
+        last_check = self._last_check(now_utc)
+        if last_check is None:
             return True, "First run"
 
         # If the last run is before the current slot, run now
-        if self.last_check_at < local_to_utc(current_slot):
+        if last_check < local_to_utc(current_slot):
             return True, "Current slot not run yet"
 
         return False, f"Next run: {next_slot.strftime('%H:%M')}"
@@ -407,6 +427,10 @@ class DatabaseConnection(db.Model):
         """Why this connection does not run the statement, one that can change data; empty when it does."""
         keyword = self.write_keyword(sql)
         if keyword and not self.allow_writes:
+            driver = db_drivers.ALL_DRIVERS.get(self.db_type)
+            meant = difflib.get_close_matches(keyword, driver.reading.reads if driver else (), 1, 0.8)
+            if meant:
+                return f"The query contains {keyword}: did you mean {meant[0]}?"
             return (f"The query contains {keyword}, which can change data, and the connection {self.name} does not "
                     "allow it: change the query, or allow statements that change data in the connection")
         return ''
@@ -415,15 +439,7 @@ class DatabaseConnection(db.Model):
         refusal = self.write_refusal(sql)
         if refusal:
             raise ValueError(refusal)
-        driver = self.get_driver()
-        conn = driver.open(
-            self.host, self.port, self.database, self.username, self.password
-        )
-        try:
-            return driver.run(conn, sql)
-        finally:
-            # driver.close: not every connection has close() (e.g. ibm_db)
-            driver.close(conn)
+        return self.get_driver().read(self.host, self.port, self.database, self.username, self.password, sql)
 
     def __repr__(self):
         return f'<DatabaseConnection {self.name} ({self.db_type})>'
@@ -612,7 +628,7 @@ class ErrorRecord(db.Model):
         return json.loads(self.error_data) if self.error_data else {}
 
     def set_error_data(self, data):
-        self.error_data = json.dumps(data, default=str, ensure_ascii=False)
+        self.error_data = whole_text(json.dumps(data, default=str, ensure_ascii=False))
 
     def get_notified_to(self) -> list:
         """Recipients who received the notification by email."""
@@ -635,9 +651,11 @@ class ErrorRecord(db.Model):
         self.notified_channels = json.dumps(merged)
 
     def get_undeliverable(self) -> dict:
-        """Channels and recipients the notification was given up for."""
+        """Channels and recipients the notification was given up for, and why."""
         data = json.loads(self.undeliverable) if self.undeliverable else {}
-        return {'channels': data.get('channels', []), 'recipients': data.get('recipients', [])}
+        return {'channels': data.get('channels', []), 'recipients': data.get('recipients', []),
+                # Given up by an older version, the reasons of the last attempt
+                'why': data.get('why') or self.last_notify_error or ''}
 
     def undelivered_to(self, channel_names: dict) -> list:
         """Who the notification was given up for: the addresses, then the channels ({id: name})."""
@@ -654,12 +672,13 @@ class ErrorRecord(db.Model):
         done = set(self.get_notified_channels()) | set(self.get_undeliverable()['channels'])
         return [channel_id for channel_id in routed if channel_id not in done]
 
-    def add_undeliverable(self, channels=(), recipients=()):
+    def add_undeliverable(self, channels: list, recipients: list, why: str):
         """Gives up the notification towards these channels and recipients."""
-        data = self.get_undeliverable()
-        data['channels'] = list(dict.fromkeys(data['channels'] + list(channels)))
-        data['recipients'] = list(dict.fromkeys(data['recipients'] + list(recipients)))
-        self.undeliverable = json.dumps(data) if data['channels'] or data['recipients'] else None
+        data = self.get_undeliverable() if self.undeliverable else {'channels': [], 'recipients': [], 'why': ''}
+        data['channels'] = list(dict.fromkeys(data['channels'] + channels))
+        data['recipients'] = list(dict.fromkeys(data['recipients'] + recipients))
+        data['why'] = '. '.join(filter(None, (data['why'], why)))[:2000]
+        self.undeliverable = json.dumps(data)
 
     def needs_reminder(self, query):
         if not query.reminder_enabled or not self.email_sent or self.resolved_at:
@@ -677,7 +696,10 @@ class ErrorRecord(db.Model):
             return False
 
         elapsed_minutes = (get_utc_now() - last_notification).total_seconds() / 60
-        return elapsed_minutes >= query.reminder_interval_minutes
+        # Counted from the end of a check to the start of another, the wait comes out a little shorter than the
+        # interval: without a margin the reminder of every other check would be a moment too early, and not go out
+        margin = min((query.check_interval_minutes or 0) / 2, 5)
+        return elapsed_minutes >= query.reminder_interval_minutes - margin
 
     @staticmethod
     def calculate_hash(data: dict, key_fields: list) -> str:
@@ -688,7 +710,7 @@ class ErrorRecord(db.Model):
         """
         values = [field_value(data, field) for field in key_fields]
         key_values = [str(value) if value is not None else None for value in values]
-        hash_string = json.dumps(key_values, ensure_ascii=False, separators=(',', ':'))
+        hash_string = whole_text(json.dumps(key_values, ensure_ascii=False, separators=(',', ':')))
         return hashlib.sha256(hash_string.encode()).hexdigest()
 
     @classmethod
@@ -735,8 +757,11 @@ class ErrorRecord(db.Model):
     @classmethod
     def delivery_due(cls):
         """The active errors with a notification still to deliver, once their wait is over."""
+        now = get_utc_now()
+        # A wait longer than there can be, but for a pause: the clock was ahead when it was set
+        too_long = db.and_(cls.held_until.is_(None), cls.notify_retry_at > now + LONGEST_WAIT + CLOCK_SLACK)
         return db.and_(cls.active(), cls.notify_pending.is_(True),
-                       db.or_(cls.notify_retry_at.is_(None), cls.notify_retry_at <= get_utc_now()))
+                       db.or_(cls.notify_retry_at.is_(None), cls.notify_retry_at <= now, too_long))
 
     @classmethod
     def active_summary(cls) -> dict:

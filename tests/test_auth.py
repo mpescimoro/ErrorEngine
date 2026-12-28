@@ -10,8 +10,10 @@ import pytest
 from werkzeug.security import generate_password_hash
 
 from errorengine import STATIC
+from errorengine.config import TestingConfig
 
-
+# The name of the session cookie, each installation its own
+SESSION = TestingConfig.SESSION_COOKIE_NAME
 # The API token of the tests: 32 characters at least, as the real ones
 TOKEN = 'token-for-scripts-' + 'x' * 22
 
@@ -232,7 +234,7 @@ class TestSessions:
     def test_signing_out_ends_every_copy(self, auth_app):
         browser, copy = auth_app.test_client(), auth_app.test_client()
         login(browser)
-        copy.set_cookie('session', browser.get_cookie('session').value)
+        copy.set_cookie(SESSION, browser.get_cookie(SESSION).value)
         assert copy.get('/').status_code == 200
         assert browser.post('/logout').headers['Location'] == '/login'
         assert browser.get('/').status_code == 302
@@ -252,7 +254,7 @@ class TestSessions:
         restarted = create_app('testing')
         restarted.config.update(LOGIN)
         copy = restarted.test_client()
-        copy.set_cookie('session', browser.get_cookie('session').value)
+        copy.set_cookie(SESSION, browser.get_cookie(SESSION).value)
         assert copy.get('/').status_code == 302
         with restarted.app_context():
             db.engine.dispose()

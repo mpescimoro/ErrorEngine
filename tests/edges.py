@@ -3,7 +3,16 @@ Stand-ins for what is outside ErrorEngine (a source, a mail server, a web servic
 a check calls. Each is a patch, told what to return or raise; the places in the code are named only here, so a
 moved module changes this file, not the tests (tests/test_edges.py keeps it so).
 """
+import io
+import json
+import sqlite3
+from contextlib import contextmanager
 from unittest.mock import patch
+
+import requests
+import urllib3
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 
 NOTIFICATIONS = 'errorengine.notifications.notification_service.notification_service'
 
@@ -55,9 +64,37 @@ def http_post(*args, **kwargs):
     return patch('requests.post', *args, **kwargs)
 
 
+def answer(body=b'', status=200, reason=None, url=None, **headers):
+    """What a web server answers, read once and a piece at a time as from the network: bytes, or what becomes JSON."""
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    response = requests.Response()
+    response.status_code, response.reason, response.url = status, reason, url
+    response.headers.update({name.replace('_', '-'): value for name, value in headers.items()})
+    response.encoding = requests.utils.get_encoding_from_headers(response.headers)
+    response.raw = urllib3.HTTPResponse(io.BytesIO(data), headers=dict(response.headers), status=status,
+                                        preload_content=False)
+    return response
+
+
 def dns(*args, **kwargs):
     """The addresses a host name resolves to."""
     return patch('socket.getaddrinfo', *args, **kwargs)
+
+
+@contextmanager
+def full_disk(*statements):
+    """The disk of the internal database fills up: SQLite refuses the statements that start so."""
+    from errorengine.models import db
+
+    def refuse(connection, cursor, statement, parameters, context, many):
+        if statement.startswith(statements):
+            raise OperationalError(statement, parameters, sqlite3.OperationalError('database or disk is full'))
+    engine = db.engine
+    event.listen(engine, 'before_cursor_execute', refuse)
+    try:
+        yield
+    finally:
+        event.remove(engine, 'before_cursor_execute', refuse)
 
 
 def clock(*args, **kwargs):

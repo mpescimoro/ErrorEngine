@@ -191,7 +191,7 @@
                                    name="source_url"
                                    value="{{ source_config.get('url', '') }}"
                                    placeholder="https://api.example.com/errors">
-                            <div class="form-text">Shown in this form: a key goes in Token/Key or in the headers, not in the URL.</div>
+                            <div class="form-text">Saved and shown in clear: a key or a password goes below, not in the URL.</div>
                         </div>
 
                         <div class="form-group">
@@ -208,12 +208,24 @@
                                 <option value="">None</option>
                                 <option value="bearer" {{ 'selected' if source_config.get('auth_type') == 'bearer' }}>Bearer Token</option>
                                 <option value="api_key" {{ 'selected' if source_config.get('auth_type') == 'api_key' }}>API Key</option>
+                                <option value="basic" {{ 'selected' if source_config.get('auth_type') == 'basic' }}>Basic (user and password)</option>
                             </select>
                         </div>
 
-                        <div class="form-group col-span-full">
+                        <div class="form-group">
+                            <label for="source_auth_username" class="form-label">User name</label>
+                            <input type="text"
+                                   class="form-control"
+                                   id="source_auth_username"
+                                   name="source_auth_username"
+                                   value="{{ source_config.get('auth_username', '') }}"
+                                   autocomplete="off">
+                            <div class="form-text">For Basic only.</div>
+                        </div>
+
+                        <div class="form-group">
                             <label for="source_auth_token" class="form-label">
-                                Token/Key
+                                Token, key or password
                                 {% if token_hint == 'typed' %}<span class="text-muted">(type it again)</span>
                                 {% elif token_hint == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}
                             </label>
@@ -222,7 +234,7 @@
                                    id="source_auth_token"
                                    name="source_auth_token"
                                    autocomplete="new-password">
-                            <div class="form-text">Bearer Token: sent as <code>Authorization: Bearer …</code>. API Key: sent as below.{% if token_hint == 'saved' %} Authentication None removes the saved one.{% endif %}</div>
+                            <div class="form-text">Bearer Token: sent as <code>Authorization: Bearer …</code>. API Key: sent as below. Basic: the password.{% if token_hint == 'saved' %} Authentication None removes the saved one.{% endif %}</div>
                         </div>
 
                         <div class="form-group">

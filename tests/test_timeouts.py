@@ -31,6 +31,8 @@ class TestTimeouts:
         with patch('psycopg.connect') as connect:
             driver.connect('h', 5432, 'db', 'u', 'p')
         assert connect.call_args.kwargs['connect_timeout'] == 15
+        # A server that disappears is noticed in 30 + 3 * 10 seconds, not in the two hours of the system
+        assert [connect.call_args.kwargs[f'keepalives_{name}'] for name in ('idle', 'interval', 'count')] == [30, 10, 3]
         # The limit of the query goes with its transaction, in the pipeline: PgBouncer refuses it as an option
         assert 'options' not in connect.call_args.kwargs
         steps = MagicMock()
@@ -133,8 +135,7 @@ class TestTimeouts:
     def test_http_uses_the_configured_timeout(self, app):
         from errorengine.sources.data_sources import HttpSource
         app.config['HTTP_TIMEOUT_SECONDS'] = 9
-        with edges.http_request() as request:
-            request.return_value.json.return_value = []
+        with edges.http_request(return_value=edges.answer([])) as request:
             HttpSource().execute({'url': 'https://example.invalid/errors'})
         assert request.call_args.kwargs['timeout'] == 9
 

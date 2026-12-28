@@ -71,7 +71,7 @@ From there, [Installation](docs/installation.md) says how to start it with the c
 - Save a copy of `ERRORENGINE_ENCRYPTION_KEY`, in `.env`, apart: without it the saved passwords cannot be read (see [Saved passwords and tokens](docs/configuration.md#saved-passwords-and-tokens)).
 - To notify by email, put an SMTP server or Microsoft 365 in `.env` (see [Email](docs/configuration.md#email)); the channels need nothing there.
 
-To read IBM i, ErrorEngine needs Java too: [two steps](docs/ibmi-driver.md).
+To read IBM i, ErrorEngine needs Java too: see [IBM i](docs/ibmi-driver.md).
 
 ---
 

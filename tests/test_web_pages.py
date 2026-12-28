@@ -250,6 +250,9 @@ def test_default_channels_are_channels_of_the_query(app, client):
 
 def save_form(client, query, **changes):
     """Submits the edit form as a browser would, with these changes; returns the page shown after."""
+    if query.source_type != 'http' and query.db_connection_id is None:
+        query.db_connection_id = helpers.make_connection().id   # a query on a database needs one
+        db.session.commit()
     form = FormValues()
     form.feed(client.get(f'/queries/{query.id}/edit').get_data(as_text=True))
     form.values.update({name: value if isinstance(value, list) else [value] for name, value in changes.items()})
@@ -260,13 +263,13 @@ class TestQueryFormSave:
 
     def test_a_database_error_stays_in_the_log(self, app, client, caplog):
         from sqlalchemy.exc import IntegrityError
-        query = make_query('Orders')
+        query = make_query('Orders', db_connection_id=helpers.make_connection().id)
         error = IntegrityError('UPDATE monitored_queries SET name=?', ('s3cret',), Exception('constraint failed'))
         with patch.object(db.session, 'commit', side_effect=error), caplog.at_level(logging.ERROR):
             html = save_form(client, query, name='Renamed').get_data(as_text=True)
         assert 'Error while updating the query: the details are in the log' in html
         assert 's3cret' not in html and 'UPDATE monitored_queries' not in html
-        assert 's3cret' in caplog.text
+        assert 'UPDATE monitored_queries' in caplog.text
 
     def test_disabled_connection_and_channel_are_kept(self, app, client):
         connection = DatabaseConnection(name='AS400 prod', db_type='sqlite', database=':memory:', is_active=False)

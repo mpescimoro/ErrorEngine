@@ -29,7 +29,7 @@ Go to **Queries** → **New query**
 SELECT id, name, last_check_at
 FROM monitored_queries
 WHERE is_active = 1
-  AND last_check_at < datetime('now', '-24 hours')
+  AND COALESCE(last_check_at, created_at) < datetime('now', '-24 hours')
 ```
 
 **Key fields:** `id`
@@ -62,7 +62,7 @@ Pick the columns that identify each problem:
 | Log entries | `LOG_ID`, or `TIMESTAMP, MESSAGE` |
 | Stock | `WAREHOUSE, PRODUCT_CODE` |
 
-Rows with the same values in the key fields count as the same error; an empty value and NULL are different values, and a number is the same in any form, `12.000` or `12`. Changing them later keeps the open errors: their identity follows the new key fields and nothing is notified again; errors that become the same one are merged into the oldest. Two columns with the same name, as `SELECT *` over two tables can give, make the query fail: give each its own name with `AS`. A key field with binary data, as a `bytea` or a `BLOB`, makes the check fail too, as its values cannot be read: turn it into text in the query, as hexadecimal.
+Rows with the same values in the key fields count as the same error, and **Test query** says when some do; an empty value and NULL are different values, and a number is the same in any form, `12.000` or `12`. Changing them later keeps the open errors: their identity follows the new key fields and nothing is notified again; errors that become the same one are merged into the oldest. Two columns with the same name, as `SELECT *` over two tables can give, make the query fail: give each its own name with `AS`. A key field with binary data, as a `bytea` or a `BLOB`, makes the check fail too, as its values cannot be read: turn it into text in the query, as hexadecimal.
 
 ### A good monitor query
 

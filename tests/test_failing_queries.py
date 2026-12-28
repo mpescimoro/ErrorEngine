@@ -10,7 +10,7 @@ import pytest
 from errorengine.models import db, EmailLog
 from tests import helpers
 from tests import edges
-from tests.helpers import make_channel
+from tests.helpers import make_channel, make_connection
 
 
 make_query = partial(helpers.make_query, name='Critical')
@@ -117,7 +117,7 @@ class TestFailingSourceAlert:
         fail(query)
         assert alerts.call_args.args[0] == ['it@x.it', 'dba@x.it']
 
-    def test_alert_on_channels_too(self, app):
+    def test_alert_on_channels_too(self, app, caplog):
         app.config['MONITOR_FAILURE_THRESHOLD'] = 1
         channel = make_channel('Teams', 'teams')
         query = make_query(channels=[channel])
@@ -125,6 +125,10 @@ class TestFailingSourceAlert:
             fail(query)
         assert message.call_args.args[1] == 'monitor_failed'
         assert query.failure_alerted_at is not None
+        nobody = "no recipients for the 'failed' alert"
+        assert nobody not in caplog.text
+        fail(make_query(name='Nobody', email_recipients=''))
+        assert f'Nobody: {nobody}' in caplog.text
 
     def test_an_alert_no_channel_received_is_retried(self, app):
         # Only channels, all failing: not delivered, so the next failure sends it again
@@ -235,8 +239,9 @@ class TestRetriesSlowDown:
         for _ in range(4):
             fail_at(query)
         assert query.failure_retry_at is not None
-        form = {'name': 'Critical', 'source_type': 'database', 'sql_query': 'SELECT 1', 'key_fields': 'ID',
-                'check_interval_value': '1', 'check_interval_unit': 'hours', 'is_active': 'on'}
+        form = {'name': 'Critical', 'source_type': 'database', 'db_connection_id': make_connection().id,
+                'sql_query': 'SELECT 1', 'key_fields': 'ID', 'check_interval_value': '1',
+                'check_interval_unit': 'hours', 'is_active': 'on'}
         assert client.post(f'/queries/{query.id}/edit', data=form).status_code == 302
         db.session.expire_all()
         assert db.session.get(type(query), query.id).failure_retry_at is None   # fixed: tried at the next round
@@ -273,7 +278,7 @@ def test_a_failing_check_from_the_scheduler_is_in_the_server_log(app, scheduler_
     query = make_query()
     for status, logged in (('error', True), ('success', False)):
         caplog.clear()
-        with edges.checks(return_value={'status': status, 'error_message': 'ORA-12541'}), \
+        with edges.checks(return_value={'status': status, 'query_name': 'Critical', 'error_message': 'ORA-12541'}), \
                 caplog.at_level(logging.ERROR, logger='errorengine.scheduler'):
             scheduler_pool._run_query(app, query.id)
         assert ('Scheduler: error in Critical - ORA-12541' in caplog.text) is logged, status

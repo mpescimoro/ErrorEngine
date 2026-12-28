@@ -34,7 +34,7 @@ class Slack(CardChannel):
         ]
         if errors:
             lines.append("")
-            lines += [f"• {preview(error, 80)}" for error in errors[:5]]
+            lines += [f"• {preview(error)}" for error in errors[:5]]
             if len(errors) > 5:
                 lines.append(f"...and {len(errors) - 5} more")
         title = "ErrorEngine: reminder" if reminder else "ErrorEngine"

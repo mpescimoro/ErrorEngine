@@ -98,11 +98,12 @@ jobs:
       - run: pytest tests/test_browser.py
 
   docker:
-    # The image as docs/installation.md builds it, with Java as for IBM i: it starts healthy, every driver has what it
-    # needs from the system, a backup made in it can be restored
+    # The image as docs/installation.md builds it, with Java as for IBM i and the driver that is not installed by
+    # default: it starts healthy, every driver has what it needs from the system, a backup made in it can be restored
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - run: sed 's/^# ibm_db==/ibm_db==/' requirements-drivers.txt > requirements-override.txt
       - run: |
           cat > compose.override.yaml <<'END'
           services:
@@ -132,5 +133,6 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install pip-audit==2.10.1
-      # Fails when a pinned dependency has a known vulnerability
-      - run: pip-audit -r requirements.txt -r requirements-drivers.txt
+      # Fails when a pinned dependency has a known vulnerability, the driver not installed by default included
+      - run: sed 's/^# ibm_db==/ibm_db==/' requirements-drivers.txt > every-driver.txt
+      - run: pip-audit -r requirements.txt -r every-driver.txt

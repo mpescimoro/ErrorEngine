@@ -1,5 +1,42 @@
 # Changelog
 
+## 2.6.9
+
+**Check before upgrading.**
+- `ibm_db`, the driver of the **AS/400 (DB2)** connections, is no longer installed by default: it takes half of the space of an installation, and works only with a DB2 Connect license. If you have connections of that type, copy `requirements-drivers.txt` as `requirements-override.txt` and take away the `#` in front of its line ([Database drivers](docs/configuration.md#database-drivers)). The **IBM i (AS/400)** connections do not use it.
+- A query saved without its SQL, its connection or its URL found no errors and closed the open ones. Now its checks fail, and the alert says why: complete it, or turn it off.
+- A webhook can receive two new events, `monitor_late` and `monitor_undelivered`. In the first one, which is about more than one query, `query.id` is `null`.
+
+**Added**
+- An alert when ErrorEngine is not checking a query that is due, whatever the reason, as with a full disk: an email to `ERRORENGINE_ADMIN_EMAILS`, a message to the channels of the query, a red bar on every page, and 503 from `/api/health`. A second message says when the checks come again
+- An alert when an address or a channel stops getting the notifications, sent once to those that still do: until now only the pages said **Not delivered**
+- HTTP sources: user name and password (Basic) among the kinds of authentication. They are no longer accepted inside the URL, where they were saved and shown in clear
+- **Test query**, **Run now** and **Logs** say when rows with the same key fields count as one error
+
+**Changed**
+- Only who refuses a notification uses up the attempts of `NOTIFY_ATTEMPTS`: an address that does not exist no longer takes away the notification of a channel that is down at that moment, and a mail server that asks to try later is waited for
+- The whole answer of an HTTP source must arrive within `DB_QUERY_TIMEOUT_SECONDS`, and be at most 50 MB (`HTTP_MAX_MB`)
+- Telegram, Teams and Slack show every column of an error, up to 300 characters, instead of the first two
+- An email cuts the values longer than 2,000 characters, and attaches the CSV file that has them whole
+- The form of a query does not save it without its SQL, its connection or its URL
+- A regular expression of a routing rule has one second for each value. Some take years on a short text, and stopped the pages and the checks
+
+**Fixed**
+- A query could stop finding errors without a word. It happened after a text cut in the middle of an emoji, as some APIs give, and after the database of ErrorEngine had been busy for half a minute, as during a backup or an antivirus scan
+- A server that sent its answer a little at a time, or a database that disappeared while it ran a query, held a check for good: four of them stopped all the others. A compressed answer of a few KB could fill the memory
+- A text of more than 998 characters without a line break made the mail server refuse the whole email, with all its errors
+- An API key pasted with a space in front, or a header that is not valid, appeared in clear in emails, webhooks, logs and pages. With `LOG_LEVEL=DEBUG` the log had the addresses of the channels
+- With a reminder interval equal to the one of the checks, every other reminder was missing
+- A webhook that takes the message and answers after more than 30 seconds got it again every hour, for as long as the error was open
+- A query changed or deleted during its check left errors that belonged to no query, or notified the same ones twice
+- After a clock ahead of time was put right, the checks and the retries waited until the time it had shown
+- Anybody on the network could fill the disk with large requests, without signing in
+- Two copies of ErrorEngine on one computer, on different ports, signed each other out
+- A daily query that waited for a free thread until its time window ended was not checked that day
+- `NaN` and a byte order mark in a JSON answer, or a text of SQLite that is not UTF-8, made the check fail. The accents of a JSON answer that does not declare its encoding could come out wrong
+- `SELEC` was refused as a statement that changes data. Now the message asks if you meant `SELECT`
+- With one email for each error, a stop halfway sent the first ones again
+
 ## 2.6.8
 
 **Check before upgrading.** The database drivers have a file of their own, `requirements-drivers.txt`, and all of them are installed. If you had put a `#` before some of them in `requirements.txt`, copy the new file as `requirements-override.txt` and delete there the lines you do not need ([Database drivers](docs/configuration.md#database-drivers)). Who installs the packages by hand names both files: `pip install -r requirements.txt -r requirements-drivers.txt`. For IBM i nothing to do: a `JAVA_HOME` already set goes on working.

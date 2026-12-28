@@ -8,9 +8,14 @@ from collections import defaultdict
 from operator import ge, gt, le, lt
 
 from errorengine.models import MonitoredQuery, RoutingRule, RoutingCondition
+from errorengine.notifications import regex_process
 from errorengine.utils import field_value
 
 logger = logging.getLogger(__name__)
+
+# The longest a regular expression may take on a value, in seconds, and how many times in a round (regex_process.py)
+REGEX_SECONDS = 1
+REGEX_TIMEOUTS = 3
 
 # The operators of the conditions. fn(field, value, case_sensitive) takes texts, in lower case already unless the
 # condition is case sensitive (evaluate_condition)
@@ -116,7 +121,7 @@ def _numeric_compare(text: str, number: str, comparator) -> bool:
 def _regex_match(text: str, pattern: str, case_sensitive: bool) -> bool:
     """Whether the regular expression is found in the text; False when it is not a valid one."""
     try:
-        return bool(re.search(pattern, text, 0 if case_sensitive else re.IGNORECASE))
+        return regex_process.found(pattern, text, ignore_case=not case_sensitive, seconds=REGEX_SECONDS)
     except re.error:
         logger.warning(f"Invalid regex pattern: {pattern}")
         return False
@@ -129,7 +134,7 @@ def evaluate_condition(error: dict, condition: RoutingCondition) -> bool:
     compare_value = condition.value or ''
 
     # Case sensitivity. Not for regular expressions: lowercase \D, \S, \W would mean
-    # the opposite; _regex_match uses re.IGNORECASE instead.
+    # the opposite; _regex_match has its own way.
     if not condition.case_sensitive and condition.operator != 'regex':
         text = text.lower()
         compare_value = compare_value.lower()
@@ -138,8 +143,18 @@ def evaluate_condition(error: dict, condition: RoutingCondition) -> bool:
         logger.warning(f"Unknown operator: {condition.operator}")
         return False
 
+    # On the condition, which lives as long as the round
+    timeouts = getattr(condition, 'timeouts', 0)
+    if timeouts >= REGEX_TIMEOUTS:
+        return False
     try:
         return operator_def['fn'](text, compare_value, condition.case_sensitive)
+    except TimeoutError:
+        condition.timeouts = timeouts + 1
+        logger.warning(f"The regular expression {compare_value} takes too long on a value of {condition.field_name}: "
+                       "the rule does not match" + (", nor on the next errors of this round"
+                                                    if condition.timeouts == REGEX_TIMEOUTS else ''))
+        return False
     except Exception as e:
         logger.error(f"Condition evaluation error: {e}")
         return False

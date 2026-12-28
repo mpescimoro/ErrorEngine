@@ -4,15 +4,17 @@ saved without one, what a statement changes kept only where writes are allowed, 
 values kept exact. Java for IBM i is in test_jvm.py.
 """
 import contextlib
-import importlib.util
 import re
 import sys
+import threading
+import time
 import types
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from errorengine.models import db, DatabaseConnection
+from errorengine.sources.db_drivers.base import DatabaseDriver
 from tests import edges
 from tests.helpers import job_result
 
@@ -21,13 +23,13 @@ class WithoutClose:
     """Like ibm_db.IBM_DBConnection: no close() method."""
 
 
-class FakeDriver:
-    connect_timeout = query_timeout = None
+class FakeDriver(DatabaseDriver):
 
     def __init__(self):
+        super().__init__(query_timeout=30)
         self.closed = []
 
-    def open(self, *args):
+    def connect(self, *args):
         return WithoutClose()
 
     def run(self, connection, sql):
@@ -57,6 +59,35 @@ class TestConnectionClosing:
         assert data['valid'] is True and len(driver.closed) == 1
 
 
+class TestADatabaseThatStopsAnswering:
+    """It cannot stop its own query at the time limit: the check goes on without it."""
+
+    def test_past_the_limit_and_a_grace(self):
+        from errorengine.sources.db_drivers import base
+        driver, answers = FakeDriver(), threading.Event()
+        driver.query_timeout = 0.2
+        driver.run = lambda connection, sql: (answers.wait(10), ([], []))[1]
+        started = time.monotonic()
+        with patch.object(base, 'QUERY_GRACE_SECONDS', 0.1), \
+                pytest.raises(TimeoutError, match='Query on .*: no response within 0.3 seconds'):
+            driver.read('h', 1, 'db', 'u', 'p', 'SELECT 1')
+        assert time.monotonic() - started < 5 and driver.closed == []
+        answers.set()   # the library lets go of the connection
+        for _ in range(100):
+            if driver.closed:
+                break
+            time.sleep(0.02)
+        assert len(driver.closed) == 1
+
+    def test_its_own_error_comes_first(self):
+        """It says more, as which statement took too long."""
+        driver = FakeDriver()
+        driver.run = MagicMock(side_effect=RuntimeError('canceling statement due to statement timeout'))
+        with pytest.raises(RuntimeError, match='canceling statement'):
+            driver.read('h', 1, 'db', 'u', 'p', 'SELECT 1')
+        assert len(driver.closed) == 1
+
+
 class TestPortLeftEmpty:
     """A connection saved without a port uses the driver's default, as the test in the form does."""
 
@@ -72,8 +103,9 @@ class TestPortLeftEmpty:
             self.connection('oracle', port=1600).test_connection()   # a port given is kept
             assert connect.call_args.kwargs['dsn'] == 'db:1600/X3'
 
-    def test_as400(self, app):
-        pytest.importorskip('ibm_db')
+    def test_as400(self, app, monkeypatch):
+        from errorengine.sources.db_drivers import DRIVERS, as400
+        monkeypatch.setitem(DRIVERS, 'as400', as400.AS400Driver)
         with edges.ibm_db() as ibm_db:
             assert self.connection('as400').test_connection()['status'] == 'ok'
         # 446: the DRDA port of IBM i, what this driver connects to through DB2 Connect
@@ -151,7 +183,9 @@ class TestWrites:
             pytest.skip(f'{db_type} driver not installed')
         connection = Transaction()
         assert DRIVERS[db_type](writes=True).run(connection, 'INSERT INTO t VALUES (1)') == ([], [])
-        DRIVERS[db_type]().run(connection, 'SELECT writes_something()')
+        # Elsewhere no columns is no query for a monitor: read as no rows, it would resolve every open error
+        with pytest.raises(ValueError, match='gives no columns'):
+            DRIVERS[db_type]().run(connection, 'SELECT writes_something()')
         assert connection.ends == ['commit', 'rollback']
 
     def test_postgres_asks_the_database_to_refuse_changes(self):
@@ -163,7 +197,8 @@ class TestWrites:
         for connection in (reader, writer):
             connection.cursor = lambda connection=connection: types.SimpleNamespace(
                 execute=lambda sql: events.append((sql, connection.read_only)), description=None, close=lambda: None)
-        DRIVERS['postgres']().run(reader, 'SELECT 1')
+        with pytest.raises(ValueError, match='gives no columns'):
+            DRIVERS['postgres']().run(reader, 'SELECT 1')
         DRIVERS['postgres'](writes=True).run(writer, 'INSERT INTO t VALUES (1)')
         assert events == [('SELECT 1', True), ('INSERT INTO t VALUES (1)', False)]
         assert reader.ends + writer.ends == ['rollback', 'commit']
@@ -214,6 +249,19 @@ class TestWrites:
                 assert reader.run(connection, 'SELECT id FROM t') == (['id'], [{'id': 2}])
         assert not (tmp_path / 'other.db').exists()
 
+    def test_a_sqlite_text_that_is_not_utf_8_shows_its_odd_characters(self, tmp_path):
+        """SQLite keeps any bytes in a text: with an error for one row, the query would find no others."""
+        import sqlite3
+        from contextlib import closing
+        from errorengine.sources.db_drivers.sqlite import SQLiteDriver
+        path = tmp_path / 'source.db'
+        with closing(sqlite3.connect(path)) as c, c:
+            c.execute('CREATE TABLE t (id INTEGER, note TEXT)')
+            c.execute("INSERT INTO t VALUES (1, CAST(X'506572F2' AS TEXT)), (2, 'però')")
+        driver = SQLiteDriver(query_timeout=5)
+        rows = driver.read(None, None, str(path), None, None, 'SELECT note FROM t ORDER BY id')[1]
+        assert [row['note'] for row in rows] == ['Per\ufffd', 'però']
+
     def test_ibm_i_jt400_keeps_autocommit_and_reads_nothing_after_an_insert(self, monkeypatch):
         from errorengine.sources.db_drivers import ibmi
         monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
@@ -234,16 +282,17 @@ class TestWrites:
                 return Statement()
 
         assert ibmi.IBMiDriver(writes=True).run(Connection(), 'INSERT INTO t VALUES (1)') == ([], [])
-        assert ibmi.IBMiDriver().run(Connection(), 'SELECT writes_something() FROM SYSIBM.SYSDUMMY1') == ([], [])
+        with pytest.raises(ValueError, match='gives no columns'):
+            ibmi.IBMiDriver().run(Connection(), 'SELECT writes_something() FROM SYSIBM.SYSDUMMY1')
 
     def test_ibm_i_ibm_db_keeps_autocommit_and_reads_nothing_after_an_insert(self):
-        pytest.importorskip('ibm_db')
         from errorengine.sources.db_drivers.as400 import AS400Driver
         with edges.ibm_db() as ibm_db:
             ibm_db.exec_immediate.return_value = 'statement'
             ibm_db.num_fields.return_value = 0
             assert AS400Driver(writes=True).run('connection', 'INSERT INTO t VALUES (1)') == ([], [])
-            assert AS400Driver().run('connection', 'SELECT writes_something() FROM SYSIBM.SYSDUMMY1') == ([], [])
+            with pytest.raises(ValueError, match='gives no columns'):
+                AS400Driver().run('connection', 'SELECT writes_something() FROM SYSIBM.SYSDUMMY1')
             ibm_db.autocommit.assert_not_called()
             ibm_db.commit.assert_not_called()
             ibm_db.rollback.assert_not_called()
@@ -276,11 +325,10 @@ class TestFieldsOfAS400AndIBMi:
         says = f'{label}: the character ; is not allowed'
         assert IBMiDriver().test_connection(**fields) == {'status': 'error', 'message': says}
         assert jt400 == []
-        if importlib.util.find_spec('ibm_db'):
-            from errorengine.sources.db_drivers.as400 import AS400Driver
-            with edges.ibm_db() as ibm_db:
-                assert AS400Driver().test_connection(**fields)['message'] == says.replace('Library', 'Database')
-                ibm_db.connect.assert_not_called()
+        from errorengine.sources.db_drivers.as400 import AS400Driver
+        with edges.ibm_db() as ibm_db:
+            assert AS400Driver().test_connection(**fields)['message'] == says.replace('Library', 'Database')
+            ibm_db.connect.assert_not_called()
 
     def test_a_saved_connection_too(self, app, jt400):
         # A saved connection reaches the driver only where JPype is installed: who chooses the drivers may leave it out

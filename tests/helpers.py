@@ -1,6 +1,6 @@
 """
-Saved objects for the tests: queries with their channels and routing rules, channels; the rows of a source, the
-result of a job, the clock stopped at a time; a copy of the project, to start ErrorEngine for real.
+Saved objects for the tests: queries with their channels and routing rules, connections, channels; the rows of a
+source, the result of a job, a clock that the test moves; a copy of the project, to start ErrorEngine for real.
 """
 import os
 import shutil
@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 
 from errorengine import ROOT
 from errorengine.config import TestingConfig
-from errorengine.models import db, MonitoredQuery, NotificationChannel, RoutingRule, RoutingCondition
+from errorengine.models import (db, DatabaseConnection, MonitoredQuery, NotificationChannel, RoutingRule,
+                                RoutingCondition)
 from errorengine.sources.db_drivers.base import Row
 from errorengine.utils import get_configured_timezone
 from tests import edges
@@ -41,6 +42,14 @@ def make_query(name='Orders', channels=(), rules=(), **kwargs):
     return query
 
 
+def make_connection(name='ERP'):
+    """A saved connection, to a SQLite database in memory."""
+    connection = DatabaseConnection(name=name, db_type='sqlite', database=':memory:')
+    db.session.add(connection)
+    db.session.commit()
+    return connection
+
+
 def make_channel(name, channel_type='webhook'):
     channel = NotificationChannel(name=name, channel_type=channel_type, config='{}', is_active=True)
     db.session.add(channel)
@@ -66,15 +75,25 @@ def job_result(client, response, seconds=10):
     raise AssertionError(f'job not done in {seconds} s')
 
 
+class MovingClock:
+    """The clock of ErrorEngine, at a UTC time that the test changes: with clock.running(): clock.time += ..."""
+
+    def __init__(self, time: datetime):
+        self.time = time
+
+    def running(self):
+        moving = self
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moving.time.astimezone(tz) if tz else moving.time.replace(tzinfo=None)
+        return edges.clock(Clock)
+
+
 def fixed_clock(local_moment):
     """The clock of ErrorEngine at that local time, in the configured time zone."""
-    moment = local_moment.replace(tzinfo=get_configured_timezone()).astimezone(timezone.utc)
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
-    return edges.clock(Clock)
+    return MovingClock(local_moment.replace(tzinfo=get_configured_timezone()).astimezone(timezone.utc)).running()
 
 
 def read(columns, rows) -> tuple:

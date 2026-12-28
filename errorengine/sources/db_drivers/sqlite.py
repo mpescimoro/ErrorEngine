@@ -29,7 +29,7 @@ class SQLiteDriver(DatabaseDriver):
         # For SQLite: database = file path
         # Empty or ":memory:" means an in-memory database
         if not database or database == ':memory:':
-            return sqlite3.connect(':memory:', timeout=busy_timeout)
+            return self._connect(':memory:', busy_timeout)
 
         # Normalize the path (Windows support)
         db_path = os.path.normpath(database)
@@ -38,7 +38,14 @@ class SQLiteDriver(DatabaseDriver):
         if not os.path.exists(db_path):
             raise FileNotFoundError(f"Database not found: {db_path}")
 
-        return sqlite3.connect(db_path, timeout=busy_timeout)
+        return self._connect(db_path, busy_timeout)
+
+    @staticmethod
+    def _connect(path: str, busy_timeout: float):
+        connection = sqlite3.connect(path, timeout=busy_timeout)
+        # SQLite keeps any bytes in a text: one that is not UTF-8 shows its odd characters, and the query goes on
+        connection.text_factory = lambda data: data.decode('utf-8', 'replace')
+        return connection
 
     def read_only(self, connection):
         """

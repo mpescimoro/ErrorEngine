@@ -2,10 +2,13 @@
 Routing: field names in any case, every operator, how rules and conditions pick the recipients and the channels.
 """
 import itertools
+import threading
+import time
 
 import pytest
 
 from errorengine.models import NotificationChannel, RoutingCondition, db
+from errorengine.notifications import regex_process, routing_service
 from errorengine.notifications.routing_service import (OPERATORS, apply_routing_rules, channels_for,
                                                        evaluate_condition, get_operators_list, route_each)
 from errorengine.utils import field_value
@@ -179,6 +182,46 @@ def test_conditions_that_cannot_be_evaluated_do_not_match(app):
         patched.setitem(OPERATORS, 'fails', failing)
         assert evaluate_condition({'CODE': 'abc'}, RoutingCondition(field_name='CODE', operator='fails',
                                                                     value='x')) is False
+
+
+class TestRegularExpressions:
+    """In a process of their own: some take years on a few dozen characters, and Python cannot stop one."""
+    YEARS = RoutingCondition(field_name='CODE', operator='regex', value='(a+)+$', case_sensitive=True)
+    ERROR = {'CODE': 'a' * 50 + '!'}
+
+    def test_one_that_takes_years_does_not_match_and_is_not_tried_for_every_error(self, app, caplog, monkeypatch):
+        monkeypatch.setattr(routing_service, 'REGEX_SECONDS', 0.3)
+        started = time.monotonic()
+        assert not any(evaluate_condition(self.ERROR, self.YEARS) for _ in range(20))
+        assert time.monotonic() - started < 10   # 3 of 0.3 seconds, and the process started again each time
+        said = [record.getMessage() for record in caplog.records]
+        assert len(said) == 3 and all('(a+)+$ takes too long on a value of CODE' in line for line in said)
+        assert ['nor on the next errors of this round' in line for line in said] == [False, False, True]
+        # The other conditions go on
+        fast = RoutingCondition(field_name='CODE', operator='regex', value='PERÒ$', case_sensitive=False)
+        assert evaluate_condition({'CODE': 'Però'}, fast) is True
+
+    def test_the_other_threads_work_meanwhile(self):
+        ended = []
+
+        def search():
+            with pytest.raises(TimeoutError, match='no answer within 0.5 seconds'):
+                regex_process.found('(a+)+$', self.ERROR['CODE'], ignore_case=False, seconds=0.5)
+            ended.append(time.monotonic())
+        thread, longest, last = threading.Thread(target=search), 0, time.monotonic()
+        thread.start()
+        while thread.is_alive():
+            time.sleep(0.005)
+            now = time.monotonic()
+            longest, last = max(longest, now - last), now
+        assert ended and longest < 0.3
+
+    def test_a_process_that_somebody_stopped_starts_again(self):
+        assert regex_process.found('a.c', 'xabcx', ignore_case=False, seconds=1) is True
+        regex_process._process.kill()
+        regex_process._process.wait()
+        assert regex_process.found('A.C', 'xabcx', ignore_case=True, seconds=1) is True
+        assert regex_process.found('A.C', 'xabcx', ignore_case=False, seconds=1) is False
 
 
 def test_the_rule_tester_names_a_rule_without_name_by_its_place(app):

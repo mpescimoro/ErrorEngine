@@ -71,14 +71,14 @@ class NotificationService:
                 results.append({**asdict(result), 'channel_name': channel.name, 'channel_id': channel.id})
         return {'total': len(results), 'success': sum(result['success'] for result in results), 'results': results}
 
-    def send_system_message(self, query, event: str, title: str, lines: list) -> dict:
+    def send_system_message(self, query, event: str, title: str, lines: list, channels: list = None) -> dict:
         """
-        Service message to the active channels of the query (e.g. query failing or recovered): the counters of
-        a channel stay those of the notifications. Returns {'total': channels contacted, 'success': channels
-        reached}.
+        Service message about a query (e.g. failing or recovered) to its active channels, or to those given: the
+        counters of a channel stay those of the notifications. Returns {'total': channels contacted, 'success':
+        channels reached}.
         """
         total = success = 0
-        for channel in query.notification_channels:
+        for channel in query.notification_channels if channels is None else channels:
             if not channel.is_active:
                 continue
             total += 1

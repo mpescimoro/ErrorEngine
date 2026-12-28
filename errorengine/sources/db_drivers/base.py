@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 # Margin beyond the driver's connection timeout before giving up on the attempt
 CONNECT_GRACE_SECONDS = 5
+# The same for a query, beyond the limit that the database applies: its own error comes first, and says more
+QUERY_GRACE_SECONDS = 60
 # Past this a whole number loses digits in JavaScript, which many readers of the webhooks use: it stays text
 JS_SAFE_INTEGER = 2 ** 53 - 1
 
@@ -171,7 +173,26 @@ class DatabaseDriver(ABC):
         if cls.installed():
             return []
         lines = (ROOT / 'requirements-drivers.txt').read_text(encoding='utf-8').splitlines()
-        return [line for line in lines if line.startswith(f'{cls.package}==')]
+        # Also the one that is not installed by default, with a # in front
+        return [line.lstrip('# ') for line in lines if line.lstrip('# ').startswith(f'{cls.package}==')]
+
+    def read(self, host: str, port: int, database: str, username: str, password: str, sql: str) -> tuple:
+        """
+        Connects, runs the query and closes. The database stops a query at its time limit, but one that has stopped
+        answering stops nothing: past the limit the check goes on without it, and the connection is closed when the
+        library lets go of it.
+        """
+        connection = self.open(host, port, database, username, password)
+
+        def run_and_close():
+            try:
+                return self.run(connection, sql)
+            finally:
+                self.close(connection)
+        if not (self.network and self.query_timeout):
+            return run_and_close()
+        return call_with_deadline(run_and_close, self.query_timeout + QUERY_GRACE_SECONDS,
+                                  what=f'Query on {self.label}')
 
     def run(self, connection, sql: str) -> tuple:
         """
@@ -192,12 +213,14 @@ class DatabaseDriver(ABC):
         if repeated is not None:
             raise ValueError(f"The query returns more than one column named {repeated}: give each its own name, "
                              f"with AS")
-        if self.autocommit:
-            return columns, rows
-        if self.writes:
-            connection.commit()
-        else:
-            connection.rollback()
+        if not self.autocommit:
+            if self.writes:
+                connection.commit()
+            else:
+                connection.rollback()
+        if not columns and not self.writes:
+            # As from a text of comments alone: read as no rows, it would resolve every open error
+            raise ValueError('The query gives no columns: it needs a SELECT that returns a row for each problem')
         return columns, rows
 
     def read_only(self, connection):

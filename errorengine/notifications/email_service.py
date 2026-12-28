@@ -16,7 +16,7 @@ import time
 import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from email import encoders
+from email import charset, encoders
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -30,7 +30,7 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from errorengine import EMAIL_TEMPLATES
 from errorengine.models import db, DEFAULT_SUBJECT, EmailLog
-from errorengine.utils import format_local, format_local_now, redact_secrets
+from errorengine.utils import first_line, format_local, format_local_now, redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +48,16 @@ _batch = threading.local()
 
 # The largest CSV attached: Microsoft 365 takes emails up to 4 MB, and an attachment grows by a third on the way
 CSV_MAX_BYTES = 2 * 1024 * 1024
+# The longest text of a value in an email: with a few whole files in the rows, mail servers would refuse it. The CSV
+# and the pages have the whole value
+VALUE_MAX_CHARS = 2000
+# The text of the emails, in short lines whatever it holds: a line of more than 998 characters is refused
+EMAIL_TEXT = charset.Charset('utf-8')
+EMAIL_TEXT.body_encoding = charset.QP
 # A text that starts so is a formula for spreadsheet programs, which would run it when the file is opened
 FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
+# The same inside a text, after what separates the values for a program set for another separator than the file's
+FORMULA_INSIDE = {separator: re.compile(rf'(?<=[{others}\t\r\n])(?=[=+@-])') for separator, others in (',;', ';,')}
 # A decimal number as the saved data has it, 1.500 or -0.25
 DECIMAL = re.compile(r'-?\d+\.\d+')
 
@@ -72,8 +80,10 @@ def csv_cell(value, separator: str = ',') -> str:
     text = str(value)
     if separator == ';' and DECIMAL.fullmatch(text):
         return text.replace('.', ',')
-    if isinstance(value, str) and text.startswith(FORMULA_START) and not _is_number(text):
-        return "'" + text
+    if isinstance(value, str) and not _is_number(text):
+        text = FORMULA_INSIDE[separator].sub("'", text)
+        if text.startswith(FORMULA_START):
+            return "'" + text
     return text
 
 
@@ -166,6 +176,12 @@ def notification_subject(query, error_count: int, email_type: str = 'new_errors'
     if email_type == 'reminder' and 'REMINDER' not in subject.upper():
         subject = '[REMINDER] ' + subject
     return format_subject(subject, query_name=query.name, error_count=error_count)
+
+
+def cut_values(rows: list) -> list:
+    """The rows with their longest texts cut to VALUE_MAX_CHARS."""
+    return [{column: value[:VALUE_MAX_CHARS] + '…' if isinstance(value, str) and len(value) > VALUE_MAX_CHARS
+             else value for column, value in row.items()} for row in rows]
 
 
 class EmailUnavailable(Exception):
@@ -398,8 +414,8 @@ class SmtpMailer:
     def _message(sender: str, recipients: list, subject: str, html: str, text: str = None, attachment=None):
         body = MIMEMultipart('alternative')
         if text:
-            body.attach(MIMEText(text, 'plain'))
-        body.attach(MIMEText(html, 'html'))
+            body.attach(MIMEText(text, 'plain', EMAIL_TEXT))
+        body.attach(MIMEText(html, 'html', EMAIL_TEXT))
         message = body
         if attachment:
             message = MIMEMultipart('mixed')
@@ -569,13 +585,14 @@ class EmailService:
         """
         HTML, plain text and attachment of a notification email. A custom template that cannot be used
         gives way to the default one, so the notification still goes out; strict raises instead.
-        Past EMAIL_MAX_ROWS errors the email lists the first ones, says how many more there are and
-        attaches them all as CSV, (name, bytes); None when it lists them all, or the file would be too large.
+        Past EMAIL_MAX_ROWS errors the email lists the first ones, says how many more there are and attaches them
+        all as CSV, (name, bytes), as when it cuts a long value; None when it has them all whole, or the file would
+        be too large.
         """
         limit = current_app.config['EMAIL_MAX_ROWS']
-        listed = errors[:limit] if limit else errors
+        listed = cut_values(errors[:limit] if limit else errors)
         attachment = None
-        if len(listed) < len(errors):
+        if listed != errors:
             data = errors_csv(errors, columns, current_app.config['CSV_SEPARATOR'])
             if len(data) <= CSV_MAX_BYTES:
                 attachment = (attachment_name(query.name), data)
@@ -605,7 +622,7 @@ class EmailService:
         """
         Notification email for these errors to these recipients. email_type: 'new_errors' or 'reminder'.
         quiet: the caller writes the outcome in the log, one line for all the emails of a delivery attempt.
-        Returns {'success', 'message', 'recipients', 'refused'} (plus 'email_off' / 'email_unavailable'):
+        Returns {'success', 'message', 'recipients', 'refused'} (plus 'email_off' / 'email_unavailable' / 'try_later'):
         'refused' {address: reason} are the addresses the server refused, 'recipients' when sent those who got it.
         """
         if not recipients:
@@ -635,7 +652,9 @@ class EmailService:
                 logger.error(f"Error sending email for {query.name}: {message}")
             return {'success': False, 'message': message, 'recipients': recipients, 'refused': refused,
                     # Email service unreachable: no point trying the other emails of this round
-                    'email_unavailable': isinstance(failure, EmailUnavailable)}
+                    'email_unavailable': isinstance(failure, EmailUnavailable),
+                    # 4xx: the server does not take this email now, and says so
+                    'try_later': isinstance(failure, smtplib.SMTPResponseException) and failure.smtp_code < 500}
         reached = [r for r in recipients if r not in refused]
         if not quiet:
             logger.log(logging.WARNING if refused else logging.INFO,
@@ -673,8 +692,8 @@ class EmailService:
     def send_system_notification(self, recipients: list, subject: str, title: str,
                                  lines: list, query, email_type: str) -> dict:
         """
-        ErrorEngine service email about a query (failing, or recovered),
-        with fixed text: it does not use the queries' custom templates.
+        ErrorEngine service email about a query (failing, or recovered) or about ErrorEngine itself (query.id
+        None), with fixed text: it does not use the queries' custom templates.
         """
         if not recipients:
             return {'success': False, 'message': 'No recipients configured', 'recipients': []}
@@ -710,7 +729,12 @@ class EmailService:
             status=status,
             error_message=error
         ))
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception as e:
+            # As on a full disk, which may be what the email says: it has gone out all the same
+            db.session.rollback()
+            logger.error(f"Service email '{subject}' not saved in the email log: {first_line(e)}")
         return result
 
     def test_email(self, recipient: str) -> dict:

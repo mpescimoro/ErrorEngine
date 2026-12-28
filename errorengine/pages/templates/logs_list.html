@@ -90,7 +90,7 @@
                     </td>
                     <td>
                         {% if log.error_message %}
-                        <span class="text-danger truncate max-w-200 block" title="{{ log.error_message }}">
+                        <span class="{{ 'text-danger' if log.status == 'error' else 'text-muted' }} truncate max-w-200 block" title="{{ log.error_message }}">
                             {{ log.error_message[:50] }}{{ '...' if log.error_message|length > 50 }}
                         </span>
                         {% else %}

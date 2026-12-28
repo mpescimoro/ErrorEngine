@@ -295,7 +295,8 @@ def api_errors_list():
 @api_bp.route('/errors/summary', methods=['GET'])
 def api_errors_summary():
     """Summary of the active errors, for the automatic page refresh."""
-    return jsonify(ErrorRecord.active_summary())
+    from errorengine.scheduler import live_summary
+    return jsonify(live_summary())
 
 
 @api_bp.route('/errors/<int:error_id>/resolve', methods=['POST'])
@@ -449,11 +450,15 @@ def api_connection_test_query(conn_id):
     if keyword and data.get('confirm_write') is not True:
         return jsonify({'valid': False, 'confirm': keyword,
                         'error': f'The query contains {keyword}, which can change data: confirm it to test it'})
-    return started(jobs.start(test_sql, conn_id, sql, key=('sql', conn_id, sql)))
+    key_fields = str(data.get('key_fields') or '')
+    return started(jobs.start(test_sql, conn_id, sql, key_fields, key=('sql', conn_id, sql, key_fields)))
 
 
-def test_sql(conn_id: int, sql: str) -> dict:
-    """The statement of the query form on its connection: the columns and the first rows."""
+def test_sql(conn_id: int, sql: str, key_fields: str) -> dict:
+    """
+    The statement of the query form on its connection: the columns, the first rows, and how many errors the rows are
+    with these key fields (None when they are not among the columns).
+    """
     conn = db.session.get(DatabaseConnection, conn_id)
     if conn is None:
         return {'valid': False, 'error': 'The connection was deleted'}
@@ -461,7 +466,12 @@ def test_sql(conn_id: int, sql: str) -> dict:
         columns, rows = conn.execute_query(sql)
     except Exception as e:
         return {'valid': False, 'error': redact_secrets(str(e))}
-    return {'valid': True, 'columns': columns, 'row_count': len(rows), 'sample_rows': rows[:5], 'error': None}
+    fields = comma_list(key_fields)
+    known = {str(column).upper() for column in columns}
+    errors = (len({ErrorRecord.calculate_hash(row, fields) for row in rows})
+              if fields and all(field.upper() in known for field in fields) else None)
+    return {'valid': True, 'columns': columns, 'row_count': len(rows), 'errors': errors, 'sample_rows': rows[:5],
+            'error': None}
 
 
 # --- Notification channels ---
@@ -742,9 +752,10 @@ def api_cleanup_stats():
 @api_bp.route('/health', methods=['GET'])
 def api_health():
     """
-    Health check for external monitoring: 503 if the internal database does not answer or the scheduler is
-    stopped (no round for more than 3 minutes); 200 with status 'degraded' when some queries cannot read their
-    source, 'busy' when a query has waited more than a minute for a free thread (ErrorEngine works, late).
+    Health check for external monitoring: 503 if the internal database does not answer, the scheduler is stopped (no
+    round for more than 3 minutes) or some queries are due and not checked ('late'); 200 with status 'degraded' when
+    some queries cannot read their source, 'busy' when a query has waited more than a minute for a free thread
+    (ErrorEngine works, slowly).
     """
     try:
         db_ok = True
@@ -754,14 +765,16 @@ def api_health():
             db_ok = False
 
         # Scheduler: must be running and have done a round recently
-        from errorengine.scheduler import get_scheduler_status
-        sched = get_scheduler_status()
+        from errorengine.scheduler import get_scheduler_status, late_queries
+        sched, late = get_scheduler_status(), late_queries()
         if not sched['enabled']:
             scheduler_check = 'disabled'
         elif not sched['running']:
             scheduler_check = 'stopped'
         elif sched['last_tick_at'] and get_utc_now() - sched['last_tick_at'] > timedelta(minutes=3):
             scheduler_check = 'stalled'
+        elif late:
+            scheduler_check = 'late'
         elif sched['busy']:
             scheduler_check = 'busy'
         else:
@@ -798,6 +811,7 @@ def api_health():
                 'queries_failing': failing,
                 'queries_running': sched['in_flight'] - sched['waiting'],
                 'queries_waiting': sched['waiting'],
+                'queries_late': len(late),
                 'connections_configured': DatabaseConnection.query.filter_by(is_active=True).count() if db_ok else 0
             })
             body['notifications_paused_until'] = paused_until() if db_ok else None

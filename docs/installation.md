@@ -231,7 +231,7 @@ docker compose up -d
 
 `.env`, the database, `lib/jt400.jar`, the email templates you added, `requirements-override.txt` and `compose.override.yaml` stay as they are.
 
-The first start of the new version brings the database up to date, and the log names each change (`Database updated: …`). If one fails, the database stays as it was, ErrorEngine does not start and the log says which. To go back to the version of before, put back its files and restore the backup, as that version does not know what the new one changed.
+The first start of the new version brings the database up to date, and the log names each change (`Database updated: …`). If one fails, the database stays as it was, ErrorEngine does not start and the log says which. To go back to the version you had, restore the backup first and then put its files back: that version does not know what the new one changed.
 
 ## Backup and restore
 

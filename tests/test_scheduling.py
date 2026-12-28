@@ -3,13 +3,14 @@ Time windows: within a day, past midnight, the last slot of the window, the days
 """
 import logging
 import re
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from errorengine import STATIC
-from tests.helpers import make_query
+from errorengine.utils import local_to_utc
+from tests.helpers import MovingClock, make_query
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -134,6 +135,30 @@ class TestFirstRunAt:
         """Not at 00:00 on Monday for the slot of Sunday: at 08:00."""
         q = make_query(check_interval_minutes=1440, schedule_reference_time=dtime(8, 0), schedule_days='1,2,3,4,5')
         assert [m.strftime('%a %H:%M') for m in self.runs(app, q)] == ['Mon 08:00', 'Tue 08:00']
+
+
+class TestAClockThatWasAhead:
+    """And has been put right: a time saved with it would stop the checks until the clock gets there."""
+    NOW = datetime(2026, 11, 16, 9, 2)   # UTC
+    CLOCK = MovingClock(NOW.replace(tzinfo=timezone.utc))
+
+    @pytest.mark.parametrize('ahead, runs', [(timedelta(minutes=4), False), (timedelta(minutes=6), True),
+                                             (timedelta(days=300), True)])
+    def test_the_last_check(self, app, ahead, runs):
+        query = make_query(check_interval_minutes=15, last_check_at=self.NOW + ahead)
+        with self.CLOCK.running():
+            assert query.should_run_now()[0] is runs
+            assert local_to_utc(query.get_next_run_time()) == (self.NOW if runs else self.NOW.replace(minute=15))
+
+    @pytest.mark.parametrize('ahead, runs', [(timedelta(minutes=64), False), (timedelta(minutes=66), True),
+                                             (timedelta(days=300), True)])
+    def test_the_wait_of_a_source_that_fails(self, app, ahead, runs):
+        """An hour at most (monitor_service.py)."""
+        query = make_query(check_interval_minutes=15, last_check_at=self.NOW - timedelta(minutes=30),
+                           failure_retry_at=self.NOW + ahead)
+        with self.CLOCK.running():
+            assert query.should_run_now()[0] is runs
+            assert (local_to_utc(query.get_next_run_time()) <= self.NOW) is runs
 
 
 def test_the_next_run_skips_the_days_off(app):

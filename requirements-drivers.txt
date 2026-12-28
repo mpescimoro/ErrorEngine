@@ -1,9 +1,10 @@
 # ============================================
 # ErrorEngine - Database drivers
 # ============================================
-# All installed by default; SQLite needs none. To choose, copy this file as requirements-override.txt and delete there
-# the lines you don't need: start.bat, start.sh and the Docker image install that file in place of this one, and an
-# update of ErrorEngine leaves it as it is (docs/configuration.md, Database drivers).
+# Installed by default, except the one with a # in front; SQLite needs none. To choose, copy this file as
+# requirements-override.txt and change it there, deleting lines or taking the # away: start.bat, start.sh and the
+# Docker image install that file in place of this one, and an update of ErrorEngine leaves it as it is
+# (docs/configuration.md, Database drivers).
 
 # Oracle: 8 MB
 oracledb==26.1.0
@@ -17,8 +18,9 @@ PyMySQL==1.2.3
 # SQL Server: 50 MB
 pymssql==2.4.6
 
-# AS/400 (DB2): 125 MB. It also needs a DB2 Connect license. IBM has no build of it for Windows and Linux on ARM
-ibm_db==3.4.0; platform_machine not in "aarch64 ARM64"
+# AS/400 (DB2): 135 MB, half of an installation, and only for who has a DB2 Connect license: the others read IBM i with
+# the driver below. IBM has no build of it for Windows and Linux on ARM
+# ibm_db==3.4.0
 
 # IBM i (AS/400): 12 MB. It also needs Java 11 or later and lib/jt400.jar (docs/ibmi-driver.md).
 # 1.8 or later: it detaches from Java the threads that end, one for each connection

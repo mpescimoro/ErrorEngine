@@ -40,10 +40,11 @@
 </span>
 {% endif %}
 {% if error.undeliverable %}
+{% set why = error.get_undeliverable()['why'] %}
 <span class="badge badge-danger badge-wrap">Not delivered</span>
 <div class="text-danger text-sm">to {{ error.undelivered_to(channel_names)|join(', ') }}</div>
-{% if error.last_notify_error %}
-<div class="text-muted truncate text-sm max-w-240" title="{{ error.last_notify_error }}">{{ error.last_notify_error }}</div>
+{% if why %}
+<div class="text-muted truncate text-sm max-w-240" title="{{ why }}">{{ why }}</div>
 {% endif %}
 {% endif %}
 {% endmacro %}

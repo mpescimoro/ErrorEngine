@@ -808,13 +808,15 @@ async function testSqlQuery() {
 
     try {
         const url = `/api/connections/${connId}/test-query`;
-        let result = await api.job(url, { sql });
+        const keyFields = document.getElementById('key_fields').value;
+        const asked = { sql, key_fields: keyFields };
+        let result = await api.job(url, asked);
         // The test runs the statement for real: one that can change data, the server asks to confirm first
         if (result.confirm) {
             container.classList.add('hidden');
             if (!(await sqlSafety.confirm(result.confirm))) return;
             container.classList.remove('hidden');
-            result = await api.job(url, { sql, confirm_write: true });
+            result = await api.job(url, { ...asked, confirm_write: true });
         }
 
         if (result.valid) {
@@ -825,11 +827,13 @@ async function testSqlQuery() {
             window.availableFields = columns;
             window.lastTestResult = { columns, rows: result.sample_rows };  // for the sample email
             const known = columns.map(c => String(c).toUpperCase());
-            const missing = document.getElementById('key_fields').value.split(',')
-                .map(f => f.trim()).filter(f => f && !known.includes(f.toUpperCase()));
+            const missing = keyFields.split(',').map(f => f.trim()).filter(f => f && !known.includes(f.toUpperCase()));
             if (columns.length && missing.length) {
                 html += notice('warning', `Key fields not among the columns: ${missing.join(', ')}. The checks fail until `
                                + 'they match.', '', 'mt-md');
+            } else if (result.errors !== null && result.errors < result.row_count) {
+                html += notice('warning', `${result.row_count} rows are ${counted(result.errors, 'error')}: those with `
+                               + `the same ${keyFields} count as one.`, '', 'mt-md');
             }
 
             if (result.sample_rows.length > 0) {

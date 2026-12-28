@@ -56,9 +56,11 @@ def create_app(config_name: str = 'development'):
 
     # SQLite: with the scheduler running in parallel, several threads write to the internal DB,
     # so wait up to 30 s for the lock instead of failing after 5
+    engine_options = app.config.setdefault('SQLALCHEMY_ENGINE_OPTIONS', {})
     if app.config['SQLALCHEMY_DATABASE_URI'].startswith('sqlite'):
-        engine_options = app.config.setdefault('SQLALCHEMY_ENGINE_OPTIONS', {})
         engine_options.setdefault('connect_args', {}).setdefault('timeout', 30)
+    # A write that fails says its statement in the log, not the values: they are the rows of the sources
+    engine_options.setdefault('hide_parameters', True)
 
     # Secrets in URLs (tokens, keys) hidden in every log line
     install_log_redaction()

@@ -47,6 +47,7 @@ class TestQueryForm:
     @pytest.mark.parametrize('changes, says', [
         ({'name': '  '}, 'Name: required'),
         ({'key_fields': ' , ,'}, 'Key fields: at least one column name'),
+        ({'db_connection_id': ''}, 'Database connection: choose one'),
         ({'check_interval_value': '0'}, 'Interval: one that divides the day, as 5, 10, 15, 20, 30 or 45 minutes'),
         ({'check_interval_value': '25', 'check_interval_unit': 'hours'}, 'Interval: one that divides the day'),
         ({'check_interval_value': 'often'}, 'Interval: one that divides the day'),
@@ -131,6 +132,42 @@ class TestQueryForm:
         assert 'Key fields: at least one column name' in html
         assert re.search(rf'value="{channel.id}"\s+checked', html)
         assert MonitoredQuery.query.count() == 0
+
+    def test_without_sql_or_an_address_there_is_nothing_to_read(self, client, source):
+        """Read as no rows, it would say that all is well."""
+        html = client.post('/queries/new', data=query_form(source, sql_query=' \n ')).get_data(as_text=True)
+        assert 'SQL query: required' in html
+        for address, says in (('', 'URL: an address that starts with http:// or https://'),
+                              ('api.example.com/errors', 'URL: an address that starts with http:// or https://'),
+                              ('ftp://api.example.com/errors', 'URL: an address that starts with http:// or https://'),
+                              ('https://ops:pw@api.example.com/errors', 'URL: without user name and password'),
+                              ('https://key@api.example.com/errors', 'URL: without user name and password')):
+            html = client.post('/queries/new', data=query_form(source, source_type='http', source_url=address)
+                               ).get_data(as_text=True)
+            assert says in html, address
+        assert MonitoredQuery.query.count() == 0
+        # An @ after the host is not a password. One that is not an address at all fails at its first check
+        form = query_form(source, source_type='http', source_url='HTTPS://api.example.com/errors?to=ops@example.com')
+        assert client.post('/queries/new', data=form).status_code == 302
+        form.update(name='Broken', source_url='https://[api.example.com/errors')
+        assert client.post('/queries/new', data=form).status_code == 302
+
+    def test_basic_authentication(self, client, source):
+        """The user name in clear, shown by the form; the password encrypted, and never shown."""
+        form = query_form(source, source_type='http', source_url='https://api.example.com/errors',
+                          source_auth_type='basic', source_auth_username=' ops ', source_auth_token=' pass word ',
+                          source_headers='{"X-Site": " Roma "}')
+        assert client.post('/queries/new', data=form).status_code == 302
+        query = MonitoredQuery.query.one()
+        config = query.get_source_config()
+        assert (config['auth_type'], config['auth_username'], config['auth_token']) == ('basic', 'ops', 'pass word')
+        assert config['headers'] == {'X-Site': 'Roma'}   # no server takes the spaces of a paste
+        assert '"auth_username": "ops"' in query.source_config and 'pass word' not in query.source_config
+        html = client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
+        assert re.search(r'id="source_auth_username"[^>]*value="ops"', html) and 'pass word' not in html
+        # Another authentication does not keep it
+        client.post(f'/queries/{query.id}/edit', data=dict(form, source_auth_type='bearer', source_auth_username=''))
+        assert 'auth_username' not in MonitoredQuery.query.one().get_source_config()
 
     def test_http_settings_stay_when_the_headers_are_not_json(self, client):
         form = {'name': 'API', 'source_type': 'http', 'source_url': 'https://api.example.com/typed',
@@ -224,6 +261,9 @@ class TestStatementsThatChangeData:
     """A query that can change data runs only on a connection that allows it, confirmed at each save."""
 
     def test_a_connection_that_does_not_allow_them_refuses_the_save(self, client, source):
+        html = client.post('/queries/new', data=query_form(source, sql_query='SELEC id FROM orders')).get_data(
+            as_text=True)
+        assert 'The query contains SELEC: did you mean SELECT?' in html
         html = client.post('/queries/new', data=query_form(source, sql_query='DELETE FROM orders')).get_data(
             as_text=True)
         assert 'The query contains DELETE, which can change data, and the connection ERP does not allow it' in html

@@ -135,6 +135,23 @@ class TestAttachment:
         assert [line.split(';', 1)[1] for line in data.decode('utf-8-sig').splitlines()[1:]] == [
             '1,500', '0,5', '-2,25', '12,345', '1500', '1.2.3', 'v1.5', '1e-07', 'Qty 1.5']
 
+    @pytest.mark.parametrize('separator, value, written', [
+        (',', 'Qty 1;=1+1', "Qty 1;'=1+1"), (';', 'Qty 1,=1+1', "Qty 1,'=1+1"), (',', 'a\t@SUM(A1)', "a\t'@SUM(A1)"),
+        (',', 'one\n+39 02', '"one\n\'+39 02"'), (',', 'A=B; C', 'A=B; C'), (';', '1,-5', "1,'-5")])
+    def test_nor_one_inside_a_text(self, separator, value, written):
+        """A program set for another separator than the file's makes a cell of what comes after it."""
+        from errorengine.notifications.email_service import errors_csv
+        assert errors_csv([{'ID': value}], ['ID'], separator).decode('utf-8-sig') == f'ID\r\n{written}\r\n'
+
+    def test_a_long_value_is_cut_in_the_email_and_whole_in_the_file(self, app):
+        """As the text of a whole file: mail servers refuse an email of some MB."""
+        query = make_query(email_recipients='ops@example.com')
+        _, text, data, _ = sent_by_smtp(query, [{'ID': 'E-0', 'MSG': 'x' * 2000}])
+        assert f"MSG: {'x' * 2000}\n" in text and data is None
+        _, text, data, name = sent_by_smtp(query, [{'ID': 'E-0', 'MSG': 'x' * 2001}])
+        assert f"MSG: {'x' * 2000}…\n" in text and 'not listed' not in text
+        assert name == 'Orders.csv' and data.decode('utf-8-sig').splitlines()[1] == f"E-0,{'x' * 2001}"
+
     def test_a_column_name_that_starts_like_a_formula_is_not_run(self):
         from errorengine.notifications.email_service import errors_csv
         data = errors_csv([{'=HYPERLINK("x")': 1}], ['=HYPERLINK("x")'], ',')

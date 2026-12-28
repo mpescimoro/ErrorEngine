@@ -4,7 +4,7 @@ import json
 import requests
 
 from errorengine.form_secrets import headers_from_form, saved_server, server_of
-from errorengine.utils import REDIRECTS, forbidden_destination, get_utc_now, redact_secrets, utc_iso
+from errorengine.utils import REDIRECTS, forbidden_destination, get_utc_now, utc_iso
 from .base import ChannelType, Field, Guide, Sent
 
 
@@ -67,13 +67,14 @@ class Webhook(ChannelType):
         secrets = [url, *headers.values()]
         try:
             body = json.dumps(payload, default=str, ensure_ascii=False).encode('utf-8')
-            # Followed, a redirect would take the saved headers to the server it names
-            response = requests.request(method, url, data=body, headers=headers, timeout=self.timeout,
-                                        allow_redirects=False)
-            if 200 <= response.status_code < 300:
-                return Sent(True, f'OK ({response.status_code})')
-            if response.status_code in REDIRECTS:
-                return self.redirect_refusal(response, url, secrets)
-            return self.http_failure(response.status_code, response.reason)
+            # Followed, a redirect would take the saved headers to the server it names. stream: how it went is in the
+            # first lines of the answer, and the rest may never end
+            with requests.request(method, url, data=body, headers=headers, timeout=self.timeout, stream=True,
+                                  allow_redirects=False) as response:
+                if 200 <= response.status_code < 300:
+                    return Sent(True, f'OK ({response.status_code})')
+                if response.status_code in REDIRECTS:
+                    return self.redirect_refusal(response, url, secrets)
+                return self.http_failure(response.status_code, response.reason)
         except requests.RequestException as e:
-            return Sent(False, redact_secrets(str(e), secrets))
+            return self.failed(e, secrets)

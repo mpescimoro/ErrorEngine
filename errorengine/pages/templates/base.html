@@ -146,9 +146,19 @@
                 {% endif %}
             {% endwith %}
 
+            {% if late_names %}
+            <div class="notice-bar notice-bar-danger" role="alert">
+                <div class="notice-bar-text">
+                    <i class="bi bi-exclamation-octagon-fill"></i>
+                    ErrorEngine is not checking
+                    <strong>{{ late_names[:5]|join(', ') }}{{ ' and %d more'|format(late_names|length - 5) if late_names|length > 5 }}</strong>:
+                    new errors are not found. The <a href="{{ url_for('main.settings') }}">log of the server</a> says why.
+                </div>
+            </div>
+            {% endif %}
             {% if pause_until %}
-            <div class="pause-bar" role="status">
-                <div class="pause-bar-text">
+            <div class="notice-bar" role="status">
+                <div class="notice-bar-text">
                     <i class="bi bi-pause-circle-fill"></i>
                     Notifications paused until <strong>{{ pause_until|localtime('%d/%m %H:%M') }}</strong>:
                     the checks go on, and what they find is sent at the end, if still open.

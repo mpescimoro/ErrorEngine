@@ -8,11 +8,13 @@ import subprocess
 import sys
 import threading
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 import requests
 from cryptography.fernet import Fernet
 
+from errorengine import backup
 from errorengine.config import TestingConfig
 from tests.helpers import project_copy, start
 
@@ -146,3 +148,21 @@ def test_what_is_refused_leaves_the_database_as_it_is(installation, tmp_path):
         assert list(database.iterdump()) == before
     assert {path.name for path in tmp_path.iterdir()} == {'ErrorEngine', 'ee.db', 'notes.db', 'other.db',
                                                          'damaged.db'}
+
+
+def test_a_copy_cut_short_leaves_nothing(tmp_path, monkeypatch):
+    """As by a full disk, where SQLite leaves its journal too."""
+    target = tmp_path / 'backups' / 'copy.db'
+
+    class FullDisk(sqlite3.Connection):
+        def backup(self, copy):
+            for name in ('copy.db.part', 'copy.db.part-journal'):
+                (target.parent / name).write_bytes(b'x' * 100)
+            raise sqlite3.OperationalError('database or disk is full')
+    source = tmp_path / 'ee.db'
+    source.touch()
+    monkeypatch.setattr(backup, 'sqlite3', SimpleNamespace(
+        connect=lambda path: sqlite3.connect(path, factory=FullDisk), DatabaseError=sqlite3.DatabaseError))
+    with pytest.raises(sqlite3.OperationalError, match='disk is full'):
+        backup._copy(source, target)
+    assert list(target.parent.iterdir()) == []

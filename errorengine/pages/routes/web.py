@@ -9,7 +9,7 @@ from flask import Blueprint, Response, render_template, request, redirect, url_f
 from sqlalchemy import inspect
 
 from errorengine.form_secrets import (ENCRYPTED_TYPED, database_server, encrypted_text, headers_from_form,
-                                      masked_headers, server_of)
+                                      masked_headers, password_in, server_of)
 from errorengine.models import (db, MonitoredQuery, ErrorRecord, QueryLog, EmailLog, DatabaseConnection,
                                 NotificationChannel, RoutingRule, DEFAULT_SUBJECT, SOURCE_CLEAR)
 from errorengine.notifications.channels import CHANNEL_TYPES
@@ -29,11 +29,13 @@ main_bp = Blueprint('main', __name__)
 
 @main_bp.app_context_processor
 def inject_global_data():
-    summary = ErrorRecord.active_summary()
+    from errorengine.scheduler import late_queries, live_summary, query_names
+    summary, late = live_summary(), late_queries()
     return {
         'error_count': summary['active'],
         'errors_signature': summary['signature'],
         'pause_until': paused_until(),
+        'late_names': query_names(late) if late else [],
     }
 
 
@@ -91,11 +93,13 @@ def http_source_config(form, saved: dict, problems: list) -> dict:
     config = dict(saved)
     for key, field in (('url', 'source_url'), ('method', 'source_method'),
                        ('response_path', 'source_response_path'), ('auth_type', 'source_auth_type'),
-                       ('api_key_name', 'source_api_key_name'), ('api_key_in', 'source_api_key_in')):
+                       ('auth_username', 'source_auth_username'), ('api_key_name', 'source_api_key_name'),
+                       ('api_key_in', 'source_api_key_in')):
         if field in form:
             config[key] = form.get(field, '').strip()
-    if not config.get('api_key_in'):
-        config.pop('api_key_in', None)   # in a header, the default
+    for optional in ('api_key_in', 'auth_username'):   # in a header, the default; for Basic only
+        if not config.get(optional):
+            config.pop(optional, None)
     moved = server_of(config.get('url')) != server_of(saved.get('url'))
     if moved:
         # The saved secrets go only to the server they were typed for: for another one, typed again
@@ -103,11 +107,11 @@ def http_source_config(form, saved: dict, problems: list) -> dict:
     if 'source_auth_type' in form and not config['auth_type']:
         config['auth_token'] = ''
     elif encrypted_text(form.get('source_auth_token')):
-        problems.append(f'Token/Key: {ENCRYPTED_TYPED}')
+        problems.append(f'Token, key or password: {ENCRYPTED_TYPED}')
     elif form.get('source_auth_token'):
-        config['auth_token'] = form['source_auth_token']
+        config['auth_token'] = form['source_auth_token'].strip()
     elif moved and saved.get('auth_token'):
-        problems.append('Token/Key: the URL is on another server, type it again')
+        problems.append('Token, key or password: the URL is on another server, type it again')
     if 'source_headers' in form:
         saved_headers = saved.get('headers') if isinstance(saved.get('headers'), dict) else {}
         config['headers'] = headers_from_form(form.get('source_headers', '').strip(), {} if moved else saved_headers,
@@ -118,7 +122,7 @@ def http_source_config(form, saved: dict, problems: list) -> dict:
 
 # What the lists of the query form offer: anything else comes from a script, not from the page
 FORM_CHOICES = {'source_type': ('database', 'http'), 'source_method': ('GET', 'POST'),
-                'source_auth_type': ('', 'bearer', 'api_key'), 'source_api_key_in': ('', 'query'),
+                'source_auth_type': ('', 'bearer', 'api_key', 'basic'), 'source_api_key_in': ('', 'query'),
                 'check_interval_unit': ('minutes', 'hours'), 'routing_aggregation': ('per_recipient', 'per_error'),
                 'routing_no_match_action': ('send_default', 'skip')}
 
@@ -162,6 +166,24 @@ def statement_that_writes(query) -> tuple:
     return (keyword, connection) if keyword else (None, None)
 
 
+def source_problems(query) -> list:
+    """What is missing or wrong in where the rows of a query come from: without it, it would find no errors."""
+    if query.source_type == 'http':
+        url = (query.stored_source_config().get('url') or '').strip()
+        if not url.lower().startswith(('http://', 'https://')):
+            return ['URL: an address that starts with http:// or https://']
+        if password_in(url):
+            return ['URL: without user name and password, which would be saved and shown in clear: choose Basic in '
+                    'Authentication and type them there']
+        return []
+    problems = []
+    if query.db_connection_id is None:
+        problems.append('Database connection: choose one')
+    if not (query.sql_query or '').strip():
+        problems.append('SQL query: required')
+    return problems
+
+
 def query_problems(query, write_confirmed: bool) -> list:
     """
     What keeps a query from being saved, whatever set its fields: its rules, apart from reading the form (as
@@ -172,6 +194,7 @@ def query_problems(query, write_confirmed: bool) -> list:
         problems.append('Name: required')
     elif MonitoredQuery.query.filter(MonitoredQuery.name == query.name, MonitoredQuery.id != query.id).first():
         problems.append(f'Name: another query is already called {query.name}')
+    problems += source_problems(query)
     if not query.get_key_fields_list():
         problems.append('Key fields: at least one column name')
     if not 1 <= (query.resolve_after_checks or 0) <= 100:

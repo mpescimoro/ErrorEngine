@@ -12,7 +12,7 @@ With the browser session, the requests that change something also need the CSRF 
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/health` | Server status: 200 when working (`busy` when a query has waited more than a minute for a free thread), 503 when the internal database or the scheduler is down. Without login only the status; with login or token also version, counts and `notifications_paused_until`, the end of a pause of the notifications (null when not paused) |
+| GET | `/api/health` | Server status: 200 when working (`busy` when a query has waited more than a minute for a free thread), 503 when the internal database or the scheduler is down, or when some queries are due and not checked (`queries_late` says how many). Without login only the status; with login or token also version, counts and `notifications_paused_until`, the end of a pause of the notifications (null when not paused) |
 | GET | `/api/queries` | List queries |
 | GET | `/api/queries/{id}/status` | Status of a query |
 | POST | `/api/queries/{id}/run` | Run a query now, in the background: answers at once with `{"job": "..."}`, and `/api/jobs/{id}` gives the result. While it runs, another run of the same query gets the same job |

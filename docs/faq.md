@@ -28,11 +28,13 @@ The query shows **Failing** in the lists and the scheduler tries again at the ne
 
 ### What if a notification cannot be delivered?
 
-It is tried again after 1, 5, 15 and 60 minutes, only towards the recipients and channels that did not get it: 5 attempts in all (`NOTIFY_ATTEMPTS`; with more, the further ones come every 60 minutes). Then the error stays among the active ones and shows **Not delivered**, to whom and why; the errors page lists them with its filter, and the dashboard counts them.
+It depends on why. Only the recipients and channels that did not get it are tried again, after 1, 5, 15 and 60 minutes, then every hour.
 
-A mail server or a channel that does not answer, for example during its maintenance, does not use up the attempts: the notification stays pending, is tried again every hour, and goes out as soon as the server answers. The same when the email settings do not work, a wrong password for example: the errors show **Delivery pending** until they are fixed, and **Send test email** in **Settings** shows why. Only a refusal, such as an address the mail server does not know, ends with **Not delivered**.
+A mail server or a channel that is down is waited for, and so is a mail server that asks to try later. The error shows **Delivery pending**, and the notification goes out at the first attempt that works. If the error closes before then, it is not sent: there is nothing left to look at. The same goes for email settings that do not work, such as a wrong password: **Send test email** in **Settings** shows why.
 
-An address the mail server refuses counts as not reached too, with the server's reason, and gets the same attempts, also when the server takes the other addresses of the email. ErrorEngine sees only the refusals given while it sends: a refusal that comes back later, as an email to the sender, does not reach it. That is always the case with Microsoft 365, and with mail servers that check the addresses after taking the email: look in the sender's mailbox.
+An address that the mail server refuses, because it does not exist for example, is given up after 5 attempts (`NOTIFY_ATTEMPTS`). A channel whose address no longer exists is given up at once. The error stays among the active ones and shows **Not delivered**, to whom and why, and an alert goes to `ERRORENGINE_ADMIN_EMAILS` and to the channels of the query that work. The errors page lists these errors with its filter, and the dashboard counts them.
+
+ErrorEngine sees only the refusals given while it sends. Microsoft 365, and the mail servers that check the addresses later, send them back as emails: look in the mailbox of the sender.
 
 ### What does Resolve do?
 
@@ -81,7 +83,11 @@ The sign-in page says what is wrong:
 3. "certificate verify failed": the SMTP server certificate is checked. Put in `MAIL_SERVER` the name the certificate is issued to, not an IP address; for an internal server with its own certificate, set `MAIL_CA_FILE` to its CA (PEM file)
 4. Microsoft 365: SMTP with a password is turned off by default from the end of December 2026. Send through Microsoft Graph instead, see [Microsoft 365](configuration.md#microsoft-365)
 5. Gmail: use an app password, which needs 2-Step Verification
-6. Look at the errors page and at `logs/errorengine.log`, one line per delivery attempt: notifications that fail are tried again after 1, 5, 15 and 60 minutes, then every hour while the server does not answer or the settings do not work; an address that is refused ends with **Not delivered**
+6. Look at the errors page and at `logs/errorengine.log`, which has one line per delivery attempt: see [What if a notification cannot be delivered?](#what-if-a-notification-cannot-be-delivered)
+
+### A red bar says that ErrorEngine is not checking some queries
+
+They have been due for more than 5 minutes, and their checks do not start or do not end. The reason is in `logs/errorengine.log`: the disk may be full, or another program, such as an antivirus or a backup, may hold the database of ErrorEngine. The bar goes away when the checks come again, without a restart. `/api/health` answers 503 meanwhile, and an alert goes to `ERRORENGINE_ADMIN_EMAILS` and to the channels of those queries.
 
 ### Teams messages stopped arriving
 
@@ -94,7 +100,7 @@ Set `TIMEZONE` (e.g. `Europe/Rome`) in `.env` and restart.
 ### The query runs but finds no errors
 
 1. **Test query** in the query form shows what the query returns
-2. Check the **key fields**: they must be columns of the query
+2. Check the **key fields**: they must be columns of the query, and rows with the same values in them are one error. **Test query** says when that happens
 3. Check that the query is active and inside its time window and days
 
 ---

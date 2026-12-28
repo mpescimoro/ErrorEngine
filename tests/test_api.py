@@ -228,6 +228,13 @@ class TestTestEndpoints:
         response = client.post(f'/api/connections/{sample_connection.id}/test-query', json={})
         assert response.status_code == 400 and response.get_json()['error'] == 'SQL query required'
 
+    def test_the_sql_test_says_how_many_errors_the_rows_are(self, client, sample_connection):
+        sql = "SELECT 1 AS ID, 'a' AS CODE UNION SELECT 2, 'a' UNION SELECT 3, 'b'"
+        for key_fields, errors in (('id', 3), ('CODE', 2), ('CODE, ID', 3), ('', None), (None, None), ('ID, NO', None)):
+            data = job_result(client, client.post(f'/api/connections/{sample_connection.id}/test-query',
+                                                  json={'sql': sql, 'key_fields': key_fields}))
+            assert (data['row_count'], data['errors']) == (3, errors), key_fields
+
     def test_test_reads_the_source_of_a_query_and_records_nothing(self, client, sample_query, sample_connection):
         query = db.session.get(MonitoredQuery, sample_query.id)
         query.db_connection_id = sample_connection.id

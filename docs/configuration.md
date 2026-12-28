@@ -27,17 +27,18 @@ Settings live in `.env`, in the folder of ErrorEngine. The first start makes it 
 | `M365_CLIENT_SECRET` | — | Client secret of that application |
 | `MAIL_TIMEOUT_SECONDS` | `30` | Maximum wait for the email server |
 | `MAIL_CA_FILE` | — | CA, or certificate, of an internal SMTP server (PEM). The certificate is always checked |
-| `EMAIL_MAX_ROWS` | `100` | Most errors listed in a notification email. Beyond, the email lists the first ones, in the order of the query, says how many more there are and attaches them all in a CSV file named after the query, up to 2 MB (beyond, they are all on the dashboard); the subject and the count give the total. `0`: all of them, without the file |
-| `CSV_SEPARATOR` | `,` | Separator of the values in that CSV file: `,` or `;`, what Excel expects where the comma is the decimal separator, as in Italy; with `;` the decimal numbers are written with the comma, `1,5`. A text that starts with `=`, `+`, `-` or `@` gets a `'` in front, so that spreadsheet programs do not run it as a formula |
+| `EMAIL_MAX_ROWS` | `100` | Most errors listed in a notification email. Beyond, the email lists the first ones, in the order of the query, says how many more there are and attaches them all in a CSV file named after the query, up to 2 MB (beyond, they are all on the dashboard); the subject and the count give the total. `0`: all of them. A value longer than 2,000 characters is cut in the email, and whole in the file |
+| `CSV_SEPARATOR` | `,` | Separator of the values in that CSV file: `,` or `;`, what Excel expects where the comma is the decimal separator, as in Italy; with `;` the decimal numbers are written with the comma, `1,5`. A text that starts with `=`, `+`, `-` or `@`, or has one after a separator or a new line, gets a `'` in front of it, so that spreadsheet programs do not run it as a formula |
 | `DB_CONNECT_TIMEOUT_SECONDS` | `15` | Maximum wait to connect to a monitored database |
-| `DB_QUERY_TIMEOUT_SECONDS` | `300` | Maximum duration of a query |
+| `DB_QUERY_TIMEOUT_SECONDS` | `300` | Maximum duration of a query, and of the whole answer of an HTTP source |
 | `MAX_ROWS` | `10000` | Most rows a query, or an HTTP source, may return. Beyond, the check fails as when the source cannot be read: no error is created or resolved, and the log of the check and the alert of `MONITOR_FAILURE_THRESHOLD` give the reason. `0`: no limit |
 | `ERRORENGINE_JAVA_HOME` | — | Folder of the Java to use for IBM i, the one that contains `bin`: only if ErrorEngine does not find it by itself, or to choose another one, see [IBM i](ibmi-driver.md) |
-| `HTTP_TIMEOUT_SECONDS` | `30` | Maximum wait for HTTP sources, webhooks, Telegram, Teams and Slack |
+| `HTTP_TIMEOUT_SECONDS` | `30` | Maximum wait for an answer of HTTP sources, webhooks, Telegram, Teams and Slack, and between two pieces of it |
+| `HTTP_MAX_MB` | `50` | Largest answer of an HTTP source, in MB, once decompressed. Beyond, the check fails, as past `MAX_ROWS`. `0`: no limit |
 | `SCHEDULER_MAX_WORKERS` | `4` | Queries run in parallel |
-| `NOTIFY_ATTEMPTS` | `5` | Attempts to deliver a notification: the first, then after 1, 5, 15 and 60 minutes, and every 60 minutes beyond the fifth (with `10`, the last comes about 6 hours 20 minutes after the first). Then the error stays active and shows **Not delivered**; `1`: no retries. An email service or a channel that does not answer (a connection that fails, a timeout, a 5xx), or email settings that do not work (the sign-in, the certificate), do not use them up: the notification waits, one attempt an hour, and goes out when it can |
+| `NOTIFY_ATTEMPTS` | `5` | Attempts for an address that refuses a notification, or a channel that takes it and never says how it went: the first, then after 1, 5, 15 and 60 minutes, and every 60 minutes beyond the fifth (with `10`, the last comes about 6 hours 20 minutes after the first). Then that address or channel is given up: the error stays active and shows **Not delivered**, and an alert goes out. `1`: no retries, for anybody. A server that is down, or asks to try later, and email settings that do not work, are waited for: one attempt an hour, for as long as the error is open |
 | `MONITOR_FAILURE_THRESHOLD` | `3` | Alert after this many failed runs in a row (`0`: no alert). After a failure the query is tried again at the next round, then after 1, 2, 4, 8 minutes and so on, never less often than its interval and at least once an hour: with `3` the alert comes about 2 minutes after the first failure |
-| `ERRORENGINE_ADMIN_EMAILS` | — | Who gets that alert, comma-separated; if empty, the query's recipients, with routing on also its default recipients |
+| `ERRORENGINE_ADMIN_EMAILS` | — | Who gets the alerts about ErrorEngine itself, comma-separated: a query that keeps failing, one that is not checked, a notification that does not arrive. If empty, the query's recipients, with routing on also its default recipients |
 | `LOG_RETENTION_DAYS` | `30` | Days run logs are kept |
 | `EMAIL_LOG_RETENTION_DAYS` | `90` | Days email logs are kept |
 | `RESOLVED_ERRORS_RETENTION_DAYS` | `60` | Days resolved errors are kept |
@@ -72,7 +73,7 @@ The passwords of the connections and the secrets of the HTTP sources and of the 
 - **Where the database is.** By default in `instance/`, inside the folder of ErrorEngine: a copy of the folder takes it together with `.env`. To keep it apart, set `DATABASE_URL` to `sqlite:///` followed by the full path of the file, in another folder or on another disk of the same machine, with its own permissions and backups: `sqlite:////var/lib/errorengine/errorengine.db`, `sqlite:///D:/ErrorEngine-data/errorengine.db`. Not on a network share, where SQLite in WAL mode does not work. A database server such as PostgreSQL, for a database on another machine, is not supported.
 - **A key lost or changed by mistake.** ErrorEngine starts anyway: the log names the connections, queries and channels whose passwords it cannot read, and each of them says so when it is used. Put the right key back, or type those passwords and tokens again in their forms.
 - **Changing the key.** When someone else may have read it, run `.\start.bat --change-key` (`bash start.sh --change-key`, or `docker compose run --rm errorengine --change-key`), then restart ErrorEngine. The new key goes in `.env` in front of the old one, `new,old`: ErrorEngine encrypts everything again with the new one, rebuilds the database file without the old values, and the log says when the old one can be removed. The rebuild needs free disk space of about twice the database, half of it in the temporary folder of the system: if it fails, the log says how much space to free, and ErrorEngine tries again at every start. A backup of the database can be read only with the key of its time: keep an old key as long as the backups made with it.
-- **In the forms.** What is saved is not shown. A password, token or address left empty stays as it is, for the same server only: with another host, port or scheme in the address, the form asks to type it again. Authentication **None** removes the token of an HTTP source. The values of the saved headers are shown as `(saved)`: left so they stay, and a line removed removes its header. The URL of an HTTP source is shown: a key goes in **Token/Key**, sent in a header or in the query string (**API key in**), or in the headers, not in the URL. A secret typed as ErrorEngine saves it, encrypted (copied from a backup, say), is refused: saved so, it would be decrypted and sent to the server of the form, whatever server it was typed for.
+- **In the forms.** What is saved is not shown. A password, token or address left empty stays as it is, for the same server only: with another host, port or scheme in the address, the form asks to type it again. Authentication **None** removes the token of an HTTP source. The values of the saved headers are shown as `(saved)`: left so they stay, and a line removed removes its header. The URL of an HTTP source is saved and shown in clear: a key or a password goes in **Token, key or password**, or in the headers. One with a user name and a password in it is refused. A secret typed as ErrorEngine saves it, encrypted (copied from a backup, say), is refused: saved so, it would be decrypted and sent to the server of the form, whatever server it was typed for.
 - **Redirects.** HTTP sources and webhooks do not follow them, as they would take the token and headers to another server: a redirect is an error that names the address to put in the URL.
 - **Addresses not called.** HTTP sources, webhooks, Teams and Slack do not call link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the other metadata services of cloud servers (`100.100.100.200`, `fd00:ec2::254`): there the metadata service gives the credentials of the machine, which a source would show. The check covers the names that lead there too. This computer (`localhost`) and the private networks stay allowed.
 
@@ -111,12 +112,12 @@ Graph takes the email without saying which addresses do not exist: those come ba
 
 ## Database drivers
 
-All of them are installed. **Settings** says which ones are ready, and what the others need.
+All of them are installed, except `ibm_db`, which takes 135 MB and works only with a DB2 Connect license. **Settings** says which ones are ready, and what the others need.
 
-To install only those you use (`ibm_db` alone takes 125 MB), or to leave out one that your system does not support:
+To choose the ones to install:
 
 1. Copy `requirements-drivers.txt` as `requirements-override.txt`, in the same folder
-2. In the copy, delete the lines of the drivers you do not need
+2. In the copy, delete the lines of the drivers you do not need. For `ibm_db`, take away the `#` in front of its line
 3. Start ErrorEngine with `start.bat` or `start.sh`, which install them, or with `docker compose up -d`. Where it runs as a service, `.\start.bat --backup` or `bash start.sh --backup` installs them and stops; then restart the service
 
 From then on your file is used in place of the other one, and an update does not touch it. To add a driver later, put its line back in the same way. One already installed stays until you delete the `venv` folder, which the next start makes again.
@@ -129,13 +130,13 @@ From then on your file is used in place of the other one, and an update does not
 | MySQL / MariaDB | `PyMySQL` | 3306 | |
 | SQL Server | `pymssql` | 1433 | |
 | IBM i (AS/400) | `JPype1` + JT400 | | Needs Java 11+ and `lib/jt400.jar`, see [IBM i driver](ibmi-driver.md). JT400 connects to the host servers of IBM i on their own ports. A `;` in the host, database or user is refused |
-| AS/400 (DB2) | `ibm_db` | 446 | DRDA: needs a DB2 Connect license. A `;` in the host, database or user is refused, and a password containing one does not work: use **IBM i (AS/400)** |
+| AS/400 (DB2) | `ibm_db` | 446 | Not installed by default, see above. DRDA: needs a DB2 Connect license. A `;` in the host, database or user is refused, and a password containing one does not work: use **IBM i (AS/400)** |
 
 **Port** is the one used when the connection leaves it empty.
 
 Use read-only database users: ErrorEngine runs the query you write. Without **Allow statements that change data** in the connection, a query with INSERT, UPDATE, DELETE, a procedure with EXEC or CALL, a statement that starts with a name, as `dbo.CleanUp` or `[dbo].[CleanUp]`, and the like is refused. The check reads the query as the database of the connection does: the `$$` and `E'...'` text of PostgreSQL, and its `\'` where `standard_conforming_strings` is off; the `\'`, the `#` comments, the `"..."` text and the code in `/*! */` of MySQL and MariaDB, as the `sql_mode` of the session says; the `q'[...]'` text of Oracle; the `[...]` names of SQL Server. A string, name or comment left open is refused, as is a `--` or `#` comment broken by a carriage return alone, or by another line break: SQL Server and PostgreSQL end the comment there, MySQL and SQLite do not. So is a comment inside a `/*! */` of MySQL and MariaDB: depending on its version, the server ends it past the `*/`. Below the check:
 
-- **PostgreSQL** runs the query in a read-only transaction, as one statement, also through PgBouncer in transaction mode: the database refuses a change that gets past the check, such as a function that writes, and the query fails with the reason. A query with a second statement fails.
+- **PostgreSQL** runs the query in a read-only transaction, as one statement, also through PgBouncer in transaction mode: the database refuses a change that gets past the check, such as a function that writes, and the query fails with the reason. A query with a second statement fails. A function that opens a connection of its own, as those of `dblink` do, writes outside that transaction: a user that cannot call them stops it.
 - **MySQL / MariaDB** runs it in a read-only transaction, as one statement: the server refuses a change to a table, from a function too. Not `CREATE`, `DROP` and the like, which end the transaction, nor `SELECT ... INTO OUTFILE`, which writes a file on the server: the check refuses them, and a user without the privileges for them, `FILE` included, stops them on the server, as `secure_file_priv` does for the files.
 - **SQL Server**, where the `;` between statements can be left out: `BEGIN`, `COMMIT`, `ROLLBACK`, `KILL`, `SHUTDOWN`, `BACKUP`, `DBCC` and the like are refused wherever they are. `DECLARE`, `SET NOCOUNT`, `SET DATEFORMAT` and `SET TRANSACTION ISOLATION LEVEL`, as SQL Server queries often start, do not count.
 - **Oracle** and **SQL Server** roll back what gets past the check.
@@ -154,7 +155,7 @@ HTTP sources, webhooks, Teams, Slack, Telegram and Microsoft 365 go through the 
 
 ## External monitoring
 
-`GET /api/health`, which a monitor on another computer reaches as the users do ([From other computers](installation.md#from-other-computers)), answers 200 (`healthy`; `degraded` when some queries cannot read their source; `busy` when a query has waited more than a minute for a free thread, and the log says which queries hold them: check those, or raise `SCHEDULER_MAX_WORKERS`) or 503 when the internal database or the scheduler is not working.
+`GET /api/health`, which a monitor on another computer reaches as the users do ([From other computers](installation.md#from-other-computers)), answers 200 (`healthy`; `degraded` when some queries cannot read their source; `busy` when a query has waited more than a minute for a free thread, and the log says which queries hold them: check those, or raise `SCHEDULER_MAX_WORKERS`) or 503 when the internal database or the scheduler is not working, or when a query has been due for more than 5 minutes and is not checked, as when the disk is full.
 
 ## Notification channels
 
@@ -171,9 +172,9 @@ A webhook receives JSON:
 
 | Field | Content |
 |-------|---------|
-| `event` | `errors_detected`, `errors_reminder` (errors already notified and still active), `monitor_failed`, `monitor_recovered` |
+| `event` | `errors_detected`, `errors_reminder` (errors already notified and still active), and the alerts about ErrorEngine itself: `monitor_failed`, `monitor_late` (some queries are not checked), `monitor_recovered` (after one of the two), `monitor_undelivered` (an address or a channel does not get the notifications) |
 | `timestamp` | When it was sent, in UTC: `2026-11-13T17:00:00Z` |
-| `query` | `id`, `name`, `description` |
+| `query` | `id`, `name`, `description`. In `monitor_late` and in its `monitor_recovered`, which are about more than one query, the `id` is `null` |
 | `errors_count`, `errors` | For errors: how many, and the rows (up to 50) |
 | `error_ids` | For errors: the id of each of those rows, in the same order. An error keeps its id in reminders and retries, and [`POST /api/errors/{id}/resolve`](api-reference.md) takes it; one that is resolved and comes back gets a new id |
 | `title`, `message` | For `monitor_` events |

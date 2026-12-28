@@ -58,7 +58,8 @@ def make_old_error(query):
 
 
 def remind(query, errors=ERRORS):
-    """The reminders of these errors, as records not saved with ids from 11: (emails, channel deliveries)."""
+    """The reminders of these errors, as records not saved with ids from 11: (emails, channel deliveries, those of
+    the errors that reached somebody)."""
     from errorengine.monitor_service import monitor_service
     records = [ErrorRecord(id=error_id, query_id=query.id) for error_id in range(11, 11 + len(errors))]
     for record, error in zip(records, errors):
@@ -92,13 +93,13 @@ class TestEmailDelivery:
     def test_routing_off_one_email_to_everyone(self, app, send_email, send_channels):
         query = make_query(email_recipients='a@x.it, b@x.it')
 
-        assert remind(query) == (1, 0)
+        assert remind(query) == (1, 0, {0, 1, 2})
         assert emails_sent(send_email) == [(('a@x.it', 'b@x.it'), [1, 2, 3])]
 
     def test_routing_one_email_per_recipient(self, app, send_email, send_channels):
         query = make_query(**ROUTING_HELPDESK)
 
-        assert remind(query) == (4, 0)
+        assert remind(query) == (4, 0, {0, 1, 2})
         assert sorted(emails_sent(send_email)) == [
             (('helpdesk@x.it',), [1, 2, 3]),
             (('user.ped@x.it',), [1, 3]),
@@ -109,7 +110,7 @@ class TestEmailDelivery:
     def test_per_error_one_email_per_error_and_recipient(self, app, send_email, send_channels):
         query = make_query(routing_aggregation='per_error', **ROUTING_HELPDESK)
 
-        assert remind(query) == (7, 0)   # helpdesk 3 + PED user 2 + 2 IT users x 1
+        assert remind(query) == (7, 0, {0, 1, 2})   # helpdesk 3 + PED user 2 + 2 IT users x 1
 
 
 class TestRecordedRecipients:
@@ -217,25 +218,25 @@ class TestChannels:
     def test_channel_sent_once_with_several_recipients(self, app, channel, send_email, send_channels):
         query = make_query(channels=[channel], email_recipients='a@x.it, b@x.it')
 
-        assert remind(query) == (1, 1)
+        assert remind(query) == (1, 1, {0, 1, 2})
         assert send_channels.call_count == 1
         assert send_channels.call_args.args[1] == ERRORS
 
     def test_with_routing_a_channel_gets_the_errors_of_its_rules(self, app, channel, send_email, send_channels):
         """In no rule it gets nothing; named by the PED rule, the PED errors."""
         query = make_query(channels=[channel], **ROUTING_HELPDESK)
-        assert remind(query) == (4, 0)
+        assert remind(query) == (4, 0, {0, 1, 2})
         assert send_channels.call_count == 0
 
         query.routing_rules[0].channel_ids = str(channel.id)
-        assert remind(query) == (4, 1)
+        assert remind(query) == (4, 1, {0, 1, 2})
         assert send_channels.call_args.args[1] == [ERRORS[0], ERRORS[2]]
         assert send_channels.call_args.kwargs['error_ids'] == [11, 13]
 
     def test_channel_only_without_email_recipients(self, app, channel, send_email, send_channels):
         query = make_query(channels=[channel], email_recipients='')
 
-        assert remind(query) == (0, 1)
+        assert remind(query) == (0, 1, {0, 1, 2})
         assert send_email.call_count == 0
         assert send_channels.call_count == 1
 
@@ -252,8 +253,7 @@ class TestChannels:
         assert ErrorRecord.query.filter_by(query_id=query.id).one().email_sent is False
 
     def test_teams_202_response_is_a_successful_delivery(self, app):
-        with edges.http_post() as post:
-            post.return_value.status_code = 202
+        with edges.http_post(return_value=edges.answer(status=202)):
             assert CHANNEL_TYPES['teams']().post_card('https://example.invalid/workflow', {}).success is True
 
     def test_telegram_converts_html_characters(self, app):
@@ -271,8 +271,7 @@ class TestChannels:
     def test_webhook_with_decimal_values(self, app):
         query = MagicMock(id=1, description='')
         query.name = 'IBM i'
-        with edges.http_request() as request:
-            request.return_value.status_code = 200
+        with edges.http_request(return_value=edges.answer()) as request:
             message = Message(query, 'errors_detected', errors=[{'AMOUNT': Decimal('12.50')}])
             result = CHANNEL_TYPES['webhook']().send({'url': 'https://example.invalid/hook'}, message)
         assert result.success is True
@@ -303,11 +302,8 @@ def received_by(channel_type, query, errors=ERRORS[:2], **kwargs):
                                   config=json.dumps(CHANNEL_CONFIGS[channel_type]))
     db.session.add(channel)
     db.session.commit()
-    with edges.http_request() as request, \
-         edges.http_post() as post:
-        request.return_value.status_code = 200
-        post.return_value.status_code = 200
-        post.return_value.json.return_value = {'ok': True}
+    with edges.http_request(return_value=edges.answer()) as request, \
+         edges.http_post(return_value=edges.answer({'ok': True})) as post:
         assert notification_service.send_to_channel(channel, query, errors, **kwargs).success is True
     if channel_type == 'webhook':
         return json.loads(request.call_args.kwargs['data'])
@@ -366,19 +362,22 @@ class TestChannelMessages:
                    for message in (new, reminder) for block in message['blocks'])
         lines = new['blocks'][1]['text']['text'].splitlines()
         assert lines[:2] == ['Query: Orders <!channel>', 'New errors: 7']
-        assert lines[4] == '• ID: 1 | NOTE: *bold* <https://x.example|click>' and lines[-1] == '...and 2 more'
+        assert lines[4] == '• ID: 1 | NOTE: *bold* <https://x.example|click>'
+        assert lines[-2:] == ['• ID: 5', '...and 2 more']
 
     def test_slack_says_why_it_refused(self, app):
-        with edges.http_post() as post:
-            post.return_value.status_code, post.return_value.reason = 404, 'Not Found'
-            post.return_value.text = 'no_service'
+        with edges.http_post(return_value=edges.answer(b'no_service', 404, 'Not Found')):
             result = CHANNEL_TYPES['slack']().post_card('https://hooks.slack.example/services/T/B/X', {})
         assert result == Sent(False, 'HTTP 404 Not Found: no_service', permanent=True)
+        # A word or two: not the page of a proxy
+        for page in (b'<html>\n<p>no</p>', b'x' * 101):
+            with edges.http_post(return_value=edges.answer(page, 502, 'Bad Gateway')):
+                result = CHANNEL_TYPES['slack']().post_card('https://hooks.slack.example/services/T/B/X', {})
+            assert result == Sent(False, 'HTTP 502 Bad Gateway')
 
     def test_teams_and_slack_do_not_follow_redirects(self, app):
         """Followed, a redirect would take the errors to a server the address check has not seen."""
-        with edges.http_post() as post:
-            post.return_value.status_code, post.return_value.headers = 307, {'Location': 'http://169.254.169.254/x'}
+        with edges.http_post(return_value=edges.answer(status=307, Location='http://169.254.169.254/x')) as post:
             result = CHANNEL_TYPES['slack']().post_card('https://hooks.slack.example/services/T/B/X', {})
         assert post.call_args.kwargs['allow_redirects'] is False
         assert result.permanent and 'redirects to http://169.254.169.254/x' in result.message
@@ -389,8 +388,7 @@ class TestChannelMessages:
         query.notification_channels.append(NotificationChannel(
             name='Slack', channel_type='slack', config=json.dumps(CHANNEL_CONFIGS['slack'])))
         db.session.commit()
-        with edges.http_post() as post:
-            post.return_value.status_code = 200
+        with edges.http_post(return_value=edges.answer()) as post:
             sent = notification_service.send_system_message(query, 'monitor_failed', 'Failing', ['Last error: <x>'])
         message = json.loads(post.call_args.kwargs['data'])
         assert sent == {'total': 1, 'success': 1}
@@ -402,8 +400,7 @@ class TestChannelMessages:
         query.notification_channels.append(NotificationChannel(
             name='Teams', channel_type='teams', config=json.dumps(CHANNEL_CONFIGS['teams'])))
         db.session.commit()
-        with edges.http_post() as post:
-            post.return_value.status_code = 200
+        with edges.http_post(return_value=edges.answer()) as post:
             notification_service.send_system_message(query, 'monitor_failed', 'Failing', ['Last error: [x](y)'])
         assert json.loads(post.call_args.kwargs['data'])['sections'][0]['markdown'] is False
 
@@ -413,8 +410,7 @@ class TestChannelMessages:
         query.notification_channels.append(NotificationChannel(
             name='Hook', channel_type='webhook', config=json.dumps(CHANNEL_CONFIGS['webhook'])))
         db.session.commit()
-        with edges.http_request() as request:
-            request.return_value.status_code = 200
+        with edges.http_request(return_value=edges.answer()) as request:
             notification_service.send_system_message(query, 'monitor_failed', 'Failing', ['Last error: x'])
         payload = json.loads(request.call_args.kwargs['data'])
         assert payload['event'] == 'monitor_failed'
@@ -446,7 +442,7 @@ class TestWhatEachTypeSends:
     What each type of channel sends, whole, for new errors and for a message of the service; and the counters of
     a channel, which count the notifications only.
     """
-    ERRORS = [{'ID': 1, 'NOTE': 'qty < 0 & <!channel>'}, {'ID': 2, 'NOTE': 'x' * 90}]
+    ERRORS = [{'ID': 1, 'NOTE': 'qty < 0 & <!channel>'}, {'ID': 2, 'NOTE': 'x' * 290}]
     QUERY = {'id': 1, 'name': 'Orders <B2B>', 'description': 'The orders'}
     NEW = {
         'webhook': {'event': 'errors_detected', 'timestamp': '2026-11-27T09:30:15Z', 'query': QUERY, 'errors_count': 2,
@@ -454,19 +450,19 @@ class TestWhatEachTypeSends:
         'telegram': ('<b>ErrorEngine</b>\n\n<b>Query:</b> Orders &lt;B2B&gt;\n<b>New errors:</b> 2\n'
                      '<b>Time:</b> 27/11/2026 09:30\n\n<b>Details:</b>\n'
                      '• ID: 1 | NOTE: qty &lt; 0 &amp; &lt;!channel&gt;\n'
-                     f"• ID: 2 | NOTE: {'x' * 63}..."),
+                     f"• ID: 2 | NOTE: {'x' * 285}…"),
         'teams': {'@type': 'MessageCard', '@context': 'http://schema.org/extensions', 'themeColor': 'd63384',
                   'summary': 'ErrorEngine: 2 new errors', 'sections': [{
                       'activityTitle': 'Orders <B2B>', 'activitySubtitle': 'New errors detected',
                       'facts': [{'name': 'New errors', 'value': '2'}, {'name': 'Time', 'value': '27/11/2026 09:30'},
                                 {'name': 'Error 1', 'value': 'ID: 1 | NOTE: qty < 0 & <!channel>'},
-                                {'name': 'Error 2', 'value': f"ID: 2 | NOTE: {'x' * 43}..."}],
+                                {'name': 'Error 2', 'value': f"ID: 2 | NOTE: {'x' * 285}…"}],
                       'markdown': False}]},
         'slack': {'text': 'ErrorEngine: 2 new errors in Orders &lt;B2B&gt;', 'blocks': [
             {'type': 'header', 'text': {'type': 'plain_text', 'text': 'ErrorEngine', 'emoji': False}},
             {'type': 'section', 'text': {'type': 'plain_text', 'emoji': False, 'text': (
                 'Query: Orders <B2B>\nNew errors: 2\nTime: 27/11/2026 09:30\n\n• ID: 1 | NOTE: qty < 0 & <!channel>\n'
-                f"• ID: 2 | NOTE: {'x' * 63}...")}}]},
+                f"• ID: 2 | NOTE: {'x' * 285}…")}}]},
     }
     ALERT = {
         'webhook': {'event': 'monitor_failed', 'timestamp': '2026-11-27T09:30:15Z', 'query': QUERY,
@@ -496,17 +492,15 @@ class TestWhatEachTypeSends:
         query = make_query(name='Orders <B2B>', description='The orders', channels=[channel])
         sent = []
         with edges.clock(Clock), edges.http_request() as request, edges.http_post() as post:
+            answer = {'body': {'ok': True}, 'status': 200}
             for call in (request, post):
-                call.return_value.status_code = 200
-                call.side_effect = lambda *args, call=call, **kwargs: (sent.append(kwargs), call.return_value)[1]
-            post.return_value.json.return_value = {'ok': True}
+                call.side_effect = lambda *args, **kwargs: (sent.append(kwargs), edges.answer(**answer))[1]
             assert notification_service.send_to_channel(channel, query, self.ERRORS, error_ids=[7, 8]).success
             assert (channel.total_sent, channel.last_error) == (1, None) and channel.last_sent_at is not None
             notification_service.send_system_message(query, 'monitor_failed', 'Failing <x>',
                                                      ['Last error: <y>', 'Again'])
             # A message of the service that does not get there: the counters stay those of the notifications
-            request.return_value.status_code = post.return_value.status_code = 500
-            post.return_value.json.return_value = {}
+            answer.update(body={}, status=500)
             notification_service.send_system_message(query, 'monitor_failed', 'Failing', ['x'])
         assert (channel.total_sent, channel.last_error) == (1, None)
         bodies = [call['json']['text'] if kind == 'telegram' else json.loads(call['data']) for call in sent]
@@ -617,15 +611,24 @@ class TestReminders:
 class TestMessageLimits:
     """What the channels cut to their limits, the limit itself excluded, and what the sending counts."""
 
-    def test_telegram_and_teams_previews_are_cut_past_their_limit(self, app):
+    def test_the_line_of_an_error_is_cut_past_its_limit(self, app):
+        """Every column, one after the other on one line, as far as 300 characters go."""
+        from errorengine.notifications.channels.base import preview
+        assert preview({'ID': 1, 'NOTE': 'two\nlines', 'SITE': 'ROMA', 'TEAM': 'IT'}) == \
+            'ID: 1 | NOTE: two lines | SITE: ROMA | TEAM: IT'
         query = make_query()
-        # The preview of an error is "ID: ..."; Telegram keeps 80 characters, Teams 60, with "..." past them
-        telegram = received_by('telegram', query, errors=[{'ID': 'a' * 76}, {'ID': 'b' * 77}])
+        telegram = received_by('telegram', query, errors=[{'ID': 'a' * 296}, {'ID': 'b' * 297}])
         lines = telegram.split('\n')
-        assert f"• ID: {'a' * 76}" in lines and f"• ID: {'b' * 73}..." in lines
-        facts = received_by('teams', query, errors=[{'ID': 'c' * 56}, {'ID': 'd' * 57}])['sections'][0]['facts']
+        assert f"• ID: {'a' * 296}" in lines and f"• ID: {'b' * 295}…" in lines
+        facts = received_by('teams', query, errors=[{'ID': 'c' * 296}, {'ID': 'd' * 297}])['sections'][0]['facts']
         values = {fact['name']: fact['value'] for fact in facts}
-        assert values['Error 1'] == f"ID: {'c' * 56}" and values['Error 2'] == f"ID: {'d' * 53}..."
+        assert values['Error 1'] == f"ID: {'c' * 296}" and values['Error 2'] == f"ID: {'d' * 295}…"
+
+    def test_the_errors_past_the_first_ones_are_counted(self, app):
+        query, errors = make_query(), [{'ID': i} for i in range(1, 8)]
+        assert received_by('telegram', query, errors).split('\n')[-2:] == ['• ID: 5', '<i>...and 2 more</i>']
+        facts = received_by('teams', query, errors)['sections'][0]['facts']
+        assert [fact['value'] for fact in facts if fact['name'] != 'Time'] == ['7', 'ID: 1', 'ID: 2', 'ID: 3']
 
     def test_slack_title_is_cut_at_150(self, app):
         from errorengine.notifications.notification_service import notification_service
@@ -634,8 +637,7 @@ class TestMessageLimits:
             name='Slack', channel_type='slack', config=json.dumps(CHANNEL_CONFIGS['slack'])))
         db.session.commit()
         title = 'T' * 149 + 'xyz'
-        with edges.http_post() as post:
-            post.return_value.status_code = 200
+        with edges.http_post(return_value=edges.answer()) as post:
             notification_service.send_system_message(query, 'monitor_failed', title, ['Last error: x'])
         header = json.loads(post.call_args.kwargs['data'])['blocks'][0]['text']['text']
         assert header == 'T' * 149 + 'x'
@@ -647,7 +649,7 @@ class TestMessageLimits:
                                  for name in ('good', 'also-good', 'down'))
         query = make_query(channels=[good, also_good, down])
         with edges.http_request() as request:
-            request.side_effect = lambda method, url, **kwargs: MagicMock(status_code=500 if 'down' in url else 200)
+            request.side_effect = lambda method, url, **kwargs: edges.answer(status=500 if 'down' in url else 200)
             result = notification_service.send_to_all_channels(query, ERRORS[:1])
         assert (result['total'], result['success']) == (3, 2)
         assert [(r['channel_name'], r['success']) for r in result['results']] == [
@@ -658,8 +660,7 @@ class TestMessageLimits:
         config = {'url': 'https://example.invalid/alerts', 'method': 'put', 'headers': {'X-Team': 'ops'}}
         query = make_query(channels=[NotificationChannel(name='Hook', channel_type='webhook',
                                                          config=json.dumps(config))])
-        with edges.http_request() as request:
-            request.return_value.status_code = 200
+        with edges.http_request(return_value=edges.answer()) as request:
             result = notification_service.send_system_message(query, 'monitor_failed', 'Failing', ['Last error: x'])
         assert result == {'total': 1, 'success': 1}
         method, url = request.call_args.args

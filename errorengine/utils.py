@@ -100,6 +100,14 @@ def counted(number: int, one: str, more: str = '') -> str:
     return f"{number} {one if number == 1 else more or one + 's'}"
 
 
+def whole_text(text: str) -> str:
+    """
+    The text with a ? where half a character is left, as an API that cuts a text at a length leaves it in the middle
+    of an emoji: no database, email or channel takes it.
+    """
+    return text.encode('utf-8', 'replace').decode('utf-8')
+
+
 def field_value(row: dict, name: str):
     """The value of a column of a row, whatever the case of its name; None when it is not there."""
     return next((value for key, value in row.items() if key.upper() == name.upper()), None)
@@ -133,14 +141,15 @@ def _redact_url(url: str) -> str:
 
 def _known_texts(values) -> list:
     """
-    Each value and, of an address, its path and query, as saved and as sent (percent-encoded): the longest first,
-    an address before its path. Under 4 characters a text holds no secret, and would mask pieces of the message.
+    Each value, its words (a message can write the blanks between them its own way, as \\n) and, of an address, its
+    path and query, as saved and as sent (percent-encoded): the longest first, an address before its path. Under 4
+    characters a text holds no secret, and would mask pieces of the message.
     """
     texts = set()
     for value in values:
         if not isinstance(value, str):
             continue
-        texts.add(value)
+        texts.update((value, *value.split()))
         for form in (value, requote_uri(value)):
             try:
                 parts = urlsplit(form)
@@ -171,6 +180,11 @@ def redact_secrets(text, known=()):
     return re.sub(r'\bbot\d+:[\w-]+', 'bot***', text)
 
 
+def first_line(error) -> str:
+    """What an error says in its first line, without secrets: the others, as SQLAlchemy adds, hold the statement."""
+    return redact_secrets((str(error).splitlines() or [''])[0])
+
+
 class RedactSecretsFilter(logging.Filter):
     """Logging filter: the same hiding for every log line, tracebacks included."""
 
@@ -188,6 +202,9 @@ def install_log_redaction():
     for handler in logging.getLogger().handlers:
         if not any(isinstance(f, RedactSecretsFilter) for f in handler.filters):
             handler.addFilter(RedactSecretsFilter())
+    # With LOG_LEVEL=DEBUG urllib3 writes the path of every request alone, which no filter tells from other texts: in
+    # the addresses of many webhooks it is the secret
+    logging.getLogger('urllib3').setLevel(logging.INFO)
 
 
 # --- Server log file (set up by serve.py), shown in Settings ---

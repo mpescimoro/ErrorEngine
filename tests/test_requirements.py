@@ -45,3 +45,10 @@ def test_every_package_is_pinned_and_so_is_what_it_needs():
     assert needed - set(listed) == set(), 'needed by a package, missing from requirements.txt'
     last_part = core.split('# What the packages above and the drivers need', 1)[1].split('\n', 1)[1]
     assert set(packages(last_part)) - needed == set(), 'in the last part of requirements.txt, needed by no package'
+
+
+def test_a_driver_not_installed_by_default_names_the_line_to_turn_on(monkeypatch):
+    from errorengine.sources.db_drivers.as400 import AS400Driver
+    monkeypatch.setattr(AS400Driver, 'installed', classmethod(lambda cls: False))
+    line = re.search(r'^# (ibm_db==[\d.]+)$', (ROOT / 'requirements-drivers.txt').read_text(encoding='utf-8'), re.M)
+    assert AS400Driver.needs() == [line[1]]

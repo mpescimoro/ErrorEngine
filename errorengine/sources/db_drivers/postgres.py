@@ -27,6 +27,8 @@ class PostgresDriver(DatabaseDriver):
         if self.connect_timeout:
             # libpq accepts at least 2 seconds
             params['connect_timeout'] = max(2, int(self.connect_timeout))
+        # A server that disappears while a query runs is noticed in a minute, not in the two hours of the system
+        params.update(keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
         # Nothing prepared on the server, where the next client of PgBouncer would find it
         connection = psycopg.connect(**params, prepare_threshold=None)
         _values_as_psycopg2(connection.adapters)
