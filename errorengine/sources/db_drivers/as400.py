@@ -1,4 +1,4 @@
-"""Driver AS/400 (DB2 for i)."""
+"""AS/400 driver (DB2 for i)."""
 import logging
 import os
 import sys
@@ -69,7 +69,7 @@ class AS400Driver(DatabaseDriver):
         return conn
 
     def execute_query(self, connection, sql: str) -> tuple:
-        """Runs a query and returns (columns, rows) as a list of dictionaries."""
+        """Runs a query and returns (columns, rows)."""
         ibm_db = _ibm_db()
         if self.query_timeout:
             stmt = ibm_db.prepare(connection, sql)

@@ -1,4 +1,4 @@
-"""Driver MySQL/MariaDB."""
+"""MySQL and MariaDB driver."""
 from dataclasses import replace
 
 from .base import DatabaseDriver

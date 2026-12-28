@@ -9,9 +9,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from errorengine.models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
-from tests import helpers
+from errorengine.sources.db_drivers.base import TooManyRows
+from tests import edges, helpers
 from tests.helpers import job_result
-from tests import edges
 
 
 def source(tmp_path, count, name='source.db'):
@@ -54,7 +54,6 @@ class Rows:
 class TestDrivers:
 
     def test_sqlite_reads_up_to_the_limit(self, tmp_path):
-        from errorengine.sources.db_drivers import TooManyRows
         from errorengine.sources.db_drivers.sqlite import SQLiteDriver
         path = str(source(tmp_path, 30))
         for limit in (30, None):   # exactly the limit is allowed; None: no limit
@@ -68,7 +67,7 @@ class TestDrivers:
 
     @pytest.mark.parametrize('db_type', ['postgres', 'mysql', 'sqlserver', 'oracle'])
     def test_database_drivers_stop_past_the_limit(self, db_type):
-        from errorengine.sources.db_drivers import DRIVERS, TooManyRows
+        from errorengine.sources.db_drivers import DRIVERS
         if db_type not in DRIVERS:
             pytest.skip(f'{db_type} driver not installed')
         connection = MagicMock()
@@ -82,7 +81,7 @@ class TestDrivers:
         assert len(DRIVERS[db_type]().execute_query(connection, 'SELECT ID FROM T')[1]) == 1000
 
     def test_ibm_i_stops_past_the_limit(self, monkeypatch):
-        from errorengine.sources.db_drivers import ibmi, TooManyRows
+        from errorengine.sources.db_drivers import ibmi
         monkeypatch.setattr(ibmi, '_attach_as_daemon', lambda: None)
         value = MagicMock()
         value.getClass.return_value.getName.return_value = 'java.lang.Integer'
@@ -106,7 +105,6 @@ class TestDrivers:
 
     def test_as400_stops_past_the_limit(self):
         pytest.importorskip('ibm_db')
-        from errorengine.sources.db_drivers import TooManyRows
         from errorengine.sources.db_drivers.as400 import AS400Driver
         with edges.ibm_db() as ibm_db:
             ibm_db.num_fields.return_value = 1

@@ -1,0 +1,35 @@
+{# What the lists and the page of a query show of it #}
+
+{# Where its rows come from #}
+{% macro query_source(query) %}
+{% if query.source_type == 'http' %}
+<span class="badge badge-info"><i class="bi bi-cloud"></i> HTTP</span>
+{% elif query.db_connection %}
+<span class="badge badge-primary">
+    <i class="bi bi-database"></i> {{ driver_labels.get(query.db_connection.db_type, query.db_connection.db_type|upper) }}
+</span>
+{% else %}
+<span class="badge badge-secondary"><i class="bi bi-question-circle"></i> No connection</span>
+{% endif %}
+{% endmacro %}
+
+{# Whether it runs, in a list #}
+{% macro query_status(query) %}
+{% set state, label, why = query_state(query) %}
+<span class="status-indicator status-{{ state }}"{% if why %} title="{{ why }}"{% endif %}>
+    <span class="status-dot"></span>
+    {{ label }}
+</span>
+{% endmacro %}
+
+{# The same as a badge, on its page #}
+{% macro query_status_badge(query) %}
+{% set state, label, why = query_state(query) %}
+<span class="badge badge-{{ {'active': 'success', 'inactive': 'secondary'}.get(state, state) }}"{% if why %} title="{{ why }}"{% endif %}>{{ label }}</span>
+{% endmacro %}
+
+{# How often it runs: 15 min, 2 h #}
+{% macro query_interval(query) -%}
+{%- set minutes = query.check_interval_minutes -%}
+{% if minutes >= 60 and minutes % 60 == 0 %}{{ minutes // 60 }} h{% else %}{{ minutes }} min{% endif %}
+{%- endmacro %}

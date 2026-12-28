@@ -24,7 +24,7 @@
 <form method="POST" id="queryForm" data-validate data-query-id="{{ query.id if editing else '' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="grid grid-main-side">
-        
+
         <!-- Main Column -->
         <div>
             <!-- Basic Info -->
@@ -39,10 +39,10 @@
                             <label for="name" class="form-label">
                                 Query name <span class="required">*</span>
                             </label>
-                            <input type="text" 
-                                   class="form-control" 
-                                   id="name" 
-                                   name="name" 
+                            <input type="text"
+                                   class="form-control"
+                                   id="name"
+                                   name="name"
                                    value="{{ (query.name or '') if query else '' }}"
                                    placeholder="e.g. Sales order errors"
                                    data-required
@@ -51,7 +51,7 @@
                                    aria-describedby="nameHelp">
                             <div class="form-text" id="nameHelp">A unique name for the query</div>
                         </div>
-                        
+
                         <div class="form-group">
                             <label for="source_type" class="form-label">Source type</label>
                             <select class="form-control form-select" id="source_type" name="source_type">
@@ -85,53 +85,52 @@
                             </div>
                             {% endif %}
                         </div>
-                        
-						<div class="form-group">
-							<label for="check_interval_value" class="form-label">Check interval</label>
-							<div class="input-group">
-								<input type="number" 
-									   class="form-control interval-value"
-									   id="check_interval_value" 
-									   name="check_interval_value"
-									   min="1" 
-									   max="1440"
-									   value="{{ (query.check_interval_minutes // 60) if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else (query.check_interval_minutes if query else 15) }}"
-									   required>
-								<select class="form-control form-select interval-unit" id="check_interval_unit" name="check_interval_unit"
-										data-change="interval-limit">
-									<option value="minutes" {{ 'selected' if not query or query.check_interval_minutes < 60 or query.check_interval_minutes % 60 != 0 else '' }}>minutes</option>
-									<option value="hours" {{ 'selected' if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else '' }}>hours</option>
-								</select>
-							</div>
-							<div class="form-text">Maximum 24 hours</div>
-						</div>
+
+                        <div class="form-group">
+                            <label for="check_interval_value" class="form-label">Check interval</label>
+                            <div class="input-group">
+                                <input type="number"
+                                       class="form-control interval-value"
+                                       id="check_interval_value"
+                                       name="check_interval_value"
+                                       min="1"
+                                       max="1440"
+                                       value="{{ (query.check_interval_minutes // 60) if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else (query.check_interval_minutes if query else 15) }}"
+                                       required>
+                                <select class="form-control form-select interval-unit" id="check_interval_unit" name="check_interval_unit"
+                                        data-change="interval-limit">
+                                    <option value="minutes" {{ 'selected' if not query or query.check_interval_minutes < 60 or query.check_interval_minutes % 60 != 0 else '' }}>minutes</option>
+                                    <option value="hours" {{ 'selected' if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else '' }}>hours</option>
+                                </select>
+                            </div>
+                            <div class="form-text">Maximum 24 hours</div>
+                        </div>
                     </div>
-                    
+
                     <div class="form-group mb-0">
                         <label for="description" class="form-label">Description</label>
-                        <textarea class="form-control" 
-                                  id="description" 
-                                  name="description" 
+                        <textarea class="form-control"
+                                  id="description"
+                                  name="description"
                                   rows="2"
                                   placeholder="Optional description of the query">{{ (query.description or '') if query else '' }}</textarea>
                     </div>
-				
-					<div class="form-group">
-						<label for="tags" class="form-label">Tags</label>
-						<input type="text" 
-							   class="form-control" 
-							   id="tags" 
-							   name="tags"
-							   value="{{ (query.tags or '') if query else '' }}"
-							   placeholder="production, warehouse, system">
-						<div class="form-text">
-							Comma-separated tags to organize your queries.
-						</div>
-						<div id="tagSuggestions" class="mt-sm"></div>
-					</div>
-				</div>
+
+                    <div class="form-group">
+                        <label for="tags" class="form-label">Tags</label>
+                        <input type="text"
+                               class="form-control"
+                               id="tags"
+                               name="tags"
+                               value="{{ (query.tags or '') if query else '' }}"
+                               placeholder="production, warehouse, system">
+                        <div class="form-text">
+                            Comma-separated tags to organize your queries.
+                        </div>
+                    </div>
+                </div>
             </div>
-            
+
             <!-- SQL Query (shown when source_type = database) -->
             <div class="card mb-lg" id="source-database">
                 <div class="card-header">
@@ -149,9 +148,9 @@
                         <label for="sql_query" class="form-label">
                             SQL query <span class="required">*</span>
                         </label>
-                        <textarea class="form-control sql-editor font-mono" 
-                                id="sql_query" 
-                                name="sql_query" 
+                        <textarea class="form-control sql-editor font-mono"
+                                id="sql_query"
+                                name="sql_query"
                                 rows="10"
                                 placeholder="SELECT * FROM TABLE WHERE CONDITION">{{ (query.sql_query or '') if query else '' }}</textarea>
                         <div class="form-text">
@@ -175,7 +174,7 @@
                     <div id="testResults" class="hidden"></div>
                 </div>
             </div>
-            
+
             <!-- HTTP Source (hidden by default) -->
             <div class="card mb-lg hidden" id="source-http">
                 <div class="card-header">
@@ -186,15 +185,15 @@
                     <div class="grid grid-cols-2 gap-md">
                         <div class="form-group col-span-full">
                             <label for="source_url" class="form-label">URL</label>
-                            <input type="url" 
-                                   class="form-control" 
-                                   id="source_url" 
+                            <input type="url"
+                                   class="form-control"
+                                   id="source_url"
                                    name="source_url"
                                    value="{{ source_config.get('url', '') }}"
                                    placeholder="https://api.example.com/errors">
                             <div class="form-text">Shown in this form: a key goes in Token/Key or in the headers, not in the URL.</div>
                         </div>
-                        
+
                         <div class="form-group">
                             <label for="source_method" class="form-label">Method</label>
                             <select class="form-control form-select" id="source_method" name="source_method">
@@ -202,7 +201,7 @@
                                 <option value="POST" {{ 'selected' if source_config.get('method') == 'POST' }}>POST</option>
                             </select>
                         </div>
-                        
+
                         <div class="form-group">
                             <label for="source_auth_type" class="form-label">Authentication</label>
                             <select class="form-control form-select" id="source_auth_type" name="source_auth_type">
@@ -211,7 +210,7 @@
                                 <option value="api_key" {{ 'selected' if source_config.get('auth_type') == 'api_key' }}>API Key</option>
                             </select>
                         </div>
-                        
+
                         <div class="form-group col-span-full">
                             <label for="source_auth_token" class="form-label">
                                 Token/Key
@@ -255,12 +254,12 @@
                                       placeholder='{"Accept": "application/json"}'>{{ headers }}</textarea>
                             <div class="form-text">Other headers to send, as a JSON object. Optional. The saved values are shown as <code>(saved)</code>: left so, they stay.</div>
                         </div>
-                        
+
                         <div class="form-group col-span-full">
                             <label for="source_response_path" class="form-label">JSON response path</label>
-                            <input type="text" 
-                                   class="form-control" 
-                                   id="source_response_path" 
+                            <input type="text"
+                                   class="form-control"
+                                   id="source_response_path"
                                    name="source_response_path"
                                    value="{{ source_config.get('response_path', '') }}"
                                    placeholder="data.items">
@@ -271,7 +270,7 @@
                     </div>
                 </div>
             </div>
-            
+
             <!-- Key Fields -->
             <div class="card mb-lg">
                 <div class="card-header">
@@ -283,9 +282,9 @@
                         <label for="key_fields" class="form-label">
                             Key fields <span class="required">*</span>
                         </label>
-                        <input type="text" 
-                               class="form-control" 
-                               id="key_fields" 
+                        <input type="text"
+                               class="form-control"
+                               id="key_fields"
                                name="key_fields"
                                value="{{ (query.key_fields or '') if query else '' }}"
                                placeholder="ORDER_NO, ITEM_CODE"
@@ -294,7 +293,7 @@
                         <div class="form-text" id="keyFieldsHelp">
                             Fields that uniquely identify an error (comma-separated).
                             Rows with the same values in these fields count as the same error.
-                            {% if editing %}Changing them closes the open errors and notifies their rows again, as new errors.{% endif %}
+                            {% if editing %}Changing them keeps the open errors, which are not notified again.{% endif %}
                         </div>
                     </div>
 
@@ -318,7 +317,7 @@
                     </div>
                 </div>
             </div>
-            
+
             <!-- Email Configuration -->
             <div class="card mb-lg">
                 <div class="card-header">
@@ -337,9 +336,9 @@
                     {% endif %}
                     <div class="form-group">
                         <label for="email_recipients" class="form-label">Recipients</label>
-                        <input type="text" 
-                               class="form-control" 
-                               id="email_recipients" 
+                        <input type="text"
+                               class="form-control"
+                               id="email_recipients"
                                name="email_recipients"
                                value="{{ (query.email_recipients or '') if query else '' }}"
                                placeholder="email1@company.com, email2@company.com"
@@ -349,33 +348,33 @@
                             Comma-separated email addresses. Leave empty if you only use conditional routing.
                         </div>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="email_subject" class="form-label">Email subject</label>
-                        <input type="text" 
-                               class="form-control" 
-                               id="email_subject" 
+                        <input type="text"
+                               class="form-control"
+                               id="email_subject"
                                name="email_subject"
-                               value="{{ (query.email_subject or '') if query else '[ErrorEngine] New errors: {query_name}' }}"
-                               placeholder="[ErrorEngine] New errors: {query_name}">
+                               value="{{ (query.email_subject or '') if query else default_subject }}"
+                               placeholder="{{ default_subject }}">
                         <div class="form-text">
                             Available variables: <code>{query_name}</code>, <code>{error_count}</code>
                         </div>
                     </div>
-                    
+
                     <div class="form-group mb-0">
-						<label for="email_template" class="form-label">Email template</label>
-						<textarea class="form-control font-mono" 
-								  id="email_template" 
-								  name="email_template" 
-								  rows="3"
-								  placeholder="{default}">{{ (query.email_template or '') if query else '' }}</textarea>
-						<div class="form-text">
-							Empty or <code>{default}</code> = default template<br>
-							<code>{name}</code> = use templates/email/name.html<br>
-							HTML code = inline custom template
-						</div>
-					</div>
+                        <label for="email_template" class="form-label">Email template</label>
+                        <textarea class="form-control font-mono"
+                                  id="email_template"
+                                  name="email_template"
+                                  rows="3"
+                                  placeholder="{default}">{{ (query.email_template or '') if query else '' }}</textarea>
+                        <div class="form-text">
+                            Empty or <code>{default}</code> = default template<br>
+                            <code>{name}</code> = the file name.html in errorengine/pages/templates/email<br>
+                            HTML code = inline custom template
+                        </div>
+                    </div>
 
                     {% if email_on %}
                     <div class="form-group mb-0 mt-lg">
@@ -400,7 +399,7 @@
                     {% endif %}
                 </div>
             </div>
-            
+
             <!-- Notification Channels -->
             <div class="card mb-lg">
                 <div class="card-header">
@@ -415,13 +414,13 @@
                     <div class="grid grid-cols-2 gap-md">
                         {% for channel in channels %}
                         <label class="flex items-center gap-sm p-sm border rounded cursor-pointer hover:bg-gray-50">
-                            <input type="checkbox" 
+                            <input type="checkbox"
                                    class="form-check-input"
-                                   name="notification_channels" 
+                                   name="notification_channels"
                                    value="{{ channel.id }}"
                                    {{ 'checked' if query and channel in query.notification_channels }}>
                             {{ channel_icon(channel.channel_type) }}
-                            <span>{{ channel.name }}{{ ' (disabled)' if not channel.is_active }}</span>
+                            <span class="wrap-any">{{ channel.name }}{{ ' (disabled)' if not channel.is_active }}</span>
                         </label>
                         {% endfor %}
                     </div>
@@ -434,8 +433,7 @@
                     {% endif %}
                 </div>
             </div>
-            
-            <!-- Routing Section -->
+
             {% if editing %}
             <!-- Routing (only for edit mode) -->
             <div class="card mb-lg" id="routing">
@@ -448,9 +446,9 @@
                     </div>
                     <div class="flex items-center gap-sm">
                         <label class="form-check form-switch mb-0">
-                            <input type="checkbox" 
-                                   class="form-check-input" 
-                                   id="routing_enabled" 
+                            <input type="checkbox"
+                                   class="form-check-input"
+                                   id="routing_enabled"
                                    name="routing_enabled"
                                    {{ 'checked' if query.routing_enabled }}>
                             <span class="form-check-label">Enabled</span>
@@ -461,11 +459,11 @@
                     <div class="grid grid-cols-2 gap-md mb-lg">
                         <div class="form-group mb-0 col-span-full">
                             <label for="routing_default_recipients" class="form-label">Default recipients</label>
-                            <input type="text" 
-                                   class="form-control" 
-                                   id="routing_default_recipients" 
+                            <input type="text"
+                                   class="form-control"
+                                   id="routing_default_recipients"
                                    name="routing_default_recipients"
-                                   value="{{ (query.routing_default_recipients or '') if query else '' }}"
+                                   value="{{ query.routing_default_recipients or '' }}"
                                    placeholder="fallback@company.com"
                                    data-email-list>
                             <div class="form-text">Used when no rule matches</div>
@@ -478,7 +476,7 @@
                                 <label class="form-check">
                                     <input type="checkbox" class="form-check-input" name="routing_default_channels"
                                            value="{{ channel.id }}" {{ 'checked' if channel.id in query.get_default_channel_ids() }}>
-                                    <span class="form-check-label">{{ channel.name }}{{ '' if channel.is_active else ' (inactive)' }}</span>
+                                    <span class="form-check-label wrap-any">{{ channel.name }}{{ '' if channel.is_active else ' (inactive)' }}</span>
                                 </label>
                                 {% else %}
                                 <span class="text-muted">The query has no channels</span>
@@ -486,7 +484,7 @@
                             </div>
                             <div class="form-text">Used when no rule matches, as the default recipients: the channels of the query, as saved</div>
                         </div>
-                        
+
                         <div class="form-group mb-0">
                             <label for="routing_no_match_action" class="form-label">When no rule matches</label>
                             <select class="form-control form-select" id="routing_no_match_action" name="routing_no_match_action">
@@ -512,7 +510,7 @@
                             <div class="form-text">One per recipient: all their errors in one email</div>
                         </div>
                     </div>
-                    
+
                     <div class="flex justify-between items-center mb-md">
                         <h4 class="mb-0">Rules</h4>
                         <button type="button" class="btn btn-secondary btn-sm" data-action="rule-new">
@@ -520,9 +518,9 @@
                             Add rule
                         </button>
                     </div>
-                    
+
                     <div id="routingRulesContainer"></div>
-                    
+
                     <div id="noRulesMessage" class="empty-state p-lg">
                         <div class="empty-state-icon text-3xl">
                             <i class="bi bi-signpost"></i>
@@ -571,7 +569,7 @@
             </div>
             {% endif %}
         </div>
-        
+
         <!-- Sidebar Column -->
         <div>
             <!-- Schedule -->
@@ -586,16 +584,16 @@
                         <div class="grid grid-cols-2 gap-sm">
                             <div>
                                 <label for="schedule_start_time" class="form-label text-muted text-xs">From</label>
-                                <input type="time" 
-                                       class="form-control" 
+                                <input type="time"
+                                       class="form-control"
                                        id="schedule_start_time"
                                        name="schedule_start_time"
                                        value="{{ query.schedule_start_time.strftime('%H:%M') if query and query.schedule_start_time else '' }}">
                             </div>
                             <div>
                                 <label for="schedule_end_time" class="form-label text-muted text-xs">To</label>
-                                <input type="time" 
-                                       class="form-control" 
+                                <input type="time"
+                                       class="form-control"
                                        id="schedule_end_time"
                                        name="schedule_end_time"
                                        value="{{ query.schedule_end_time.strftime('%H:%M') if query and query.schedule_end_time else '' }}">
@@ -603,25 +601,25 @@
                         </div>
                         <div class="form-text">Leave empty to run from First run at to midnight</div>
                     </div>
-                    
-					<div class="form-group">
-						<label for="schedule_reference_time" class="form-label">First run at</label>
-						<input type="time" 
-							   class="form-control" 
-							   id="schedule_reference_time"
-							   name="schedule_reference_time"
-							   value="{{ query.schedule_reference_time.strftime('%H:%M') if query and query.schedule_reference_time else '00:00' }}">
-						<div class="form-text">
-							The first check of each day, then one every interval: 00:05 every 15 minutes → 00:05, 00:20, 00:35… Before From, the start of the time window, it sets only the minutes.
-						</div>
-					</div>
-					
+
+                    <div class="form-group">
+                        <label for="schedule_reference_time" class="form-label">First run at</label>
+                        <input type="time"
+                               class="form-control"
+                               id="schedule_reference_time"
+                               name="schedule_reference_time"
+                               value="{{ query.schedule_reference_time.strftime('%H:%M') if query and query.schedule_reference_time else '00:00' }}">
+                        <div class="form-text">
+                            The first check of each day, then one every interval: 00:05 every 15 minutes → 00:05, 00:20, 00:35… Before From, the start of the time window, it sets only the minutes.
+                        </div>
+                    </div>
+
                     <div class="form-group mb-0">
                         <label class="form-label">Active days</label>
                         {% set active_days = query.get_schedule_days_list() if query else [1,2,3,4,5,6,7] %}
                         <div class="day-picker" role="group" aria-label="Select active days">
                             {% for day, label in [(1,'Mo'), (2,'Tu'), (3,'We'), (4,'Th'), (5,'Fr'), (6,'Sa'), (7,'Su')] %}
-                            <button type="button" 
+                            <button type="button"
                                     class="day-picker-btn {{ 'active' if day in active_days }}"
                                     data-day="{{ day }}"
                                     aria-pressed="{{ 'true' if day in active_days else 'false' }}"
@@ -630,12 +628,12 @@
                             </button>
                             {% endfor %}
                         </div>
-                        <input type="hidden" name="schedule_days" id="schedule_days" 
+                        <input type="hidden" name="schedule_days" id="schedule_days"
                                value="{{ active_days|join(',') }}">
                     </div>
                 </div>
             </div>
-            
+
             <!-- Reminder -->
             <div class="card mb-lg">
                 <div class="card-header">
@@ -645,45 +643,45 @@
                 <div class="card-body">
                     <div class="form-group">
                         <label class="form-check form-switch">
-                            <input type="checkbox" 
-                                   class="form-check-input" 
-                                   id="reminder_enabled" 
+                            <input type="checkbox"
+                                   class="form-check-input"
+                                   id="reminder_enabled"
                                    name="reminder_enabled"
                                    {{ 'checked' if query and query.reminder_enabled }}>
                             <span class="form-check-label">Enable reminders</span>
                         </label>
                         <div class="form-text">Send reminders for unresolved errors</div>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="reminder_interval_minutes" class="form-label">Interval</label>
                         <div class="input-group">
-                            <input type="number" 
-                                   class="form-control" 
+                            <input type="number"
+                                   class="form-control"
                                    id="reminder_interval_minutes"
-                                   name="reminder_interval_minutes" 
-                                   min="15" 
+                                   name="reminder_interval_minutes"
+                                   min="15"
                                    max="10080"
                                    value="{{ (query.reminder_interval_minutes or 60) if query else 60 }}">
                             <span class="input-group-text">minutes</span>
                         </div>
                         <div class="form-text">Sent at the query's checks: never more often than the query runs</div>
                     </div>
-                    
+
                     <div class="form-group mb-0">
                         <label for="reminder_max_count" class="form-label">Max reminders</label>
-                        <input type="number" 
-                               class="form-control" 
+                        <input type="number"
+                               class="form-control"
                                id="reminder_max_count"
-                               name="reminder_max_count" 
-                               min="1" 
+                               name="reminder_max_count"
+                               min="1"
                                max="100"
                                value="{{ (query.reminder_max_count or 5) if query else 5 }}">
                         <div class="form-text">Per error</div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Status -->
             <div class="card mb-lg">
                 <div class="card-header">
@@ -692,9 +690,9 @@
                 </div>
                 <div class="card-body">
                     <label class="form-check form-switch">
-                        <input type="checkbox" 
-                               class="form-check-input" 
-                               id="is_active" 
+                        <input type="checkbox"
+                               class="form-check-input"
+                               id="is_active"
                                name="is_active"
                                {{ 'checked' if not query or query.is_active }}>
                         <span class="form-check-label">Query active</span>
@@ -702,7 +700,7 @@
                     <div class="form-text">When inactive, the scheduler does not run it</div>
                 </div>
             </div>
-            
+
             <!-- Actions -->
             <div class="card">
                 <div class="card-body">
@@ -797,20 +795,20 @@
         </div>
         <div class="modal-body">
             <input type="hidden" id="ruleId">
-            
+
             <div class="form-group">
                 <label for="ruleName" class="form-label">Rule name</label>
-                <input type="text" 
-                       class="form-control" 
-                       id="ruleName" 
+                <input type="text"
+                       class="form-control"
+                       id="ruleName"
                        placeholder="e.g. Sales office errors">
             </div>
-            
+
             <div class="form-group">
                 <label for="ruleRecipients" class="form-label">Recipients</label>
-                <input type="text" 
-                       class="form-control" 
-                       id="ruleRecipients" 
+                <input type="text"
+                       class="form-control"
+                       id="ruleRecipients"
                        placeholder="email1@company.com, email2@company.com"
                        data-email-list>
             </div>
@@ -820,7 +818,7 @@
                 <div id="ruleChannels" class="flex flex-wrap gap-md"></div>
                 <div class="form-text">The channels of the query, as saved. A rule sends to recipients, channels or both.</div>
             </div>
-            
+
             <div class="grid grid-cols-3 gap-md">
                 <div class="form-group">
                     <label for="ruleConditionLogic" class="form-label">Logic</label>
@@ -851,9 +849,9 @@
                     </label>
                 </div>
             </div>
-            
+
             <hr class="divider">
-            
+
             <div class="flex justify-between items-center mb-md">
                 <h4 class="mb-0">Conditions</h4>
                 <button type="button" class="btn btn-secondary btn-sm" data-action="condition-add">
@@ -861,9 +859,10 @@
                     Add
                 </button>
             </div>
-            
+
+            <datalist id="fieldsList"></datalist>
             <div id="conditionsContainer"></div>
-            
+
             <div id="noConditionsHint" class="alert alert-info">
                 <i class="alert-icon bi bi-info-circle-fill"></i>
                 <div class="alert-content">

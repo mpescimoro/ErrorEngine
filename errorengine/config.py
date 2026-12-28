@@ -6,6 +6,8 @@ import os
 import secrets
 from datetime import timedelta
 
+from errorengine import DEFAULT_DATABASE
+
 logger = logging.getLogger(__name__)
 
 
@@ -88,11 +90,11 @@ class Config:
     # Users open ErrorEngine with https://, through a reverse proxy: the session cookie only over HTTPS
     HTTPS = flag('ERRORENGINE_HTTPS')
     SESSION_COOKIE_SECURE = HTTPS
-    
+
     # Internal database (SQLite unless DATABASE_URL is set)
-    SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL') or 'sqlite:///errorengine.db'
+    SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL') or DEFAULT_DATABASE
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    
+
     # Email through any SMTP server. MAIL_SERVER empty: email is off and the
     # notifications go only to the channels
     MAIL_SERVER = (os.environ.get('MAIL_SERVER') or '').strip()
@@ -119,9 +121,8 @@ class Config:
     # Between the values of the CSV attached beyond them: ; for Excel where the comma is the decimal separator
     CSV_SEPARATOR = _csv_separator()
 
-
     # Scheduler: the Flask-APScheduler REST API stays off (it would allow registering
-    # jobs with arbitrary Python functions); the app has its own APIs in routes/api.py
+    # jobs with arbitrary Python functions); the app has its own API in pages/routes/api.py
     SCHEDULER_API_ENABLED = False
     # Queries run in parallel: a slow source does not block the others (0 or less: 1)
     SCHEDULER_MAX_WORKERS = max(1, whole_number('SCHEDULER_MAX_WORKERS', 4))
@@ -145,16 +146,16 @@ class Config:
     MONITOR_FAILURE_THRESHOLD = whole_number('MONITOR_FAILURE_THRESHOLD', 3, between=(0, 1000))
     # Recipients of these alerts (comma-separated); if empty, the query's recipients
     ADMIN_EMAILS = os.environ.get('ERRORENGINE_ADMIN_EMAILS', '')
-    
+
     # Log retention (days)
     LOG_RETENTION_DAYS = whole_number('LOG_RETENTION_DAYS', 30, between=(0, 36500))
-    
+
     # Email retention (days)
     EMAIL_LOG_RETENTION_DAYS = whole_number('EMAIL_LOG_RETENTION_DAYS', 90, between=(0, 36500))
-    
+
     # Resolved errors retention (days)
     RESOLVED_ERRORS_RETENTION_DAYS = whole_number('RESOLVED_ERRORS_RETENTION_DAYS', 60, between=(0, 36500))
-    
+
     # Time zone for displayed dates (default: UTC)
     TIMEZONE = os.environ.get('TIMEZONE', 'UTC')
 
@@ -170,7 +171,7 @@ class ProductionConfig(Config):
 class TestingConfig(Config):
     TESTING = True
     DEBUG = True
-    
+
     # In-memory database for fast tests (the scheduler does not start with TESTING)
     SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
     # A key for the tests only
@@ -191,7 +192,7 @@ class TestingConfig(Config):
     MAIL_USERNAME = 'test@test.com'
     MAIL_PASSWORD = 'test'
     MAIL_DEFAULT_SENDER = 'test@test.com'
-    
+
     LOG_RETENTION_DAYS = 1
     EMAIL_LOG_RETENTION_DAYS = 1
     RESOLVED_ERRORS_RETENTION_DAYS = 1

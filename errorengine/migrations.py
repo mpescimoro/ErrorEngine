@@ -11,6 +11,7 @@ import logging
 
 from sqlalchemy import inspect, text
 
+from errorengine.models import db, SchemaMigration
 from errorengine.utils import get_utc_now
 
 logger = logging.getLogger(__name__)
@@ -28,8 +29,6 @@ def database_is_new() -> bool:
     Before db.create_all(): True when the database has no tables yet. One with tables but without the migrations of
     BASELINE stops ErrorEngine here, before anything changes; the log says what to do.
     """
-    from errorengine.models import db
-
     inspector = inspect(db.engine)
     if not inspector.has_table('monitored_queries'):
         return True
@@ -50,8 +49,6 @@ def run_migrations(new_database: bool = False) -> list:
     Runs the migrations not yet applied, in order of number; returns their names ('003 name'). A new database
     first records those of BASELINE.
     """
-    from errorengine.models import db, SchemaMigration
-
     if new_database:
         db.session.add_all(SchemaMigration(number=number, name=name, applied_at=get_utc_now())
                            for number, name in BASELINE)

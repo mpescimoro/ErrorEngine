@@ -2,10 +2,11 @@
 Login tests (auth.py): protected pages and APIs, login/logout, token for scripts.
 """
 import re
-import pytest
 from datetime import timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
+
+import pytest
 from werkzeug.security import generate_password_hash
 
 from errorengine import STATIC

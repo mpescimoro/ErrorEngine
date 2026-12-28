@@ -11,8 +11,8 @@ from unittest.mock import patch
 import pytest
 
 from errorengine.models import EmailLog
-from tests.helpers import make_query
 from tests import edges
+from tests.helpers import make_query
 
 
 def errors(count):

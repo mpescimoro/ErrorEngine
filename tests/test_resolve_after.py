@@ -7,9 +7,9 @@ from datetime import timedelta
 
 from errorengine.models import db, DatabaseConnection, ErrorRecord, MonitoredQuery
 from errorengine.monitor_service import monitor_service
-from tests.helpers import make_query, read
-from tests import edges
 from errorengine.utils import get_utc_now
+from tests import edges
+from tests.helpers import make_query, read
 
 ROWS = [{'ID': str(i)} for i in range(5)]
 

@@ -9,9 +9,9 @@ from datetime import datetime, time, timedelta, timezone
 import pytest
 
 from errorengine.models import MonitoredQuery
-from tests.helpers import make_query
-from tests import edges
 from errorengine.utils import utc_to_local
+from tests import edges
+from tests.helpers import make_query
 
 
 def runs(app, query, start, end):

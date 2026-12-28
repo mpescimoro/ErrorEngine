@@ -10,11 +10,9 @@ actions['channel-test-form'] = async (button) => {
     result.innerHTML = '<div class="spinner"></div>';
     try {
         const res = await api.post('/api/channels/' + button.dataset.channelId + '/test');
-        result.innerHTML = res.success
-            ? '<div class="alert alert-success"><i class="alert-icon bi bi-check-circle-fill"></i><div class="alert-content">' + escapeHtml(res.message) + '</div></div>'
-            : '<div class="alert alert-danger"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">' + escapeHtml(res.message) + '</div></div>';
-    } catch (e) {
-        result.innerHTML = '<div class="alert alert-danger"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">' + escapeHtml(e.message) + '</div></div>';
+        result.innerHTML = notice(res.success ? 'success' : 'danger', res.message);
+    } catch (error) {
+        result.innerHTML = notice('danger', error.message);
     }
 };
 actions['channel-type'] = toggleConfig;

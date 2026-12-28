@@ -25,28 +25,42 @@ You write a query that returns the problems: ErrorEngine runs it on a schedule a
 
 ---
 
+## How it works
+
+1. **Source**: a database connection, or an HTTP address that answers with JSON.
+2. **Query**: what to read from the source, and how often. It returns rows only when something is wrong, one row for each problem.
+3. **Errors**: each row is an error. The key fields you choose, as the number of an order, say which one: a row with the same values at the next check is the same error.
+4. **Notifications**: a new error is sent once, by email and to the channels of the query. Routing rules can choose who gets it from what it contains. What is not delivered is tried again.
+5. **Reminders**: if you turn them on, an error that stays open is sent again at intervals. Who takes care of it assigns it, and they stop.
+6. **Resolved**: when its row no longer comes back, the error closes by itself.
+
+It runs as a single process, `serve.py`, and keeps everything in its folder. Its parts:
+
+- the web server, with the pages and the API
+- the scheduler, which every minute runs the queries that are due
+- `instance/`: the database, SQLite, with the configuration, the errors and the logs of the checks; the passwords and tokens in it are encrypted
+- `.env`: the settings, with the key that encrypts them
+- `logs/`: the log of the server
+
+---
+
 ## Quick start
 
 **Requirements:** Python 3.11 to 3.14. IBM i also needs Java 11 or later, see [IBM i driver](docs/ibmi-driver.md).
 
+Get it with git, or unpack the ZIP from GitHub, and start it:
+
 ```bash
 git clone https://github.com/mpescimoro/ErrorEngine.git
 cd ErrorEngine
-cp .env.example .env        # Windows: copy .env.example .env
+bash start.sh        # Windows: start.bat
 ```
 
-1. Start it once, so it creates the virtual environment and installs the dependencies: `start.bat` on Windows, `bash start.sh` on Linux/macOS. Then stop it with Ctrl+C.
-2. Generate the key that encrypts the passwords saved in the database, and the hash of your password (on Windows use `venv\Scripts\python.exe`):
+The first start installs the dependencies, which takes a few minutes, writes the settings in `.env` and asks for the password of the user `admin`. Then open **http://127.0.0.1:5000** and make [your first monitor](docs/getting-started.md).
 
-   ```bash
-   venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-   venv/bin/python -c "import getpass; from werkzeug.security import generate_password_hash as h; print(h(getpass.getpass('Password: ')))"
-   ```
-
-3. Put them in `.env` as `ERRORENGINE_ENCRYPTION_KEY` and `ERRORENGINE_PASSWORD_HASH`, together with your email settings: an SMTP server, Microsoft 365, or nothing to notify only through channels (see [Email](docs/configuration.md#email)). Save a copy of the encryption key apart: without it the saved passwords cannot be read (see [Saved passwords and tokens](docs/configuration.md#saved-passwords-and-tokens)).
-4. Start it again and open **http://localhost:5000**. The user is `admin`.
-
-The start scripts run `serve.py`, the production server. Windows service, log file and every setting: see [Configuration](docs/configuration.md).
+- Save a copy of `ERRORENGINE_ENCRYPTION_KEY`, in `.env`, apart: without it the saved passwords cannot be read (see [Saved passwords and tokens](docs/configuration.md#saved-passwords-and-tokens)).
+- To notify by email, put an SMTP server or Microsoft 365 in `.env` (see [Email](docs/configuration.md#email)); the channels need nothing there.
+- Only the computer it runs on reaches ErrorEngine. For the others, and to run it as a service, see [Running in production](docs/configuration.md#running-in-production).
 
 ---
 

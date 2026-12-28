@@ -1,15 +1,16 @@
 """
 API: queries, routing rules, errors, statistics, cleanup, health, the test endpoints.
 """
-from datetime import timedelta
+import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from errorengine.models import db, ErrorRecord, MonitoredQuery, DatabaseConnection, NotificationChannel
-from errorengine.utils import get_utc_now
+from errorengine.utils import get_utc_now, utc_iso
 from errorengine.version import __version__
-from tests.helpers import job_result
 from tests import edges
+from tests.helpers import job_result
 
 
 class TestQueries:
@@ -126,13 +127,53 @@ def test_resolving_again_keeps_when_it_was_resolved(client, sample_query):
     db.session.add(error)
     db.session.commit()
     response = client.post(f'/api/errors/{error.id}/resolve')
-    assert response.status_code == 200 and response.get_json()['resolved_at'] == resolved_at.isoformat()
+    assert response.status_code == 200 and response.get_json()['resolved_at'] == utc_iso(resolved_at)
     db.session.expire_all()
     assert db.session.get(ErrorRecord, error.id).resolved_at == resolved_at
 
 
+def dates_in(value, name=''):
+    """(name, text) of each text with a time of day in it, at any depth of an answer."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from dates_in(item, key)
+    elif isinstance(value, list):
+        for item in value:
+            yield from dates_in(item, name)
+    elif isinstance(value, str) and re.search(r'\d:\d\d', value):
+        yield name, value
+
+
+def test_every_date_is_in_utc_and_says_so(app, client, sample_query, sample_errors_in_db, sample_logs_in_db,
+                                          monkeypatch):
+    """In the answer of every GET, and of the changes that give one: 2026-11-13T17:00:00Z, as in the webhooks."""
+    monkeypatch.setitem(app.config, 'TIMEZONE', 'Asia/Tokyo')
+    query = db.session.get(MonitoredQuery, sample_query.id)
+    query.last_check_at = query.last_error_at = get_utc_now()
+    db.session.commit()
+    ids = {'query_id': query.id, 'error_id': sample_errors_in_db['active'][0].id}
+    dates = {name: text for url, json in (('/api/notifications/pause', {'minutes': 5}),
+                                          (f"/api/errors/{ids['error_id']}/state", {'state': 'assigned',
+                                                                                    'assigned_to': 'Anna'}))
+             for name, text in dates_in(client.post(url, json=json).get_json())}
+    for rule in app.url_map.iter_rules():
+        # all-queries: the dates as its page shows them
+        if (rule.rule.startswith('/api/') and 'GET' in rule.methods and rule.rule != '/api/stats/all-queries'
+                and set(rule.arguments) <= set(ids)):
+            url = re.sub(r'<\w+:(\w+)>', lambda match: str(ids[match.group(1)]), rule.rule)
+            dates.update(dates_in(client.get(url).get_json()))
+    dates.update(dates_in(client.post(f"/api/errors/{ids['error_id']}/resolve").get_json()))
+    assert set(dates) >= {'last_check_at', 'last_error_at', 'executed_at', 'first_seen_at', 'last_seen_at', 'until',
+                          'email_sent_at', 'state_changed_at', 'resolved_at', 'next_check_at', 'timestamp',
+                          'notifications_paused_until'}
+    # signature: what the pages compare to know that something changed
+    assert [(name, text) for name, text in dates.items() if name != 'signature'
+            and not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', text)] == []
+    # It was in local time: here 9 hours ahead
+    assert datetime.fromisoformat(dates['next_check_at']) - datetime.now(timezone.utc) < timedelta(hours=1)
+
+
 def test_statistics_cleanup_and_health(client):
-    assert {'total_queries', 'active_queries', 'total_active_errors'} <= set(client.get('/api/stats').get_json())
     assert {'retention_config', 'counts'} <= set(client.get('/api/cleanup/stats').get_json())
     cleanup = client.post('/api/cleanup/run').get_json()
     assert cleanup['success'] is True and 'result' in cleanup
@@ -201,20 +242,19 @@ class TestTestEndpoints:
     def test_routing_test_with_the_errors_sent_or_the_active_ones(self, client, sample_query_with_routing):
         url = f'/api/queries/{sample_query_with_routing.id}/routing/test'
         sent = [{'SEVERITY': 'CRITICAL'}, {'SEVERITY': 'WARNING'}, {'SEVERITY': 'INFO'}]
-        summary = client.post(url, json={'errors': sent}).get_json()['summary']
-        assert summary['recipients'] == {'critical@example.com': 1, 'warning@example.com': 1,
-                                         'default@example.com': 1}
-        assert summary['total_errors'] == 3 and summary['unmatched'] == 0   # no match: the default recipients
         routes = client.post(url, json={'errors': sent}).get_json()['errors']
         assert [(route['error'], route['rules'], route['recipients']) for route in routes] == [
             (sent[0], ['Critical errors'], ['critical@example.com']), (sent[1], ['Warning'], ['warning@example.com']),
-            (sent[2], [], ['default@example.com'])]
-        # Without a body: the active errors of the query
-        assert client.post(url).get_json()['message'] == 'No errors to test'
-        db.session.add(ErrorRecord(query_id=sample_query_with_routing.id, error_hash='h1',
+            (sent[2], [], ['default@example.com'])]   # no match: the default recipients
+        # Without a body: the active errors of the query, not the ignored ones, for which nothing is sent
+        db.session.add(ErrorRecord(query_id=sample_query_with_routing.id, error_hash='h1', state='ignored',
+                                   error_data='{"SEVERITY": "warning"}'))
+        db.session.commit()
+        assert client.post(url).get_json() == {'success': True, 'errors': [], 'message': 'No errors to test'}
+        db.session.add(ErrorRecord(query_id=sample_query_with_routing.id, error_hash='h2',
                                    error_data='{"SEVERITY": "critical"}'))
         db.session.commit()
-        assert client.post(url).get_json()['summary']['recipients'] == {'critical@example.com': 1}
+        assert [route['recipients'] for route in client.post(url).get_json()['errors']] == [['critical@example.com']]
         # Anything else is refused with the shape expected, not a server error
         for body in ({'errors': 'CRITICAL'}, {'errors': ['CRITICAL']}, sent):
             response = client.post(url, json=body)

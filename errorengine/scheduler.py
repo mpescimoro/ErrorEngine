@@ -8,8 +8,12 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+
 from flask_apscheduler import APScheduler
+
+from errorengine.cleanup_service import cleanup_service
 from errorengine.models import db, MonitoredQuery, ErrorRecord
+from errorengine.monitor_service import monitor_service
 from errorengine.utils import get_utc_now
 
 logger = logging.getLogger(__name__)
@@ -45,15 +49,14 @@ def _run_query(app, query_id: int):
     _taken(query_id)
     try:
         with app.app_context():
-            from errorengine.monitor_service import monitor_service
             query = db.session.get(MonitoredQuery, query_id)
             if query is None or not query.is_active:
                 return
             result = monitor_service.check_query(query)
             if result['status'] == 'skipped':
-                logger.debug(f"Scheduler: {query.name} skipped - {result.get('error_message', '')}")
+                logger.debug(f"Scheduler: {query.name} skipped - {result['error_message']}")
             elif result['status'] == 'error':
-                logger.error(f"Scheduler: error in {query.name} - {result.get('error_message', '')}")
+                logger.error(f"Scheduler: error in {query.name} - {result['error_message']}")
     except Exception as e:
         logger.exception(f"Scheduler: exception in query {query_id}: {e}")
     finally:
@@ -66,7 +69,6 @@ def _deliver_pending(app, query_id: int):
     _taken(query_id)
     try:
         with app.app_context():
-            from errorengine.monitor_service import monitor_service
             query = db.session.get(MonitoredQuery, query_id)
             if query is not None and query.is_active:
                 monitor_service.deliver_pending(query)
@@ -85,16 +87,24 @@ def queries_with_due_retries(exclude=()) -> list:
     rows = (
         db.session.query(ErrorRecord.query_id)
         .join(MonitoredQuery, MonitoredQuery.id == ErrorRecord.query_id)
-        .filter(MonitoredQuery.is_active.is_(True),
-                ErrorRecord.resolved_at.is_(None),
-                ErrorRecord.notify_pending.is_(True),
-                ErrorRecord.listed(),
-                db.or_(ErrorRecord.notify_retry_at.is_(None), ErrorRecord.notify_retry_at <= get_utc_now()))
+        .filter(MonitoredQuery.is_active.is_(True), ErrorRecord.delivery_due())
         .distinct()
         .order_by(ErrorRecord.query_id)
         .all()
     )
     return [query_id for (query_id,) in rows if query_id not in exclude]
+
+
+def _hand_over(job, app, query_id: int) -> bool:
+    """Gives a query to the pool; False when it is still running, or waiting for a thread, from the round before."""
+    executor = _get_executor(app)
+    with _lock:
+        if query_id in _in_flight:
+            return False
+        _in_flight.add(query_id)
+        _waiting[query_id] = get_utc_now()
+    executor.submit(job, app, query_id)
+    return True
 
 
 def dispatch_due_queries(app) -> list:
@@ -123,23 +133,14 @@ def dispatch_due_queries(app) -> list:
         retries = queries_with_due_retries(exclude={query_id for query_id, _ in due})
         _say_when_busy()
 
-    executor = _get_executor(app)
     for query_id, name in due:
-        with _lock:
-            if query_id in _in_flight:
-                logger.warning(f"Scheduler: {name} is still running, or waiting for a thread, from the previous round: skipped")
-                continue
-            _in_flight.add(query_id)
-            _waiting[query_id] = get_utc_now()
-        executor.submit(_run_query, app, query_id)
-        started.append(query_id)
+        if _hand_over(_run_query, app, query_id):
+            started.append(query_id)
+        else:
+            logger.warning(f"Scheduler: {name} is still running, or waiting for a thread, from the previous round: "
+                           "skipped")
     for query_id in retries:
-        with _lock:
-            if query_id in _in_flight:
-                continue
-            _in_flight.add(query_id)
-            _waiting[query_id] = get_utc_now()
-        executor.submit(_deliver_pending, app, query_id)
+        _hand_over(_deliver_pending, app, query_id)
     return started
 
 
@@ -196,6 +197,7 @@ def get_scheduler_status() -> dict:
 
 
 def init_scheduler(app):
+    """Starts the scheduler with its two jobs: the queries to check, every minute, and the cleanup, every night."""
     if scheduler.running:
         logger.info("Scheduler: already running, skip")
         return
@@ -213,8 +215,6 @@ def init_scheduler(app):
     @scheduler.task('cron', id='cleanup_old_records', hour=3, minute=0, misfire_grace_time=3600)
     def cleanup_old_records():
         with app.app_context():
-            from errorengine.cleanup_service import cleanup_service
-
             try:
                 result = cleanup_service.run_full_cleanup()
                 logger.info(f"Scheduled cleanup done: {result}")
@@ -228,8 +228,6 @@ def init_scheduler(app):
     logger.info(
         f"Scheduler started (check_queries every 1 min on {_state['max_workers']} threads, cleanup at 03:00)"
     )
-
-    return scheduler
 
 
 def shutdown(wait: bool = True):

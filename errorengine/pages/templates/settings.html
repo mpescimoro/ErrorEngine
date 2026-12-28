@@ -30,7 +30,7 @@
                 <span class="about-tag about-version">
                     v{{ version }}
                 </span>
-                <a href="https://github.com/mpescimoro/ErrorEngine" target="_blank" 
+                <a href="https://github.com/mpescimoro/ErrorEngine" target="_blank"
                    class="about-tag about-link">
                     <i class="bi bi-github"></i> GitHub
                 </a>
@@ -88,14 +88,14 @@
 
             <div class="form-group">
                 <label for="testEmailRecipient" class="form-label">Recipient email</label>
-                <input type="email" 
-                       class="form-control" 
+                <input type="email"
+                       class="form-control"
                        id="testEmailRecipient"
                        placeholder="you@example.com">
             </div>
-            
-            <button type="button" 
-                    class="btn btn-primary" 
+
+            <button type="button"
+                    class="btn btn-primary"
                     id="testEmailBtn"
                     data-action="email-test">
                 <i class="bi bi-send"></i>
@@ -112,7 +112,7 @@
             {% endif %}
         </div>
     </div>
-    
+
     <!-- DB connections status -->
     <div class="card">
         <div class="card-header">
@@ -133,7 +133,7 @@
             </div>
         </div>
     </div>
-    
+
     <!-- System Info -->
     <div class="card">
         <div class="card-header">
@@ -205,7 +205,7 @@
             </div>
         </div>
     </div>
-    
+
     <!-- Maintenance with auto-loaded stats -->
     <div class="card">
         <div class="card-header">
@@ -226,7 +226,7 @@
                 {% if server_log %}
                 <div class="stat-value text-2xl">{{ server_log.size }}</div>
                 <div class="text-muted text-xs">
-                    {{ server_log.files }} {{ 'file' if server_log.files == 1 else 'files' }} · {{ server_log.rotation }}
+                    {{ counted(server_log.files, 'file') }} · {{ server_log.rotation }}
                 </div>
                 <div class="text-muted font-mono text-xs break-all">{{ server_log.path }}</div>
                 {% else %}
@@ -236,7 +236,7 @@
                 {% endif %}
             </div>
 
-            <button type="button" 
+            <button type="button"
                     class="btn btn-warning w-full"
                     data-action="cleanup-run">
                 <i class="bi bi-trash"></i>
@@ -256,7 +256,7 @@
         <p class="text-muted mb-lg">
             REST endpoints for integrating external systems.
         </p>
-        
+
         <div class="table-container">
             <table class="table">
                 <thead>

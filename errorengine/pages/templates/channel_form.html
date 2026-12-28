@@ -11,7 +11,7 @@
     </h1>
 </div>
 
-<form method="POST" id="channelForm">
+<form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="grid grid-cols-2 gap-lg">
         <div class="card">
@@ -26,10 +26,10 @@
                            value="{{ (channel.name or '') if channel else '' }}"
                            placeholder="e.g. Production alerts" required>
                 </div>
-                
+
                 <div class="form-group">
                     <label for="channel_type" class="form-label">Type <span class="required">*</span></label>
-                    <select class="form-control form-select" id="channel_type" name="channel_type" 
+                    <select class="form-control form-select" id="channel_type" name="channel_type"
                             data-change="channel-type" required>
                         <option value="">-- Select --</option>
                         {% for key, kind in channel_types.items() %}
@@ -39,7 +39,7 @@
                         {% endfor %}
                     </select>
                 </div>
-                
+
                 <div class="form-group mb-0">
                     <label class="form-check form-switch">
                         <input type="checkbox" class="form-check-input" name="is_active" {{ 'checked' if not channel or channel.is_active }}>
@@ -48,7 +48,7 @@
                 </div>
             </div>
         </div>
-        
+
         <div class="card">
             <div class="card-header">
                 <i class="bi bi-send"></i>
@@ -66,7 +66,7 @@
             </div>
         </div>
     </div>
-    
+
     {# The settings of each type, as it declares them: shown for the type chosen #}
     {% for kind in channel_types.values() %}
     <div class="card mt-lg hidden" id="config-{{ kind.name }}">
@@ -78,8 +78,8 @@
             {% for field in kind.fields %}
             {% set input = kind.name ~ '_' ~ field.name %}
             <div class="form-group{{ ' mb-0' if loop.last }}">
-                <label class="form-label">{{ field.label }}{% if field.required %} <span class="required">*</span>{% endif %}
-                    {% if hints[input] == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints[input] == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
+                <label for="{{ input }}" class="form-label">{{ field.label }}{% if field.required %} <span class="required">*</span>{% endif %}
+                    {% if hints.get(input) == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.get(input) == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
                 {% if field.input == 'select' %}
                 <select class="form-control form-select" id="{{ input }}" name="{{ input }}">
                     {% for option in field.options %}

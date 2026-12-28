@@ -5,6 +5,7 @@ import re
 from typing import Tuple, List
 
 from errorengine.notifications.routing_service import OPERATORS
+from errorengine.utils import comma_list
 
 # The rule of the page too (static/js/app.js): ASCII without spaces, as smtplib cannot send to
 # andrea.bianchì@..., and the email then goes to none of its recipients
@@ -15,33 +16,27 @@ def validate_email(email: str) -> Tuple[bool, str]:
     """Validates an email address: (is_valid, error_message)."""
     if not email:
         return False, "Email cannot be empty"
-    
+
     email = email.strip()
-    
+
     if len(email) > 254:
         return False, "Email too long (max 254 characters)"
-    
+
     if not EMAIL_PATTERN.match(email):
         return False, f"Invalid email format: {email}"
-    
+
     return True, ""
 
 
 def validate_email_list(emails_str: str) -> Tuple[bool, str, List[str]]:
     """Validates comma-separated emails: (is_valid, error_message, emails)."""
-    if not emails_str:
-        return True, "", []
-    
-    emails = [e.strip() for e in emails_str.split(',') if e.strip()]
-    validated = []
-    
+    emails = comma_list(emails_str)
     for email in emails:
         is_valid, error = validate_email(email)
         if not is_valid:
             return False, error, []
-        validated.append(email)
-    
-    return True, "", validated
+
+    return True, "", emails
 
 
 def validate_routing_rule(data: dict) -> Tuple[bool, str]:
@@ -60,10 +55,10 @@ def validate_routing_rule(data: dict) -> Tuple[bool, str]:
     if not isinstance(channel_ids, list) or not all(isinstance(i, int) and not isinstance(i, bool)
                                                     for i in channel_ids):
         return False, "Rule channels: a list of channel ids, as numbers"
-    
+
     if not recipients.strip() and not channel_ids:
         return False, "The rule needs at least one recipient or channel"
-    
+
     logic = data.get('condition_logic', 'AND')
     if logic not in ('AND', 'OR'):
         return False, "Logic must be 'AND' or 'OR'"
@@ -71,14 +66,14 @@ def validate_routing_rule(data: dict) -> Tuple[bool, str]:
     for flag in ('stop_on_match', 'is_active'):
         if flag in data and not isinstance(data[flag], bool):
             return False, f"{flag}: true or false"
-    
+
     try:
         priority = int(data.get('priority', 0))
         if priority < 0 or priority > 1000:
             return False, "Priority must be between 0 and 1000"
     except (TypeError, ValueError):
         return False, "Priority must be a number"
-    
+
     conditions = data.get('conditions', [])
     if not isinstance(conditions, list) or not all(isinstance(cond, dict) for cond in conditions):
         return False, "Conditions must be a list of objects"

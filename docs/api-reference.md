@@ -2,6 +2,8 @@
 
 All endpoints return JSON and need a login: the browser session, or for scripts the token set in `ERRORENGINE_API_TOKEN` (see [Configuration](configuration.md#sign-in)). Only `/api/health` is open, for external monitors. A failure is JSON too, with its HTTP status: `{"error": "not_found", "message": "..."}`.
 
+Every date is in UTC, in the form `2026-11-13T17:00:00Z`.
+
 With the token, scripts can read and send the POST and DELETE requests in the table below, which run and test what is saved, resolve errors, set their state and pause the notifications. The other requests that change something are made by the pages, to change the configuration, try SQL or a server typed in a form, send test emails or clean up: they need the browser session, and the token gets 403.
 
 With the browser session, the requests that change something also need the CSRF token of the page, in the `X-CSRF-Token` header: the pages of ErrorEngine send it. With the API token it is not needed.

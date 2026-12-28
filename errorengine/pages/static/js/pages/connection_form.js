@@ -28,19 +28,11 @@ actions['connection-test-form'] = async (button) => {
     const url = saved && !data.password ? `/api/connections/${saved}/test` : '/api/connections/test';
     try {
         const result = await api.post(url, data);
-        showTestResult(container, result);
+        container.innerHTML = notice(result.status === 'ok' ? 'success' : 'danger', result.message, '', 'mb-md');
     } catch (error) {
-        container.innerHTML = `<div class="alert alert-danger"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">${escapeHtml(error.message)}</div></div>`;
+        container.innerHTML = notice('danger', error.message, '', 'mb-md');
     }
 };
 actions['connection-type'] = showFieldsOfType;
-
-function showTestResult(container, result) {
-    if (result.status === 'ok') {
-        container.innerHTML = `<div class="alert alert-success mb-md"><i class="alert-icon bi bi-check-circle-fill"></i><div class="alert-content">${escapeHtml(result.message)}</div></div>`;
-    } else {
-        container.innerHTML = `<div class="alert alert-danger mb-md"><i class="alert-icon bi bi-x-circle-fill"></i><div class="alert-content">${escapeHtml(result.message)}</div></div>`;
-    }
-}
 
 document.addEventListener('DOMContentLoaded', showFieldsOfType);

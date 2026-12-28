@@ -8,18 +8,16 @@
     <meta name="theme-color" content="#0d9488">
     <!-- Read by app.js: the requests of the page that change something carry it (CSRF) -->
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    
+
     <title>{% block title %}ErrorEngine{% endblock %}</title>
-    
+
     <!-- Fonts and icons -->
     <link href="{{ url_for('static', filename='vendor/fonts/fonts.css') }}" rel="stylesheet">
     <link href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}" rel="stylesheet">
-    
+
     <!-- App CSS -->
     <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
     <link href="{{ url_for('main.channel_types_css') }}" rel="stylesheet">
-    
-    {% block extra_css %}{% endblock %}
 </head>
 <body data-errors-signature="{{ errors_signature|default('') }}"{% if live_reload|default(false) %} data-live-reload="true"{% endif %}>
     <div class="app-container">
@@ -36,12 +34,12 @@
                     </div>
                 </a>
             </div>
-            
+
             <div class="sidebar-nav">
                 <div class="nav-section">
                     <div class="nav-section-title">Monitoring</div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.dashboard' }}" 
+                        <a class="nav-link {{ 'active' if request.endpoint == 'main.dashboard' }}"
                            href="{{ url_for('main.dashboard') }}"
                            aria-current="{{ 'page' if request.endpoint == 'main.dashboard' else 'false' }}">
                             <i class="bi bi-speedometer2"></i>
@@ -49,7 +47,7 @@
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'queries' in request.endpoint|default('') }}" 
+                        <a class="nav-link {{ 'active' if 'queries' in request.endpoint|default('') }}"
                            href="{{ url_for('main.queries_list') }}"
                            aria-current="{{ 'page' if 'queries' in request.endpoint|default('') else 'false' }}">
                             <i class="bi bi-search"></i>
@@ -57,7 +55,7 @@
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.stats_page' }}" 
+                        <a class="nav-link {{ 'active' if request.endpoint == 'main.stats_page' }}"
                            href="{{ url_for('main.stats_page') }}"
                            aria-current="{{ 'page' if request.endpoint == 'main.stats_page' else 'false' }}">
                             <i class="bi bi-graph-up"></i>
@@ -65,7 +63,7 @@
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.errors_list' }}" 
+                        <a class="nav-link {{ 'active' if request.endpoint == 'main.errors_list' }}"
                            href="{{ url_for('main.errors_list') }}"
                            aria-current="{{ 'page' if request.endpoint == 'main.errors_list' else 'false' }}">
                             <i class="bi bi-exclamation-triangle"></i>
@@ -75,7 +73,7 @@
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.logs_list' }}" 
+                        <a class="nav-link {{ 'active' if request.endpoint == 'main.logs_list' }}"
                            href="{{ url_for('main.logs_list') }}"
                            aria-current="{{ 'page' if request.endpoint == 'main.logs_list' else 'false' }}">
                             <i class="bi bi-journal-text"></i>
@@ -83,11 +81,11 @@
                         </a>
                     </div>
                 </div>
-                
+
                 <div class="nav-section">
                     <div class="nav-section-title">Configuration</div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'connection' in request.endpoint|default('') }}" 
+                        <a class="nav-link {{ 'active' if 'connection' in request.endpoint|default('') }}"
                         href="{{ url_for('main.connections_list') }}"
                         aria-current="{{ 'page' if 'connection' in request.endpoint|default('') else 'false' }}">
                             <i class="bi bi-database-gear"></i>
@@ -95,7 +93,7 @@
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'channel' in request.endpoint|default('') }}" 
+                        <a class="nav-link {{ 'active' if 'channel' in request.endpoint|default('') }}"
                         href="{{ url_for('main.channels_list') }}"
                         aria-current="{{ 'page' if 'channel' in request.endpoint|default('') else 'false' }}">
                             <i class="bi bi-broadcast"></i>
@@ -103,7 +101,7 @@
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.settings' }}" 
+                        <a class="nav-link {{ 'active' if request.endpoint == 'main.settings' }}"
                            href="{{ url_for('main.settings') }}"
                            aria-current="{{ 'page' if request.endpoint == 'main.settings' else 'false' }}">
                             <i class="bi bi-gear"></i>
@@ -111,9 +109,9 @@
                         </a>
                     </div>
                 </div>
-                
+
             </div>
-            
+
             <div class="sidebar-footer">
                 {% if current_user %}
                 <form method="POST" action="{{ url_for('auth.logout') }}" class="sidebar-user">
@@ -129,10 +127,10 @@
                 <span id="currentTime"></span>
             </div>
         </nav>
-        
+
         <!-- Sidebar backdrop (mobile) -->
         <div class="sidebar-backdrop" aria-hidden="true"></div>
-        
+
         <!-- Main Content -->
         <main class="main-content" role="main">
             <!-- Flash Messages -->
@@ -160,22 +158,22 @@
                 </button>
             </div>
             {% endif %}
-            
+
             {% block content %}{% endblock %}
         </main>
     </div>
-    
+
     <!-- Mobile sidebar toggle -->
     <button class="sidebar-toggle" aria-label="Open menu" aria-expanded="false">
         <i class="bi bi-list"></i>
     </button>
-    
+
     <!-- Toast Container -->
     <div class="toast-container" role="alert" aria-live="polite" aria-atomic="true"></div>
-    
+
     <!-- App JS -->
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
-    
+
     {% block extra_js %}{% endblock %}
 </body>
 </html>

@@ -7,9 +7,9 @@ import socket
 
 import pytest
 
+from errorengine.models import db, MonitoredQuery
 from errorengine.notifications.channels import CHANNEL_TYPES
 from errorengine.notifications.channels.base import Message
-from errorengine.models import db, MonitoredQuery
 from errorengine.utils import forbidden_destination
 from tests import edges
 

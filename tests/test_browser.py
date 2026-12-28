@@ -16,7 +16,7 @@ from werkzeug.security import generate_password_hash
 
 from errorengine.app import CONTENT_SECURITY_POLICY
 from errorengine.models import (db, DatabaseConnection, EmailLog, ErrorRecord, MonitoredQuery, NotificationChannel,
-                    NotificationPause, QueryLog, RoutingCondition, RoutingRule)
+                                NotificationPause, QueryLog, RoutingCondition, RoutingRule)
 from errorengine.utils import get_utc_now
 
 REQUIRED = os.environ.get('TEST_BROWSER') == 'required'
@@ -320,6 +320,22 @@ def test_the_statistics(server, browser):
     page.close()
     page = Page(browser, base, '/queries/1')
     page.page.wait_for_selector('#queryStatsContainer :text("Errors (last 30 days)")')
+    page.page.click('#queryStatsContainer a')
+    page.page.wait_for_url('**/stats?query_id=1')
+    page.close()
+
+
+def test_the_menu_of_a_narrow_window(server, browser):
+    app, base = server
+    page = Page(browser, base, '/')
+    page.page.set_viewport_size({'width': 390, 'height': 800})
+    menu = page.page.locator('.sidebar-toggle')
+    assert menu.get_attribute('aria-expanded') == 'false'
+    menu.click()
+    assert page.page.locator('.sidebar.open').count() == 1 and menu.get_attribute('aria-expanded') == 'true'
+    page.page.mouse.click(380, 400)   # beside the menu
+    page.page.wait_for_selector('.sidebar:not(.open)', state='attached')
+    assert menu.get_attribute('aria-expanded') == 'false'
     page.close()
 
 
@@ -331,6 +347,8 @@ def test_settings(server, browser):
     page.page.wait_for_selector('.toast')
     page.page.click('button:has-text("cleanup")')
     page.toast('Cleanup done')
+    # The messages come in the area the page has from the start, the one that screen readers follow
+    assert page.page.locator('.toast-container').count() == 1
     page.close()
 
 
@@ -343,6 +361,11 @@ def test_the_lists_of_connections_and_channels(server, browser):
     page = Page(browser, base, '/channels')
     page.page.click('button[title="Test channel"] >> nth=0')
     page.toast('Error')
+    # A long error stays inside its message, with the button that closes it
+    assert page.page.evaluate("""() => {
+        const right = selector => document.querySelector(selector).getBoundingClientRect().right;
+        return right('.toast-danger .toast-close') < right('.toast-danger');
+    }""")
     page.close()
 
 
@@ -409,20 +432,58 @@ def test_the_query_form(server, browser):
     page.close()
 
 
+def test_what_is_wrong_with_a_field_shows_below_it(server, browser):
+    app, base = server
+    page = Page(browser, base, '/queries/new')
+    page.page.fill('#check_interval_value', '0')
+    page.page.press('#check_interval_value', 'Tab')
+    # The unit, in the same group and with nothing wrong, leaves the message of the number
+    page.page.press('#check_interval_unit', 'Tab')
+    assert page.page.inner_text('#check_interval_value-error') == 'Minimum value: 1'
+    page.page.fill('#check_interval_value', '15')
+    page.page.wait_for_selector('#check_interval_value-error', state='detached')
+    page.page.fill('#name', 'ab')
+    page.page.fill('#email_recipients', 'ops@example.com, ops')
+    page.page.click('#queryForm button[type="submit"]')
+    page.toast('Please fix the errors')
+    assert page.page.inner_text('#name-error') == 'Minimum 3 characters'
+    assert page.page.inner_text('#email_recipients-error') == 'Invalid email: ops'
+    # Read with the field, after its help
+    assert page.page.get_attribute('#name', 'aria-describedby') == 'nameHelp name-error'
+    page.page.fill('#name', 'Orders')
+    page.page.wait_for_selector('#name-error', state='detached')
+    assert page.page.get_attribute('#name', 'aria-describedby') == 'nameHelp'
+    monday = page.page.locator('.day-picker-btn').first
+    monday.click()
+    assert monday.get_attribute('aria-pressed') == 'false' and page.page.input_value('#schedule_days') == '2,3,4,5,6,7'
+    page.close()
+
+
 def test_the_routing_rules_of_a_query(server, browser):
     app, base = server
     page = Page(browser, base, '/queries/1/edit')
     page.page.wait_for_selector('#routingRulesContainer .routing-rule')
+    page.page.evaluate("""() => {
+        const check = routingManager.checkChannels;
+        window.checks = 0;
+        routingManager.checkChannels = function() { window.checks++; check.call(this); };
+    }""")
     page.page.click('button[aria-label="Edit rule"]')
     page.page.wait_for_selector('#ruleModal.show')
     assert page.page.input_value('#ruleName') == 'Warehouse'
     page.page.click('#ruleModal button:has-text("Add")')
     assert page.page.locator('#conditionsContainer .condition-row').count() == 2
+    # The fields the conditions suggest, once for all of them
+    assert page.page.locator('datalist').count() == 1 and page.page.locator('#fieldsList option').count() > 0
     page.page.click('#conditionsContainer .condition-row >> nth=1 >> button[aria-label="Remove condition"]')
     assert page.page.locator('#conditionsContainer .condition-row').count() == 1
     page.page.fill('#ruleName', 'Warehouse north')
     page.page.click('#ruleModal button:has-text("Save rule")')
     page.page.wait_for_selector('#routingRulesContainer :text("Warehouse north")')
+    # The rules were read again: a change of the form is still looked at once
+    page.page.evaluate('window.checks = 0')
+    page.page.select_option('#routing_no_match_action', 'skip')
+    assert page.page.evaluate('window.checks') == 1
     page.page.click('button:has-text("Add rule")')
     page.page.wait_for_selector('#ruleModal.show')
     page.page.click('#ruleModal button:has-text("Cancel")')
@@ -440,3 +501,34 @@ def test_the_routing_rules_of_a_query(server, browser):
     page.page.wait_for_selector('#noDaysModal.show')
     page.page.click('#noDaysModal [aria-label="Close"]')
     page.close()
+
+
+def test_a_long_name_does_not_widen_the_page(server, browser):
+    """On a phone, with ninety characters and no blank in each name, in an address and in the error of a source."""
+    app, base = server
+    name = 'BLOCKED_ORDERS_' * 6
+    with app.app_context():
+        channel = NotificationChannel(name=name, channel_type='slack', is_active=True)
+        channel.set_config({'webhook_url': 'http://127.0.0.1:9/slack'})
+        query = MonitoredQuery(name=name, description=name, tags=name, source_type='http', key_fields=name,
+                               is_active=True, consecutive_failures=3, last_failure_message=name, routing_enabled=True)
+        query.set_source_config({'url': f'http://127.0.0.1:9/{name}', 'method': 'GET'})
+        query.notification_channels.append(channel)
+        db.session.add(query)
+        db.session.flush()
+        db.session.add_all([
+            RoutingRule(query_id=query.id, name=name, recipients=f'{name}@example.com', is_active=True),
+            ErrorRecord(query_id=query.id, error_hash='long', error_data=json.dumps({name: name}))])
+        db.session.commit()
+        paths = ['/', '/queries', f'/queries/{query.id}', f'/queries/{query.id}/edit', '/errors', '/logs', '/stats',
+                 '/settings', '/channels']
+    page = Page(browser, base, '/')
+    page.page.set_viewport_size({'width': 390, 'height': 800})
+    wide = []
+    for path in paths:
+        page.page.goto(base + path)
+        page.page.wait_for_load_state('networkidle')
+        if page.page.evaluate('document.documentElement.scrollWidth') > 390:
+            wide.append(path)
+    page.close()
+    assert wide == []

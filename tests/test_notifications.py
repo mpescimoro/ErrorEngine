@@ -4,18 +4,26 @@ error, channels sent only once and their messages, queries with channels only.
 """
 import json
 import re
-import pytest
+from dataclasses import asdict
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
+
+import pytest
+
+from errorengine.models import db, RoutingRule, ErrorRecord, NotificationChannel
 from errorengine.notifications.channels import CHANNEL_TYPES
 from errorengine.notifications.channels.base import Message, Sent
-from errorengine.models import db, RoutingRule, ErrorRecord, NotificationChannel
 from errorengine.utils import get_utc_now
-from tests.helpers import make_query, read
 from tests import edges
+from tests.helpers import make_query, read
 
-CHANNELS_OK = {'total': 1, 'success': 1, 'failed': 0, 'results': []}
+
+def every_channel_takes_them(query, errors, channel_ids=None, reminder=False, error_ids=None):
+    """The answer of send_to_all_channels when every channel of the query takes the errors."""
+    results = [{**asdict(Sent(True, 'OK')), 'channel_name': channel.name, 'channel_id': channel.id}
+               for channel in query.notification_channels if channel_ids is None or channel.id in channel_ids]
+    return {'total': len(results), 'success': len(results), 'results': results}
 
 
 def emails_sent(mock_send):
@@ -74,7 +82,7 @@ def send_email():
 
 @pytest.fixture
 def send_channels():
-    with edges.channels_send(return_value=CHANNELS_OK) as mock_send:
+    with edges.channels_send(side_effect=every_channel_takes_them) as mock_send:
         yield mock_send
 
 
@@ -238,7 +246,7 @@ class TestChannels:
         query = make_query(channels=[channel], email_recipients='')
         mock_execute.return_value = read(['ID', 'TEAM'], [ERRORS[0]])
 
-        with edges.channels_send(return_value={'total': 1, 'success': 0, 'failed': 1, 'results': []}):
+        with edges.channel_send(return_value=Sent(False, 'HTTP 503')):
             monitor_service.check_query(query, force=True)
 
         assert ErrorRecord.query.filter_by(query_id=query.id).one().email_sent is False
@@ -641,7 +649,7 @@ class TestMessageLimits:
         with edges.http_request() as request:
             request.side_effect = lambda method, url, **kwargs: MagicMock(status_code=500 if 'down' in url else 200)
             result = notification_service.send_to_all_channels(query, ERRORS[:1])
-        assert (result['total'], result['success'], result['failed']) == (3, 2, 1)
+        assert (result['total'], result['success']) == (3, 2)
         assert [(r['channel_name'], r['success']) for r in result['results']] == [
             ('good', True), ('also-good', True), ('down', False)]
 

@@ -1,4 +1,4 @@
-"""Driver SQL Server."""
+"""SQL Server driver."""
 import re
 
 from .base import DatabaseDriver

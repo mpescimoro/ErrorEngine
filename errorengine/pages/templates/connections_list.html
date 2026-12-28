@@ -73,25 +73,25 @@
                     </td>
                     <td class="text-right">
                         <div class="actions justify-end">
-                            <button type="button" 
+                            <button type="button"
                                     class="btn btn-ghost btn-sm btn-icon"
                                     data-action="connection-test" data-connection-id="{{ conn.id }}"
                                     title="Test connection">
                                 <i class="bi bi-plug"></i>
                             </button>
-                            <a href="{{ url_for('main.connection_edit', conn_id=conn.id) }}" 
+                            <a href="{{ url_for('main.connection_edit', conn_id=conn.id) }}"
                                class="btn btn-ghost btn-sm btn-icon"
                                title="Edit">
                                 <i class="bi bi-pencil"></i>
                             </a>
-                            <form method="POST" action="{{ url_for('main.connection_delete', conn_id=conn.id) }}" 
+                            <form method="POST" action="{{ url_for('main.connection_delete', conn_id=conn.id) }}"
                                   class="inline"
                                   data-confirm="Delete connection {{ conn.name }}?">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <button type="submit" 
+                                <button type="submit"
                                         class="btn btn-ghost btn-sm btn-icon text-danger"
                                         title="Delete"
-                                        {% if conn.queries.count() > 0 %}disabled{% endif %}>
+                                        {% if query_count > 0 %}disabled{% endif %}>
                                     <i class="bi bi-trash"></i>
                                 </button>
                             </form>

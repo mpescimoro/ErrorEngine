@@ -7,8 +7,8 @@ import pytest
 import requests
 
 from errorengine.models import db, ErrorRecord
-from tests.helpers import make_query
 from tests import edges
+from tests.helpers import make_query
 
 
 def http_response(body, status=200):
@@ -124,16 +124,3 @@ def test_bearer_token_from_the_form_is_sent(app):
         HttpSource().execute(config)
     assert req.call_args.kwargs['headers'] == {'Accept': 'application/json', 'Authorization': 'Bearer T-1'}
     assert config['headers'] == {'Accept': 'application/json'}
-
-
-def test_the_timeout_without_flask_and_with_it(app):
-    # The tests use the sources without the app: there the timeout is the default of config.py
-    import threading
-    from errorengine.sources.data_sources import _default_http_timeout
-    app.config['HTTP_TIMEOUT_SECONDS'] = 12
-    assert _default_http_timeout() == 12
-    outside = []
-    thread = threading.Thread(target=lambda: outside.append(_default_http_timeout()))
-    thread.start()
-    thread.join()
-    assert outside == [30]

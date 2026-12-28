@@ -3,9 +3,8 @@ import json
 
 import requests
 
-from errorengine.sources.data_sources import REDIRECTS
 from errorengine.form_secrets import headers_from_form, saved_server, server_of
-from errorengine.utils import forbidden_destination, get_utc_now, redact_secrets, utc_iso
+from errorengine.utils import REDIRECTS, forbidden_destination, get_utc_now, redact_secrets, utc_iso
 from .base import ChannelType, Field, Guide, Sent
 
 

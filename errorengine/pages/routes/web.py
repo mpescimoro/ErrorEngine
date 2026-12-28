@@ -1,22 +1,25 @@
 """
 Web routes — HTML pages and form handling.
 """
-import logging
-from flask import Blueprint, Response, render_template, request, redirect, url_for, flash
-from datetime import time
-from sqlalchemy import inspect
-from errorengine.notifications.channels import CHANNEL_TYPES
-from errorengine.sources.db_drivers import DRIVERS, DRIVER_LABELS, write_keyword
-from errorengine.form_secrets import ENCRYPTED_TYPED, encrypted_text, headers_from_form, masked_headers, server_of
-from errorengine.models import (db, MonitoredQuery, ErrorRecord, QueryLog, EmailLog,
-                    DatabaseConnection, NotificationChannel, RoutingRule, SOURCE_CLEAR)
-from errorengine.notifications.routing_service import get_operators_list
-from errorengine.utils import local_day_start_utc, server_log_info
-from errorengine.notifications.notification_pause import paused_until
-from errorengine.notifications.email_service import email_service, subject_warning
-from errorengine.pages.validators import validate_email_list
-
 import json
+import logging
+from datetime import time
+
+from flask import Blueprint, Response, render_template, request, redirect, url_for, flash
+from sqlalchemy import inspect
+
+from errorengine.form_secrets import (ENCRYPTED_TYPED, database_server, encrypted_text, headers_from_form,
+                                      masked_headers, server_of)
+from errorengine.models import (db, MonitoredQuery, ErrorRecord, QueryLog, EmailLog, DatabaseConnection,
+                                NotificationChannel, RoutingRule, DEFAULT_SUBJECT, SOURCE_CLEAR)
+from errorengine.notifications.channels import CHANNEL_TYPES
+from errorengine.notifications.email_service import email_service, subject_warning
+from errorengine.notifications.notification_pause import paused_until
+from errorengine.notifications.routing_service import get_operators_list
+from errorengine.pages.validators import validate_email_list
+from errorengine.sources.db_drivers import DRIVERS, DRIVER_LABELS, write_keyword
+from errorengine.utils import comma_list, counted, local_day_start_utc, server_log_info
+from errorengine.version import __version__
 
 logger = logging.getLogger(__name__)
 main_bp = Blueprint('main', __name__)
@@ -31,11 +34,19 @@ def inject_global_data():
         'error_count': summary['active'],
         'errors_signature': summary['signature'],
         'pause_until': paused_until(),
-        'driver_labels': DRIVER_LABELS,
     }
 
 
 # --- Helpers ---
+
+def form_again(problems: list, render, item):
+    """The form as sent, with what is wrong with it: nothing is saved, and nothing typed is lost."""
+    for problem in problems:
+        flash(problem, 'danger')
+    page = render(item, request.form)
+    db.session.rollback()
+    return page
+
 
 def parse_time(time_str):
     if not time_str:
@@ -169,8 +180,7 @@ def query_problems(query, write_confirmed: bool) -> list:
     if (query.check_interval_minutes or 0) < 1 or 1440 % query.check_interval_minutes:
         problems.append('Interval: one that divides the day, as 5, 10, 15, 20, 30 or 45 minutes, '
                         'or 1, 2, 3, 4, 6, 8, 12 or 24 hours')
-    days = [day.strip() for day in (query.schedule_days or '').split(',') if day.strip()]
-    if not all(day in ('1', '2', '3', '4', '5', '6', '7') for day in days):
+    if not all(day in ('1', '2', '3', '4', '5', '6', '7') for day in comma_list(query.schedule_days)):
         problems.append('Days: numbers from 1 (Monday) to 7 (Sunday)')
     first, start, end = query.schedule_reference_time, query.schedule_start_time, query.schedule_end_time
     # After the end of a window that does not cross midnight, no day would ever reach its first check
@@ -275,6 +285,7 @@ def render_query_form(query, form=None):
                            # The confirmation, where the connection allows the statement: asked at every save
                            write_keyword=keyword if connection is not None and connection.allow_writes else None,
                            operators=get_operators_list(), connections=connections, channels=channels,
+                           default_subject=DEFAULT_SUBJECT,
                            email_on=email_service.is_enabled())
 
 
@@ -318,12 +329,12 @@ def active_error_counts(state=None) -> dict:
     )
 
 
-def one_page(query, per_page: int = PER_PAGE):
+def one_page(query):
     """The page of the list asked for with ?page=, kept between the first and the last that exist."""
     asked = max(request.args.get('page', 1, type=int), 1)
-    page = query.paginate(page=asked, per_page=per_page, error_out=False)
+    page = query.paginate(page=asked, per_page=PER_PAGE, error_out=False)
     if page.pages and asked > page.pages:
-        page = query.paginate(page=page.pages, per_page=per_page, error_out=False)
+        page = query.paginate(page=page.pages, per_page=PER_PAGE, error_out=False)
     return page
 
 
@@ -333,6 +344,19 @@ def page_url(number: int) -> str:
     args = request.args.to_dict()
     args['page'] = number
     return url_for(request.endpoint, **args)
+
+
+@main_bp.app_template_global()
+def query_state(query) -> tuple:
+    """Whether a query runs, as its badge says it: the state, which gives the color, the word, and why if known."""
+    if not query.is_active:
+        return 'inactive', 'Inactive', ''
+    if query.connection_disabled():
+        return 'inactive', 'Connection disabled', (f'The database connection {query.db_connection.name} is disabled: '
+                                                   'the query does not run')
+    if query.consecutive_failures:
+        return 'danger', 'Failing', query.last_failure_message or ''
+    return ('active', 'Active', '') if query.is_in_schedule() else ('warning', 'Outside schedule', '')
 
 
 def problems_first(queries, error_counts: dict) -> list:
@@ -377,7 +401,7 @@ def dashboard():
         'total_queries': len(queries),
         'active_queries': sum(1 for q in queries if q.is_active),
         'total_active_errors': sum(error_counts.values()),
-        'undelivered_errors': ErrorRecord.query.filter(ErrorRecord.resolved_at.is_(None), ErrorRecord.listed(),
+        'undelivered_errors': ErrorRecord.query.filter(ErrorRecord.active(),
                                                        ErrorRecord.undeliverable.isnot(None)).count(),
         'emails_sent_today': emails_today.get('sent', 0),
         'emails_failed_today': emails_today.get('failed', 0),
@@ -414,17 +438,12 @@ def queries_list():
 def query_create():
     if request.method == 'GET':
         return render_query_form(None)
-    query = MonitoredQuery(check_interval_minutes=15, reminder_interval_minutes=60, reminder_max_count=5,
-                           email_subject='[ErrorEngine] New errors: {query_name}')
+    query = MonitoredQuery(email_subject=DEFAULT_SUBJECT)
     # Not in the session yet: the channels ticked would try to save it along with them
     with db.session.no_autoflush:
         problems = query_from_form(query, request.form)
         if problems:
-            for problem in problems:
-                flash(problem, 'danger')
-            page = render_query_form(query, request.form)
-            db.session.rollback()
-            return page
+            return form_again(problems, render_query_form, query)
     try:
         db.session.add(query)
         db.session.commit()
@@ -442,10 +461,9 @@ def query_detail(query_id):
 
     # Active errors: the real count, the 10 most recent on the page (the rest on the Errors page);
     # the ignored ones only counted, with a link to their view
-    errors_of_query = ErrorRecord.query.filter_by(query_id=query_id, resolved_at=None)
-    active = errors_of_query.filter(ErrorRecord.listed())
+    active = ErrorRecord.query.filter(ErrorRecord.query_id == query_id, ErrorRecord.active())
     active_error_count = active.count()
-    ignored_count = errors_of_query.filter(ErrorRecord.state == 'ignored').count()
+    ignored_count = ErrorRecord.query.filter_by(query_id=query_id, resolved_at=None, state='ignored').count()
     active_errors = active.order_by(ErrorRecord.first_seen_at.desc()).limit(10).all()
     undelivered_count = active.filter(ErrorRecord.undeliverable.isnot(None)).count()
 
@@ -461,8 +479,7 @@ def query_detail(query_id):
         ignored_count=ignored_count,
         undelivered_count=undelivered_count,
         channel_names=channel_names(),
-        recent_logs=recent_logs,
-        operators=get_operators_list()
+        recent_logs=recent_logs
     )
 
 
@@ -477,11 +494,7 @@ def query_edit(query_id):
     with db.session.no_autoflush:
         problems = query_from_form(query, request.form)
         if problems:
-            for problem in problems:
-                flash(problem, 'danger')
-            page = render_query_form(query, request.form)
-            db.session.rollback()
-            return page
+            return form_again(problems, render_query_form, query)
     try:
         merged = 0
         if [field.upper() for field in query.get_key_fields_list()] != key_fields:
@@ -502,7 +515,7 @@ def query_edit(query_id):
 def query_delete(query_id):
     query = db.get_or_404(MonitoredQuery, query_id)
     name = query.name
-    
+
     try:
         # The email log stays, without the link to the deleted query (a database that
         # enforces foreign keys would otherwise refuse the deletion)
@@ -512,7 +525,7 @@ def query_delete(query_id):
         flash(f'Query "{name}" deleted.', 'success')
     except Exception as e:
         report_failure('deleting', e)
-    
+
     return redirect(url_for('main.queries_list'))
 
 
@@ -525,7 +538,7 @@ def errors_list():
         state = ''
     # Nothing is sent for the ignored ones: their view has no filter on the notifications
     delivery = request.args.get('delivery', '') if state != 'ignored' else ''
-    
+
     errors_query = ErrorRecord.query.filter_by(resolved_at=None)
     errors_query = errors_query.filter_by(state=state) if state else errors_query.filter(ErrorRecord.listed())
     if query_id:
@@ -537,7 +550,7 @@ def errors_list():
     delivery_counts = {'pending': errors_query.filter(pending).count(), 'failed': errors_query.filter(failed).count()}
     if delivery in ('pending', 'failed'):
         errors_query = errors_query.filter(pending if delivery == 'pending' else failed)
-    
+
     page = one_page(errors_query.order_by(ErrorRecord.first_seen_at.desc(), ErrorRecord.id.desc()))
 
     # Errors per query in this view, {query_id: number of errors}, and how many in each view, of the query chosen
@@ -568,14 +581,14 @@ def errors_list():
 @main_bp.route('/logs')
 def logs_list():
     query_id = request.args.get('query_id', type=int)
-    
+
     logs_query = QueryLog.query
     if query_id:
         logs_query = logs_query.filter_by(query_id=query_id)
-    
+
     page = one_page(logs_query.order_by(QueryLog.executed_at.desc(), QueryLog.id.desc()))
     queries = MonitoredQuery.query.order_by(MonitoredQuery.name).all()
-    
+
     return render_template('logs_list.html', logs=page.items, pagination=page, queries=queries,
                           selected_query_id=query_id)
 
@@ -590,9 +603,8 @@ def stats_page():
 
 @main_bp.route('/settings')
 def settings():
-    """Settings page and connection tests."""
+    """Settings page."""
     from errorengine.scheduler import get_scheduler_status
-    from errorengine.version import __version__
     failing_queries = [q for q in MonitoredQuery.query.filter(MonitoredQuery.consecutive_failures > 0)
                        .order_by(MonitoredQuery.name) if q.is_failing()]
 
@@ -616,20 +628,13 @@ def settings():
 @main_bp.route('/connections')
 def connections_list():
     connections = DatabaseConnection.query.order_by(DatabaseConnection.name).all()
-    return render_template('connections_list.html', 
-                           connections=connections,
-                           driver_labels=DRIVER_LABELS)
-
-
-def database_server(conn) -> tuple:
-    """Host and port of a connection: its saved password goes only there."""
-    return (conn.host or '').strip().lower(), conn.port
+    return render_template('connections_list.html', connections=connections)
 
 
 def connection_from_form(conn, form) -> list:
     """The fields of the connection form on the connection, as typed; returns what is wrong with them."""
     problems = []
-    saved_server = database_server(conn)
+    saved_server = database_server(conn.host, conn.port)
     conn.name = form.get('name', '').strip()
     if not conn.name:
         problems.append('Name: required')
@@ -651,7 +656,7 @@ def connection_from_form(conn, form) -> list:
         problems.append(f'Password: {ENCRYPTED_TYPED}')
     elif form.get('password'):
         conn.password = form['password']
-    elif conn._password and database_server(conn) != saved_server:
+    elif conn._password and database_server(conn.host, conn.port) != saved_server:
         problems.append('Password: the server changed, type it again')
     conn.is_active = form.get('is_active') == 'on'
     conn.allow_writes = form.get('allow_writes') == 'on'
@@ -667,7 +672,7 @@ def render_connection_form(conn, form=None):
         saved = db.session.query(DatabaseConnection.host, DatabaseConnection.port,
                                  DatabaseConnection._password).filter_by(id=conn.id).one()
     keeps = (saved is not None and bool(saved[2])
-             and ((saved[0] or '').strip().lower(), saved[1]) == database_server(conn))
+             and database_server(saved[0], saved[1]) == database_server(conn.host, conn.port))
     return render_template('connection_form.html', connection=conn, editing=editing, drivers=DRIVERS,
                            password_hint=secret_hint(form is not None and bool(form.get('password')), keeps))
 
@@ -679,9 +684,7 @@ def connection_create():
     conn = DatabaseConnection()
     problems = connection_from_form(conn, request.form)
     if problems:
-        for problem in problems:
-            flash(problem, 'danger')
-        return render_connection_form(conn, request.form)
+        return form_again(problems, render_connection_form, conn)
     db.session.add(conn)
     db.session.commit()
     flash('Connection created!', 'success')
@@ -696,11 +699,7 @@ def connection_edit(conn_id):
     with db.session.no_autoflush:
         problems = connection_from_form(conn, request.form)
         if problems:
-            for problem in problems:
-                flash(problem, 'danger')
-            page = render_connection_form(conn, request.form)
-            db.session.rollback()
-            return page
+            return form_again(problems, render_connection_form, conn)
     db.session.commit()
     flash('Connection updated!', 'success')
     return redirect(url_for('main.connections_list'))
@@ -709,11 +708,12 @@ def connection_edit(conn_id):
 @main_bp.route('/connections/<int:conn_id>/delete', methods=['POST'])
 def connection_delete(conn_id):
     conn = db.get_or_404(DatabaseConnection, conn_id)
-    
-    if conn.queries.count() > 0:
-        flash(f'Cannot delete: the connection is used by {conn.queries.count()} queries.', 'danger')
+
+    used_by = conn.queries.count()
+    if used_by:
+        flash(f"Cannot delete: the connection is used by {counted(used_by, 'query', 'queries')}.", 'danger')
         return redirect(url_for('main.connections_list'))
-    
+
     db.session.delete(conn)
     db.session.commit()
     flash('Connection deleted.', 'success')
@@ -797,9 +797,7 @@ def channel_create():
     channel = NotificationChannel()
     problems = channel_from_form(channel, request.form)
     if problems:
-        for problem in problems:
-            flash(problem, 'danger')
-        return render_channel_form(channel, request.form)
+        return form_again(problems, render_channel_form, channel)
     db.session.add(channel)
     db.session.commit()
     flash('Channel created!', 'success')
@@ -814,11 +812,7 @@ def channel_edit(channel_id):
     with db.session.no_autoflush:
         problems = channel_from_form(channel, request.form)
         if problems:
-            for problem in problems:
-                flash(problem, 'danger')
-            page = render_channel_form(channel, request.form)
-            db.session.rollback()
-            return page
+            return form_again(problems, render_channel_form, channel)
     db.session.commit()
     flash('Channel updated!', 'success')
     return redirect(url_for('main.channels_list'))
@@ -828,9 +822,9 @@ def channel_edit(channel_id):
 def channel_delete(channel_id):
     channel = db.get_or_404(NotificationChannel, channel_id)
     if channel.queries:
-        flash(f'Cannot delete: the channel is used by {len(channel.queries)} queries.', 'danger')
+        flash(f"Cannot delete: the channel is used by {counted(len(channel.queries), 'query', 'queries')}.", 'danger')
         return redirect(url_for('main.channels_list'))
-    
+
     # A rule or a query naming it would name a later channel given the same number
     for rule in RoutingRule.query.filter(RoutingRule.channel_ids.contains(str(channel.id))):
         rule.channel_ids = ','.join(str(i) for i in rule.get_channel_ids() if i != channel.id)

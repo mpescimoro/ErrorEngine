@@ -1,12 +1,37 @@
 # Changelog
 
+## 2.6.7
+
+**Check before upgrading.** ErrorEngine now answers only the computer it runs on. If others reach it directly, as the browsers of the users, a reverse proxy on another machine or a monitor that reads `/api/health`, or it runs in a container, put `ERRORENGINE_HOST=0.0.0.0` in `.env` first ([Running in production](docs/configuration.md#running-in-production)). Nothing changes behind a proxy on the same machine that forwards to `127.0.0.1` or `localhost`. Scripts that read dates from the API find them all in one form, in UTC: `2026-11-13T17:00:00Z`.
+
+**Added**
+- The first start of a new installation writes `.env` by itself: the key that encrypts the saved passwords, the time zone of the computer and the password, which `start.bat` and `start.sh` ask for in the terminal. A `.env` with its key and its password stays as it is. Where the database is already there, a missing key still stops ErrorEngine: a new one could not read the passwords saved with the old one
+- The README says how ErrorEngine works and what it is made of, and **Your first monitor** ends with an error that comes and goes
+
+**Changed**
+- ErrorEngine listens on this computer only, `127.0.0.1`, unless `ERRORENGINE_HOST` says otherwise, and at the start the log gives the address to open and who reaches it: the start scripts named port 5000 whatever the settings
+- Every date of the API is in UTC, in the form of the webhooks, `2026-11-13T17:00:00Z`: some were in the form of the HTTP headers, others did not say their time zone, and the next check of `GET /api/scheduler/next` was in local time
+- `start.bat` and `start.sh` prepare Python and run `serve.py`, which does the rest. They work from any folder, and stop with the reason when Python is older than 3.11 or a dependency is not installed, where they went on
+- The log no longer has a `Task queue depth` warning at almost every page opened
+- For who contributes: `flask --app errorengine.app run --debug --no-reload` starts Flask's development server, and reads `.env`: `python -m errorengine.app` did not, and stopped for the encryption key it did not find
+- For who contributes: the code that nothing used any more is removed, `GET /api/stats` included, which no page and no document named; what was written in more than one place is written once, as the badges of a query and the fields of an error in the lists, the cleanup of each kind of record and the notices of the scripts. The CI also refuses tabs and blanks left at the end of a line
+
+**Fixed**
+- The query form said that changing the key fields closes the open errors and notifies them again: since 2.6.1 they stay open, and nothing is notified again
+- The query form named the folder that the email templates had before 2.6.6
+- In the query form, what is wrong with a field no longer goes away when another field of the same group is left, and screen readers read it with the field
+- **Test the rules** with **Active errors** also said where the ignored errors go, for which nothing is sent
+- A long name without blanks, or a long error, went past its box and the screen: on a phone, the state of a query and the button that closes a message were out of sight. Now it wraps
+- The ZIP that GitHub makes had `start.bat` with the line ends of Linux, which the Windows shell can misread
+- A query without a connection shows **No connection** in the lists, where it showed `N/D`; one thing is no longer written as many, as `1 queries` or `1 attempts`
+
 ## 2.6.6
 
 **Check before upgrading.** The code moved into `errorengine/`: in the root stay what starts ErrorEngine (`serve.py`, `start.bat`, `start.sh`), the requirements, the tests and the documents. Update with git, or unpack the full zip into a new folder and copy `.env`, `instance/` (the database), `logs/` and `lib/jt400.jar` into it. The zip of the changes, unpacked over the old folder, works too but cannot remove the old files: they stay in the root, unused. After an update with git, the folders `channels/`, `db_drivers/` and `routes/` can stay with only `__pycache__` in them: delete them. Your own email templates move from `templates/email/` to `errorengine/pages/templates/email/`. The Windows service and the scheduled tasks start `serve.py` as before; Flask's development server is now `python -m errorengine.app`.
 
 **Changed**
 - The code is in `errorengine/`, grouped by role: `sources/` (where the rows come from, with the database drivers), `notifications/` (email, channels, routing rules and the pause) and `pages/` (routes, validators, templates and static files). The files keep their names
-- The folders ErrorEngine uses are named once, in `errorengine/__init__.py`: the templates, the static files, the email templates, `lib/jt400.jar` and `instance/`, where the database stays also if the code were installed elsewhere
+- The folders ErrorEngine uses are named once, in `errorengine/__init__.py`: the templates, the static files, the email templates, `lib/jt400.jar` and `instance/`, the folder of the database
 - `CONTRIBUTING.md` is in `.github/`, with a line for each folder and module; `ROADMAP.md` is in `docs/`
 - In the log, the name of each module starts with `errorengine.`, as `errorengine.monitor_service`
 

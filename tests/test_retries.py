@@ -11,12 +11,12 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from unittest.mock import MagicMock, patch
 
-from errorengine.notifications.channels.base import ChannelType, Sent
 from errorengine.models import db, MonitoredQuery, ErrorRecord, EmailLog, NotificationChannel
+from errorengine.notifications.channels.base import ChannelType, Sent
 from errorengine.utils import get_utc_now
 from tests import helpers
-from tests.helpers import make_channel
 from tests import edges
+from tests.helpers import make_channel
 
 
 make_query = partial(helpers.make_query, name='Critical')
@@ -295,9 +295,9 @@ def deliver(query, email=None):
     from errorengine.monitor_service import monitor_service
     with edges.source() as source, \
          edges.emails(**({'side_effect': email} if callable(email) else {'return_value': email or OK})) as send:
-        result = monitor_service.deliver_pending(query)
+        monitor_service.deliver_pending(query)
     assert not source.called
-    return result, send
+    return send
 
 
 class TestRetriesBetweenChecks:
@@ -312,8 +312,8 @@ class TestRetriesBetweenChecks:
         assert query.should_run_now()[0] is False
         assert scheduler.queries_with_due_retries() == [query.id]
 
-        result, send = deliver(query)
-        assert result['status'] == 'success' and result['emails_sent'] == 1
+        send = deliver(query)
+        assert send.call_count == 1
         assert [e['ID'] for e in send.call_args.kwargs['errors']] == [1, 2]
         assert send.call_args.kwargs['columns'] == ['ID', 'TEAM']
         assert all(not e.notify_pending and e.email_sent for e in records(query).values())
@@ -377,13 +377,11 @@ class TestRetriesBetweenChecks:
         wait_for_retry(query)
         query.locked_at = get_utc_now()
         db.session.commit()
-        result, send = deliver(query)
-        assert result['status'] == 'skipped' and send.call_count == 0
+        assert deliver(query).call_count == 0
         assert db.session.get(MonitoredQuery, query.id).locked_at is not None
         query.locked_at = None   # the check is over
         db.session.commit()
-        result, send = deliver(query)
-        assert send.call_count == 1
+        assert deliver(query).call_count == 1
         db.session.expire_all()
         assert db.session.get(MonitoredQuery, query.id).locked_at is None
 

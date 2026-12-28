@@ -5,6 +5,8 @@ moved module changes this file, not the tests (tests/test_edges.py keeps it so).
 """
 from unittest.mock import patch
 
+NOTIFICATIONS = 'errorengine.notifications.notification_service.notification_service'
+
 
 # --- Outside ErrorEngine ---
 
@@ -97,17 +99,17 @@ def csv_attachment_limit(*args, **kwargs):
 
 def channel_send(*args, **kwargs):
     """What one channel is sent: a stand-in answers as the send does, with a channels.base.Sent."""
-    return patch('errorengine.notifications.notification_service.notification_service.send_to_channel', *args, **kwargs)
+    return patch(f'{NOTIFICATIONS}.send_to_channel', *args, **kwargs)
 
 
 def channels_send(*args, **kwargs):
     """What the channels of a query are sent."""
-    return patch('errorengine.notifications.notification_service.notification_service.send_to_all_channels', *args, **kwargs)
+    return patch(f'{NOTIFICATIONS}.send_to_all_channels', *args, **kwargs)
 
 
 def channel_system_message(*args, **kwargs):
     """The messages about ErrorEngine itself sent to the channels."""
-    return patch('errorengine.notifications.notification_service.notification_service.send_system_message', *args, **kwargs)
+    return patch(f'{NOTIFICATIONS}.send_system_message', *args, **kwargs)
 
 
 def checks(*args, **kwargs):

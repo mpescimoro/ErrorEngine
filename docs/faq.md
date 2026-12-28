@@ -52,13 +52,17 @@ With **Pause notifications** on the Dashboard, for up to 3 days, or through the 
 
 ### ErrorEngine does not start
 
-Look at the console or at `logs/errorengine.log`: it stops right away and says why. Without `ERRORENGINE_ENCRYPTION_KEY` in `.env`, see [Saved passwords and tokens](configuration.md#saved-passwords-and-tokens). When the port is taken, ErrorEngine is often already running, as a service or a scheduled task; otherwise `ERRORENGINE_PORT` chooses another port.
+Look at the console or at `logs/errorengine.log`: it stops right away and says why. When `ERRORENGINE_ENCRYPTION_KEY` is no longer in `.env`, put it back from its copy, see [Saved passwords and tokens](configuration.md#saved-passwords-and-tokens). When the port is taken, ErrorEngine is often already running, as a service or a scheduled task; otherwise `ERRORENGINE_PORT` chooses another port.
+
+### Other computers cannot open it
+
+Only the computer ErrorEngine runs on reaches it, unless the settings say otherwise: see Network access in [Running in production](configuration.md#running-in-production).
 
 ### Nobody can sign in
 
 The sign-in page says what is wrong:
 
-- `ERRORENGINE_PASSWORD_HASH` is missing: until it is set, scripts with the API token are refused too. See [Configuration](configuration.md#sign-in) and restart ErrorEngine.
+- There is no password yet: start ErrorEngine with `start.bat` or `start.sh`, which ask for it, see [Sign-in](configuration.md#sign-in). Until then scripts with the API token are refused too.
 - After 5 wrong passwords in a row from the same address, that address waits a minute. Behind a reverse proxy without `ERRORENGINE_TRUSTED_PROXY`, the wait applies to everyone.
 - With `ERRORENGINE_HTTPS=true`, open ErrorEngine with `https://`.
 

@@ -20,10 +20,10 @@
     </h1>
 </div>
 
-<form method="POST" id="connectionForm">
+<form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="grid grid-main-side">
-        
+
         <!-- Main Column -->
         <div>
             <div class="card mb-lg">
@@ -36,16 +36,16 @@
                         <label for="name" class="form-label">
                             Connection name <span class="required">*</span>
                         </label>
-                        <input type="text" 
-                               class="form-control" 
-                               id="name" 
-                               name="name" 
+                        <input type="text"
+                               class="form-control"
+                               id="name"
+                               name="name"
                                value="{{ (connection.name or '') if connection else '' }}"
                                placeholder="e.g. Production database"
                                required>
                         <div class="form-text">A descriptive name for this connection</div>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="db_type" class="form-label">
                             Database type <span class="required">*</span>
@@ -53,7 +53,7 @@
                         <select class="form-control form-select" id="db_type" name="db_type" required data-change="connection-type">
                             {# What each driver declares: the fields it needs and their names #}
                             {% for key, driver in drivers.items() %}
-                            <option value="{{ key }}" 
+                            <option value="{{ key }}"
                                     {{ 'selected' if connection and connection.db_type == key }}
                                     data-port="{{ driver.default_port or '' }}"
                                     data-network="{{ driver.network | int }}"
@@ -66,71 +66,71 @@
                             {% endfor %}
                         </select>
                     </div>
-                    
+
                     <div id="networkFields">
                         <div class="grid grid-cols-2 gap-md">
                             <div class="form-group">
                                 <label for="host" class="form-label">Host</label>
-                                <input type="text" 
-                                       class="form-control" 
-                                       id="host" 
-                                       name="host" 
+                                <input type="text"
+                                       class="form-control"
+                                       id="host"
+                                       name="host"
                                        value="{{ (connection.host or '') if connection else '' }}"
                                        placeholder="192.168.1.100 or hostname">
                             </div>
-                            
+
                             <div class="form-group" id="portField">
                                 <label for="port" class="form-label">Port</label>
-                                <input type="number" 
-                                       class="form-control" 
-                                       id="port" 
-                                       name="port" 
+                                <input type="number"
+                                       class="form-control"
+                                       id="port"
+                                       name="port"
                                        value="{{ (connection.port or '') if connection else '' }}"
                                        placeholder="Default for the type">
                             </div>
                         </div>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="database" class="form-label">
                             <span id="databaseLabel">Database</span>
                         </label>
-                        <input type="text" 
-                               class="form-control" 
-                               id="database" 
-                               name="database" 
+                        <input type="text"
+                               class="form-control"
+                               id="database"
+                               name="database"
                                value="{{ (connection.database or '') if connection else '' }}"
                                placeholder="">
                         <div class="form-text" id="databaseHelp"></div>
                     </div>
-                    
+
                     <div class="grid grid-cols-2 gap-md" id="credentialFields">
                         <div class="form-group">
                             <label for="username" class="form-label">Username</label>
-                            <input type="text" 
-                                   class="form-control" 
-                                   id="username" 
-                                   name="username" 
+                            <input type="text"
+                                   class="form-control"
+                                   id="username"
+                                   name="username"
                                    value="{{ (connection.username or '') if connection else '' }}"
                                    autocomplete="off">
                         </div>
-                        
+
                         <div class="form-group">
                             <label for="password" class="form-label">
                                 Password
                                 {% if password_hint == 'typed' %}<span class="text-muted">(type it again)</span>
                                 {% elif password_hint == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}
                             </label>
-                            <input type="password" 
-                                   class="form-control" 
-                                   id="password" 
+                            <input type="password"
+                                   class="form-control"
+                                   id="password"
                                    name="password"
                                    autocomplete="new-password">
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Test Results -->
             <div class="card mb-lg">
                 <div class="card-header">
@@ -146,7 +146,7 @@
                 </div>
             </div>
         </div>
-        
+
         <!-- Sidebar -->
         <div>
             <!-- Status -->
@@ -157,9 +157,9 @@
                 </div>
                 <div class="card-body">
                     <label class="form-check form-switch">
-                        <input type="checkbox" 
-                               class="form-check-input" 
-                               id="is_active" 
+                        <input type="checkbox"
+                               class="form-check-input"
+                               id="is_active"
                                name="is_active"
                                {{ 'checked' if not connection or connection.is_active }}>
                         <span class="form-check-label">Connection active</span>
@@ -180,7 +180,7 @@
                     </div>
                 </div>
             </div>
-            
+
             <!-- Actions -->
             <div class="card">
                 <div class="card-body">

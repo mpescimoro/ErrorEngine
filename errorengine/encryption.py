@@ -18,6 +18,8 @@ import sys
 from cryptography.fernet import Fernet, InvalidToken
 from flask import current_app
 
+from errorengine.utils import comma_list
+
 logger = logging.getLogger(__name__)
 
 # In front of every encrypted value
@@ -57,7 +59,7 @@ def generate_command() -> str:
 
 def read_keys(text) -> list:
     """The keys of the setting, the one that encrypts first; ValueError with what is wrong."""
-    keys = [key.strip() for key in (text or '').split(',') if key.strip()]
+    keys = comma_list(text)
     if not keys:
         raise ValueError('ERRORENGINE_ENCRYPTION_KEY is missing: it encrypts the passwords and tokens '
                          'saved in the database')
@@ -180,9 +182,8 @@ def _rebuild(database: str) -> bool:
         # The WAL grows by the size of the database, and SQLite writes a temporary copy of it
         megabytes = 2 * os.path.getsize(database) // 2**20 + 1
         logger.warning(f"The database file may still hold passwords encrypted with the older key: rebuilding it "
-                       f"failed ({e}). "
-                       f"Free about {megabytes} MB, half on its disk and half in the temporary folder of the system: "
-                       "ErrorEngine tries again at every start")
+                       f"failed ({e}). Free about {megabytes} MB, half on its disk and half in the temporary folder of "
+                       "the system: ErrorEngine tries again at every start")
         return False
     try:
         os.remove(database + REBUILD_MARKER)
@@ -197,7 +198,8 @@ def encrypt_saved_secrets() -> dict:
     the first. Then the database file rebuilt without the old values.
     Returns {'older': n, 'unreadable': [where], 'saved': bool, 'rebuilt': bool}.
     """
-    from errorengine.models import db, DatabaseConnection, MonitoredQuery, NotificationChannel, SOURCE_CLEAR, CHANNEL_CLEAR
+    from errorengine.models import (db, DatabaseConnection, MonitoredQuery, NotificationChannel, SOURCE_CLEAR,
+                                    CHANNEL_CLEAR)
     found = {'older': 0, 'unreadable': [], 'saved': False, 'rebuilt': False}
     changes = []
     for connection in DatabaseConnection.query.order_by(DatabaseConnection.id):

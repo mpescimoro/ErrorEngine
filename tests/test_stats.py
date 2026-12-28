@@ -5,14 +5,13 @@ local day, days of 23 and 25 hours included.
 """
 import re
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from sqlalchemy import event
 
 from errorengine.models import db, ErrorRecord
-from tests.helpers import make_query
-from tests import edges
 from errorengine.utils import get_utc_now, local_to_utc
+from tests.helpers import fixed_clock, make_query
 
 COUNT = {'n': 0}
 
@@ -38,18 +37,6 @@ def statements():
         yield seen
     finally:
         event.remove(db.engine, 'before_cursor_execute', before)
-
-
-def fixed_clock(local_moment, zone='Europe/Rome'):
-    """utils.datetime with "now" at that local time."""
-    from zoneinfo import ZoneInfo
-    moment = local_moment.replace(tzinfo=ZoneInfo(zone)).astimezone(timezone.utc)
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
-    return edges.clock(Clock)
 
 
 def test_average_time_to_resolve(app, client):
@@ -97,10 +84,10 @@ def test_days_of_23_and_25_hours(app, client):
                 error(query, local_to_utc(datetime(*day, hour, minute)))
         expected = ['%04d-%02d-%02d' % day for day in days]
         with fixed_clock(datetime(*days[-1], 23, 59, 30)):
-            timeline = client.get('/api/stats/timeline?days=3').get_json()
-            daily = client.get(f'/api/stats/by-query?query_id={query.id}&days=3').get_json()['daily']
-        assert [(day['date'], day['count']) for day in timeline] == [(date, 2) for date in expected]
-        assert daily == [{'date': date, 'count': 2} for date in expected]
+            timelines = [client.get(url).get_json() for url in (
+                '/api/stats/timeline?days=3', f'/api/stats/timeline?days=3&query_id={query.id}')]
+        for timeline in timelines:
+            assert [(day['date'], day['count']) for day in timeline] == [(date, 2) for date in expected]
 
 
 def test_each_query_counts_only_its_own_errors(app, client):
@@ -111,9 +98,10 @@ def test_each_query_counts_only_its_own_errors(app, client):
     error(orders, now - timedelta(hours=1), resolved=now)
     for hours in (3, 2, 1):
         error(stock, now - timedelta(hours=hours))
-    answer = client.get(f'/api/stats/by-query?query_id={orders.id}').get_json()
-    assert (answer['query_name'], answer['total_errors'], answer['active_errors']) == ('Orders', 2, 1)
-    assert sum(day['count'] for day in answer['daily']) == 2
+    assert client.get(f'/api/stats/by-query?query_id={orders.id}').get_json() == {'total_errors': 2,
+                                                                                  'active_errors': 1}
+    days = client.get(f'/api/stats/timeline?query_id={orders.id}').get_json()
+    assert sum(day['count'] for day in days) == 2
     rows = {row['name']: row for row in client.get('/api/stats/all-queries').get_json()}
     assert (rows['Orders']['error_count'], rows['Orders']['active_count']) == (2, 1)
     assert (rows['Stock']['error_count'], rows['Stock']['active_count']) == (3, 3)

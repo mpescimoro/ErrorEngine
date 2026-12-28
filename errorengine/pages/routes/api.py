@@ -4,26 +4,30 @@ REST API routes — JSON endpoints.
 import logging
 from bisect import bisect_right
 from dataclasses import asdict
-from flask import Blueprint, request, jsonify, abort
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from errorengine.sources.db_drivers import get_driver, driver_timeouts, DRIVER_LABELS
-from errorengine.models import (db, MonitoredQuery, ErrorRecord, EmailLog, RoutingRule,
-                    RoutingCondition, DatabaseConnection, NotificationChannel)
-from errorengine.notifications.email_service import email_service
-from errorengine.encryption import UnreadableSecret
-from errorengine.monitor_service import monitor_service
-from errorengine.notifications.notification_service import notification_service
-from errorengine.cleanup_service import cleanup_service
-from errorengine import jobs
-from errorengine.notifications.routing_service import apply_routing_rules, get_routing_summary, route_each
-from errorengine.sources.data_sources import test_query_source
-from errorengine.pages.validators import validate_email, validate_email_list, validate_routing_rule, sanitize_string
-from errorengine.utils import (get_utc_now, get_local_now, format_local, local_day_start_utc, local_to_utc, redact_secrets,
-                   utc_iso)
-from errorengine.notifications.notification_pause import MAX_PAUSE_MINUTES, paused_until, pause_notifications, resume_notifications
-from errorengine.version import __version__
 
+from flask import Blueprint, request, jsonify, abort
+
+from errorengine import jobs
+from errorengine.auth import is_authenticated, signed_in_page
+from errorengine.cleanup_service import cleanup_service
+from errorengine.encryption import UnreadableSecret
+from errorengine.form_secrets import database_server
+from errorengine.models import (db, MonitoredQuery, ErrorRecord, RoutingRule, RoutingCondition, DatabaseConnection,
+                                NotificationChannel)
+from errorengine.monitor_service import monitor_service
+from errorengine.notifications.email_service import email_service
+from errorengine.notifications.notification_pause import (MAX_PAUSE_MINUTES, paused_until, pause_notifications,
+                                                          resume_notifications)
+from errorengine.notifications.notification_service import notification_service
+from errorengine.notifications.routing_service import route_each
+from errorengine.pages.validators import validate_email, validate_email_list, validate_routing_rule, sanitize_string
+from errorengine.sources.data_sources import test_query_source
+from errorengine.sources.db_drivers import get_driver, driver_timeouts, DRIVER_LABELS
+from errorengine.utils import (comma_list, format_local, get_local_now, get_utc_now, local_day_start_utc, local_to_utc,
+                               redact_secrets)
+from errorengine.version import __version__
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +44,7 @@ def api_queries_list():
         'source_type': q.source_type,
         'is_active': q.is_active,
         'check_interval_minutes': q.check_interval_minutes,
-        'last_check_at': q.last_check_at.isoformat() if q.last_check_at else None,
+        'last_check_at': q.last_check_at,
         'total_errors_found': q.total_errors_found,
         'routing_enabled': q.routing_enabled
     } for q in queries])
@@ -95,7 +99,7 @@ def api_toggle_query(query_id):
     query = db.get_or_404(MonitoredQuery, query_id)
     query.is_active = not query.is_active
     db.session.commit()
-    
+
     return jsonify({
         'id': query.id,
         'is_active': query.is_active
@@ -104,16 +108,13 @@ def api_toggle_query(query_id):
 
 @api_bp.route('/queries/<int:query_id>/status', methods=['GET'])
 def api_query_status(query_id):
-    db.get_or_404(MonitoredQuery, query_id)
-    status = monitor_service.get_query_status(query_id)
-    return jsonify(status)
+    return jsonify(monitor_service.get_query_status(db.get_or_404(MonitoredQuery, query_id)))
 
 
 @api_bp.route('/queries/<int:query_id>/fields', methods=['GET'])
 def api_query_fields(query_id):
     """Fields available from the query (for routing configuration)."""
-    fields = monitor_service.get_query_available_fields(query_id)
-    return jsonify({'fields': fields})
+    return jsonify({'fields': monitor_service.get_query_available_fields(query_id)})
 
 
 # --- Routing rules ---
@@ -121,7 +122,7 @@ def api_query_fields(query_id):
 @api_bp.route('/queries/<int:query_id>/routing/rules', methods=['GET'])
 def api_get_routing_rules(query_id):
     query = db.get_or_404(MonitoredQuery, query_id)
-    
+
     rules = []
     for rule in query.routing_rules:
         rules.append({
@@ -141,7 +142,7 @@ def api_get_routing_rules(query_id):
                 'case_sensitive': c.case_sensitive
             } for c in rule.conditions]
         })
-    
+
     return jsonify({
         'routing_enabled': query.routing_enabled,
         'routing_default_recipients': query.routing_default_recipients,
@@ -153,9 +154,13 @@ def api_get_routing_rules(query_id):
     })
 
 
-def condition_value(value) -> str:
-    """The value of a condition as the page sends it: text, numbers from scripts included."""
-    return '' if value is None else str(value)
+def rule_conditions(conditions: list) -> list:
+    """The conditions of a rule, as validate_routing_rule let them through; a number from a script is text too."""
+    return [RoutingCondition(field_name=sanitize_string(condition['field_name'], 100),
+                             operator=condition['operator'],
+                             value=sanitize_string('' if condition.get('value') is None else str(condition['value'])),
+                             case_sensitive=condition.get('case_sensitive', False))
+            for condition in conditions]
 
 
 def rule_channel_ids(query: MonitoredQuery, data: dict) -> tuple:
@@ -172,13 +177,13 @@ def rule_channel_ids(query: MonitoredQuery, data: dict) -> tuple:
 def api_create_routing_rule(query_id):
     query = db.get_or_404(MonitoredQuery, query_id)
     data = request.get_json()
-    
+
     is_valid, error = validate_routing_rule(data)
     if is_valid:
         channel_ids, error = rule_channel_ids(query, data)
     if error:
         return jsonify({'success': False, 'message': error}), 400
-    
+
     try:
         rule = RoutingRule(
             query_id=query_id,
@@ -187,23 +192,13 @@ def api_create_routing_rule(query_id):
             recipients=data.get('recipients', ''),
             channel_ids=channel_ids,
             priority=int(data.get('priority', 0)),
-            stop_on_match=bool(data.get('stop_on_match', False)),
-            is_active=bool(data.get('is_active', True))
+            stop_on_match=data.get('stop_on_match', False),
+            is_active=data.get('is_active', True),
+            conditions=rule_conditions(data.get('conditions', []))
         )
         db.session.add(rule)
-        db.session.flush()  # To get the ID
-        for cond_data in data.get('conditions', []):
-            condition = RoutingCondition(
-                rule_id=rule.id,
-                field_name=sanitize_string(cond_data.get('field_name', ''), 100),
-                operator=cond_data.get('operator', 'equals'),
-                value=sanitize_string(condition_value(cond_data.get('value')), 500),
-                case_sensitive=bool(cond_data.get('case_sensitive', False))
-            )
-            db.session.add(condition)
-        
         db.session.commit()
-        
+
         return jsonify({
             'success': True,
             'rule_id': rule.id,
@@ -218,13 +213,13 @@ def api_create_routing_rule(query_id):
 def api_update_routing_rule(query_id, rule_id):
     rule = RoutingRule.query.filter_by(id=rule_id, query_id=query_id).first_or_404()
     data = request.get_json()
-    
+
     is_valid, error = validate_routing_rule(data)
     if is_valid and 'channel_ids' in data:
         channel_ids, error = rule_channel_ids(rule.monitored_query, data)
     if error:
         return jsonify({'success': False, 'message': error}), 400
-    
+
     try:
         rule.name = sanitize_string(data.get('name', rule.name), 100)
         rule.condition_logic = data.get('condition_logic', rule.condition_logic)
@@ -232,24 +227,13 @@ def api_update_routing_rule(query_id, rule_id):
         if 'channel_ids' in data:
             rule.channel_ids = channel_ids
         rule.priority = int(data.get('priority', rule.priority))
-        rule.stop_on_match = bool(data.get('stop_on_match', rule.stop_on_match))
-        rule.is_active = bool(data.get('is_active', rule.is_active))
-        
-        # Update the conditions (remove and recreate)
+        rule.stop_on_match = data.get('stop_on_match', rule.stop_on_match)
+        rule.is_active = data.get('is_active', rule.is_active)
         if 'conditions' in data:
-            RoutingCondition.query.filter_by(rule_id=rule.id).delete()
-            for cond_data in data['conditions']:
-                condition = RoutingCondition(
-                    rule_id=rule.id,
-                    field_name=sanitize_string(cond_data.get('field_name', ''), 100),
-                    operator=cond_data.get('operator', 'equals'),
-                    value=sanitize_string(condition_value(cond_data.get('value')), 500),
-                    case_sensitive=bool(cond_data.get('case_sensitive', False))
-                )
-                db.session.add(condition)
-        
+            # In place of the ones it had
+            rule.conditions = rule_conditions(data['conditions'])
         db.session.commit()
-        
+
         return jsonify({
             'success': True,
             'message': 'Rule updated'
@@ -262,7 +246,7 @@ def api_update_routing_rule(query_id, rule_id):
 @api_bp.route('/queries/<int:query_id>/routing/rules/<int:rule_id>', methods=['DELETE'])
 def api_delete_routing_rule(query_id, rule_id):
     rule = RoutingRule.query.filter_by(id=rule_id, query_id=query_id).first_or_404()
-    
+
     try:
         db.session.delete(rule)
         db.session.commit()
@@ -283,31 +267,13 @@ def api_test_routing(query_id):
                                                      'or nothing for the active errors of the query'}), 400
 
     if not test_errors:
-        test_errors = [e.get_error_data() for e in 
-                      ErrorRecord.query.filter_by(query_id=query_id, resolved_at=None).limit(10).all()]
-    
+        active = ErrorRecord.query.filter(ErrorRecord.query_id == query_id, ErrorRecord.active())
+        test_errors = [error.get_error_data() for error in active.limit(10)]
+    # For each error: the rules it matches, its recipients and its channels
+    answer = {'success': True, 'errors': route_each(query, test_errors)}
     if not test_errors:
-        return jsonify({
-            'success': True,
-            'message': 'No errors to test',
-            'routing_result': {}
-        })
-    
-    summary = get_routing_summary(query, test_errors)
-    routing_result = apply_routing_rules(query, test_errors)
-    
-    # A count per recipient; with routing off, the recipients of the query together
-    formatted_result = {}
-    for recipients, errors in routing_result.items():
-        formatted_result[', '.join(recipients)] = len(errors)
-    
-    return jsonify({
-        'success': True,
-        'summary': summary,
-        'routing_result': formatted_result,
-        # For each error: the rules it matches, its recipients and its channels
-        'errors': route_each(query, test_errors)
-    })
+        answer['message'] = 'No errors to test'
+    return jsonify(answer)
 
 
 # --- Errors ---
@@ -340,10 +306,10 @@ def api_resolve_error(error_id):
     if error.resolved_at is None:
         error.resolved_at = get_utc_now()
         db.session.commit()
-    
+
     return jsonify({
         'id': error.id,
-        'resolved_at': error.resolved_at.isoformat()
+        'resolved_at': error.resolved_at
     })
 
 
@@ -364,14 +330,14 @@ def api_error_state(error_id):
     error.state_changed_at = get_utc_now()
     db.session.commit()
     return jsonify({'id': error.id, 'state': error.state, 'assigned_to': error.assigned_to,
-                    'state_changed_at': utc_iso(error.state_changed_at)})
+                    'state_changed_at': error.state_changed_at})
 
 
 # --- Pause of the notifications, for planned work ---
 
 def pause_answer():
     until = paused_until()
-    return jsonify({'paused': until is not None, 'until': utc_iso(until) if until else None})
+    return jsonify({'paused': until is not None, 'until': until})
 
 
 @api_bp.route('/notifications/pause', methods=['GET'])
@@ -441,15 +407,14 @@ def api_connection_test(conn_id):
     The saved connection. With the fields of the edit form, where the password was left empty: those fields
     with the saved password, which goes only to the server it was saved for, as when the form is saved.
     """
-    from errorengine.auth import signed_in_page
     conn = db.get_or_404(DatabaseConnection, conn_id)
     # The API token tests what is saved: typed servers, users and files need the session (docs/api-reference.md)
     typed = request.get_json(silent=True) if signed_in_page() else None
     if not isinstance(typed, dict) or not typed:
         return jsonify(conn.test_connection())
     port = str(typed.get('port') or '').strip()
-    if (str(typed.get('host') or '').strip().lower(), int(port) if port.isdigit() else None) != \
-            ((conn.host or '').strip().lower(), conn.port):
+    if database_server(str(typed.get('host') or ''), int(port) if port.isdigit() else None) != \
+            database_server(conn.host, conn.port):
         return jsonify({'status': 'error', 'message': 'Password: the server changed, type it again'})
     try:
         password = conn.password
@@ -471,7 +436,7 @@ def api_connection_test_query(conn_id):
     conn = db.get_or_404(DatabaseConnection, conn_id)
     data = request.get_json() or {}
     sql = data.get('sql')
-    
+
     if not sql:
         return jsonify({'valid': False, 'error': 'SQL query required'}), 400
 
@@ -530,14 +495,12 @@ def days_asked(default: int) -> int:
 @api_bp.route('/stats/overview', methods=['GET'])
 def api_stats_overview():
     """General statistics; ?query_id= for one query."""
-    from sqlalchemy import func
-    
     days = days_asked(7)
     query_id = request.args.get('query_id', type=int)
 
     def count_errors(*conditions):
         """How many errors meet the conditions, of the query asked for or of all of them."""
-        found = db.session.query(func.count(ErrorRecord.id)).filter(*conditions)
+        found = db.session.query(db.func.count(ErrorRecord.id)).filter(*conditions)
         return (found.filter(ErrorRecord.query_id == query_id) if query_id else found).scalar()
 
     now = get_utc_now()
@@ -545,39 +508,39 @@ def api_stats_overview():
     period_start = now - timedelta(days=days)
     prev_period_start = period_start - timedelta(days=days)
     month_ago = now - timedelta(days=30)
-    
+
     errors_today = count_errors(ErrorRecord.first_seen_at >= today_start)
     errors_period = count_errors(ErrorRecord.first_seen_at >= period_start)
-    
+
     errors_prev_period = count_errors(ErrorRecord.first_seen_at >= prev_period_start,
                                       ErrorRecord.first_seen_at < period_start)
-    
+
     if errors_prev_period > 0:
         trend_percent = round(((errors_period - errors_prev_period) / errors_prev_period) * 100)
     else:
         trend_percent = 100 if errors_period > 0 else 0
-    
-    errors_active = count_errors(ErrorRecord.resolved_at.is_(None), ErrorRecord.listed())
-    
+
+    errors_active = count_errors(ErrorRecord.active())
+
     # Of the errors resolved in the last 30 days, computed by the database (julianday, in days): reading them
     # one by one took seconds with some months of errors
     average_days = db.session.query(
-        func.avg(func.julianday(ErrorRecord.resolved_at) - func.julianday(ErrorRecord.first_seen_at))
+        db.func.avg(db.func.julianday(ErrorRecord.resolved_at) - db.func.julianday(ErrorRecord.first_seen_at))
     ).filter(ErrorRecord.resolved_at.isnot(None), ErrorRecord.resolved_at >= month_ago,
              *([ErrorRecord.query_id == query_id] if query_id else [])).scalar()
     avg_resolution_hours = round(average_days * 24, 1) if average_days is not None else 0
-    
+
     top_queries = db.session.query(
         MonitoredQuery.id,
         MonitoredQuery.name,
-        func.count(ErrorRecord.id).label('error_count')
+        db.func.count(ErrorRecord.id).label('error_count')
     ).join(ErrorRecord).filter(
         ErrorRecord.first_seen_at >= period_start,
         *([MonitoredQuery.id == query_id] if query_id else [])
     ).group_by(MonitoredQuery.id).order_by(
-        func.count(ErrorRecord.id).desc()
+        db.func.count(ErrorRecord.id).desc()
     ).limit(5).all()
-    
+
     return jsonify({
         'errors_today': errors_today,
         'errors_week': errors_period,
@@ -640,69 +603,46 @@ def errors_per_local_day(days: int, query_id: int = None) -> dict:
 
 @api_bp.route('/stats/by-query', methods=['GET'])
 def api_stats_by_query():
+    """The errors of a query in the last days, for its page: how many, and how many are active."""
     query_id = request.args.get('query_id', type=int)
     days = days_asked(30)
-    
+
     if not query_id:
         return jsonify({'error': 'query_id required'}), 400
-    
-    query = db.get_or_404(MonitoredQuery, query_id)
-    start_date = get_utc_now() - timedelta(days=days)
-    
-    total_errors = ErrorRecord.query.filter(
-        ErrorRecord.query_id == query_id,
-        ErrorRecord.first_seen_at >= start_date
-    ).count()
-    
-    active_errors = ErrorRecord.query.filter(
-        ErrorRecord.query_id == query_id,
-        ErrorRecord.resolved_at.is_(None),
-        ErrorRecord.listed()
-    ).count()
-    
-    daily = errors_per_local_day(days, query_id)
 
+    db.get_or_404(MonitoredQuery, query_id)
+    of_query = ErrorRecord.query.filter_by(query_id=query_id)
     return jsonify({
-        'query_id': query_id,
-        'query_name': query.name,
-        'days': days,
-        'total_errors': total_errors,
-        'active_errors': active_errors,
-        'daily': [{'date': date, 'count': count} for date, count in sorted(daily.items())]
+        'total_errors': of_query.filter(ErrorRecord.first_seen_at >= get_utc_now() - timedelta(days=days)).count(),
+        'active_errors': of_query.filter(ErrorRecord.active()).count()
     })
 
 
 @api_bp.route('/stats/all-queries', methods=['GET'])
 def api_stats_all_queries():
-    from sqlalchemy import func
-    
+    """The queries with errors in the last days, for Statistics."""
     days = days_asked(30)
     start_date = get_utc_now() - timedelta(days=days)
-    
+
     results = db.session.query(
         MonitoredQuery.id,
         MonitoredQuery.name,
         MonitoredQuery.tags,
-        func.count(ErrorRecord.id).label('error_count'),
-        func.sum(
-            db.case(
-                (db.and_(ErrorRecord.resolved_at.is_(None), ErrorRecord.listed()), 1),
-                else_=0
-            )
-        ).label('active_count'),
-        func.max(ErrorRecord.first_seen_at).label('last_error')
+        db.func.count(ErrorRecord.id).label('error_count'),
+        db.func.sum(db.case((ErrorRecord.active(), 1), else_=0)).label('active_count'),
+        db.func.max(ErrorRecord.first_seen_at).label('last_error')
     ).outerjoin(
-        ErrorRecord, 
+        ErrorRecord,
         db.and_(
             ErrorRecord.query_id == MonitoredQuery.id,
             ErrorRecord.first_seen_at >= start_date
         )
     ).group_by(MonitoredQuery.id).having(
-        func.count(ErrorRecord.id) > 0
+        db.func.count(ErrorRecord.id) > 0
     ).order_by(
-        func.count(ErrorRecord.id).desc()
+        db.func.count(ErrorRecord.id).desc()
     ).all()
-    
+
     return jsonify([{
         'id': r.id,
         'name': r.name,
@@ -713,7 +653,7 @@ def api_stats_all_queries():
     } for r in results])
 
 
-# --- Test email, sample email and totals ---
+# --- Test email and sample email ---
 
 @api_bp.route('/test/email', methods=['POST'])
 def api_test_email():
@@ -744,7 +684,7 @@ def sample_rows(data: dict, query_id) -> tuple:
         rows = [record.get_error_data() for record in reversed(records)]
         if rows:
             return list(dict.fromkeys(k for r in rows for k in r)), rows, 'the latest errors of the query'
-    fields = [f.strip() for f in str(data.get('key_fields') or '').split(',') if f.strip()] or ['ID']
+    fields = comma_list(str(data.get('key_fields') or '')) or ['ID']
     return fields, [{field: 'sample' for field in fields}], 'a made-up row (Test query gives real ones)'
 
 
@@ -770,19 +710,6 @@ def api_sample_email():
     return jsonify(result)
 
 
-@api_bp.route('/stats', methods=['GET'])
-def api_stats():
-    return jsonify({
-        'total_queries': MonitoredQuery.query.count(),
-        'active_queries': MonitoredQuery.query.filter_by(is_active=True).count(),
-        'total_active_errors': ErrorRecord.query.filter(ErrorRecord.resolved_at.is_(None),
-                                                        ErrorRecord.listed()).count(),
-        'total_resolved_errors': ErrorRecord.query.filter(ErrorRecord.resolved_at.isnot(None)).count(),
-        'total_emails_sent': EmailLog.query.filter_by(status='sent').count(),
-        'queries_with_routing': MonitoredQuery.query.filter_by(routing_enabled=True).count()
-    })
-
-
 # --- Cleanup and health check ---
 
 @api_bp.route('/cleanup/run', methods=['POST'])
@@ -805,8 +732,7 @@ def api_run_cleanup():
 @api_bp.route('/cleanup/stats', methods=['GET'])
 def api_cleanup_stats():
     try:
-        stats = cleanup_service.get_stats()
-        return jsonify(stats)
+        return jsonify(cleanup_service.get_stats())
     except Exception as e:
         return jsonify({
             'error': redact_secrets(str(e))
@@ -826,8 +752,6 @@ def api_health():
             MonitoredQuery.query.limit(1).all()
         except Exception:
             db_ok = False
-
-        connections_count = DatabaseConnection.query.filter_by(is_active=True).count() if db_ok else 0
 
         # Scheduler: must be running and have done a round recently
         from errorengine.scheduler import get_scheduler_status
@@ -863,24 +787,22 @@ def api_health():
                 'database': 'ok' if db_ok else 'error',
                 'scheduler': scheduler_check,
             },
-            'timestamp': get_utc_now().isoformat()
+            'timestamp': get_utc_now()
         }
         # Details only for who is signed in or has the API token: without login,
         # the state and nothing that describes the installation
-        from errorengine.auth import is_authenticated
         if is_authenticated():
             body['version'] = __version__
             body['checks'].update({
-                'last_scheduler_run': sched['last_tick_at'].isoformat() if sched['last_tick_at'] else None,
+                'last_scheduler_run': sched['last_tick_at'],
                 'queries_failing': failing,
                 'queries_running': sched['in_flight'] - sched['waiting'],
                 'queries_waiting': sched['waiting'],
-                'connections_configured': connections_count
+                'connections_configured': DatabaseConnection.query.filter_by(is_active=True).count() if db_ok else 0
             })
-            until = paused_until() if db_ok else None
-            body['notifications_paused_until'] = utc_iso(until) if until else None
+            body['notifications_paused_until'] = paused_until() if db_ok else None
         return jsonify(body), 200 if (db_ok and scheduler_ok) else 503
-        
+
     except Exception as e:
         return jsonify({
             'status': 'unhealthy',
@@ -892,22 +814,22 @@ def api_health():
 def api_scheduler_next():
     try:
         queries = MonitoredQuery.query.filter_by(is_active=True).all()
-        
+
         if not queries:
             return jsonify({
                 'has_scheduled': False,
                 'message': 'No active queries'
             })
-        
+
         next_run = None
         next_query = None
-        
+
         for query in queries:
             try:
                 query_next = query.get_next_run_time()
                 if query_next is None:
                     continue
-                
+
                 # In UTC: in the hour that comes twice the local times do not tell which comes first
                 if next_run is None or local_to_utc(query_next) < local_to_utc(next_run):
                     next_run = query_next
@@ -915,24 +837,24 @@ def api_scheduler_next():
             except Exception as e:
                 logger.debug(f"Error computing the next run for {query.name}: {e}")
                 continue
-        
+
         if next_query is None:
             return jsonify({
                 'has_scheduled': False,
                 'message': 'No scheduled queries'
             })
-        
+
         # Remaining seconds, in UTC as above
         seconds_remaining = max(0, int((local_to_utc(next_run) - get_utc_now()).total_seconds()))
-        
+
         return jsonify({
             'has_scheduled': True,
             'query_id': next_query.id,
             'query_name': next_query.name,
             'seconds_remaining': seconds_remaining,
-            'next_check_at': next_run.isoformat()
+            'next_check_at': local_to_utc(next_run)
         })
-        
+
     except Exception as e:
         logger.error(f"Error in api_scheduler_next: {e}")
         return jsonify({

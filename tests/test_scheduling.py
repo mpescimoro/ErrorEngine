@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from errorengine import STATIC
 from tests.helpers import make_query
 
-from errorengine import STATIC
 ROOT = Path(__file__).resolve().parent.parent
 
 

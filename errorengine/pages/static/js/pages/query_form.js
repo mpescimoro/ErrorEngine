@@ -1,13 +1,9 @@
 // The query form: routing rules, confirmations before testing and saving, the interval
-// The operators of the routing conditions, from the JSON the page carries; the id of the query being edited
-const operators = JSON.parse(document.getElementById('routingOperators').textContent);
+
+// The rules of the query being edited, with the operators of their conditions from the JSON the page carries
 const editedQueryId = document.getElementById('queryForm').dataset.queryId;
-
-sourceToggle.init();
-
 if (editedQueryId) {
-    routingManager.operators = operators;
-    routingManager.init(Number(editedQueryId), operators);
+    routingManager.init(Number(editedQueryId), JSON.parse(document.getElementById('routingOperators').textContent));
 }
 
 // --- Confirmations before saving or testing ---
@@ -47,30 +43,23 @@ const sqlSafety = {
 // No day selected means every day: say so before saving
 const scheduleCheck = {
     noDays() {
-        var input = document.getElementById('schedule_days');
-        return !!input && !input.value.split(',').some(function(day) { return day.trim(); });
+        return !document.getElementById('schedule_days').value;
     },
     confirm() {
         return askConfirmation('noDaysModal', 'noDaysConfirmBtn');
     }
 };
 
-// Before saving: the warning for no day selected, then the real submit
-(function() {
-    var form = document.getElementById('queryForm');
-    if (!form) return;
-
-    form.addEventListener('submit', function(e) {
-        // Invalid fields: the form validator shows them and stops the submit
-        if (typeof validator !== 'undefined' && !validator.validateForm(form)) return;
-        if (!scheduleCheck.noDays()) return;
-
-        e.preventDefault();
-        (async function() {
-            if (await scheduleCheck.confirm()) form.submit();
-        })();
+// Before saving: the warning for no day selected, then the real submit. After the validator of app.js, which stops
+// the submit when a field is wrong: its listener is added first, on the same event
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('queryForm');
+    form.addEventListener('submit', async (event) => {
+        if (event.defaultPrevented || !scheduleCheck.noDays()) return;
+        event.preventDefault();
+        if (await scheduleCheck.confirm()) form.submit();
     });
-})();
+});
 
 // Limit the interval to 24 h at most
 function limitIntervalValue() {

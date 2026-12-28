@@ -48,3 +48,4 @@ waitress==3.0.2
 
 # Utilities
 python-dotenv==1.2.4
+tzlocal==5.4.5

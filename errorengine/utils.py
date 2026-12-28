@@ -1,5 +1,6 @@
 """
-Helpers: the configured time zone, secrets out of messages, the server log file, the addresses not called.
+Helpers: the configured time zone, texts and rows, secrets out of messages, the server log file, the addresses
+not called.
 """
 import ipaddress
 import logging
@@ -10,41 +11,18 @@ from datetime import datetime, timezone, time, timedelta
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
+from flask import current_app
 from requests.utils import requote_uri
 from urllib3.util import parse_url
 
-# Cache to avoid repeated lookups
-_cached_tz = None
-_cached_tz_name = None
-
 
 def get_configured_timezone():
-    """The ZoneInfo of TIMEZONE (Flask configuration, else environment); UTC when missing or not a time zone."""
-    global _cached_tz, _cached_tz_name
-    
-    tz_name = None
-    
+    """The ZoneInfo of TIMEZONE; UTC when it is empty, or not a time zone, which the log says at startup."""
+    name = current_app.config['TIMEZONE'] or 'UTC'
     try:
-        from flask import current_app
-        if current_app and current_app.config:
-            tz_name = current_app.config.get('TIMEZONE')
-    except RuntimeError:
-        pass  # Outside the Flask context
-    
-    if not tz_name:
-        tz_name = os.environ.get('TIMEZONE', 'UTC')
-    
-    if tz_name == _cached_tz_name and _cached_tz is not None:
-        return _cached_tz
-    
-    try:
-        _cached_tz = ZoneInfo(tz_name)
-        _cached_tz_name = tz_name
+        return ZoneInfo(name)
     except Exception:
-        _cached_tz = ZoneInfo('UTC')
-        _cached_tz_name = 'UTC'
-    
-    return _cached_tz
+        return ZoneInfo('UTC')
 
 
 def get_local_now():
@@ -64,9 +42,9 @@ def utc_to_local(utc_dt):
     """Naive UTC datetime to naive local datetime."""
     if utc_dt is None:
         return None
-    
+
     tz = get_configured_timezone()
-    
+
     utc_aware = utc_dt.replace(tzinfo=timezone.utc)
     return utc_aware.astimezone(tz).replace(tzinfo=None)
 
@@ -75,9 +53,9 @@ def local_to_utc(local_dt):
     """Naive local datetime to naive UTC datetime."""
     if local_dt is None:
         return None
-    
+
     tz = get_configured_timezone()
-    
+
     local_aware = local_dt.replace(tzinfo=tz)
     return local_aware.astimezone(timezone.utc).replace(tzinfo=None)
 
@@ -95,7 +73,7 @@ def format_local(utc_dt, fmt='%d/%m/%Y %H:%M'):
     """UTC datetime as text in the configured time zone ('' for None)."""
     if utc_dt is None:
         return ''
-    
+
     local_dt = utc_to_local(utc_dt)
     return local_dt.strftime(fmt)
 
@@ -108,6 +86,23 @@ def format_local_now(fmt='%d/%m/%Y %H:%M:%S'):
 def utc_iso(utc_dt) -> str:
     """Naive UTC datetime as ISO 8601 ending in Z (2026-11-13T17:00:00Z): it says it is UTC."""
     return utc_dt.replace(microsecond=0).isoformat() + 'Z'
+
+
+# --- Texts and rows ---
+
+def comma_list(text) -> list:
+    """The items of a comma-separated text, without blanks and empty ones."""
+    return [item.strip() for item in (text or '').split(',') if item.strip()]
+
+
+def counted(number: int, one: str, more: str = '') -> str:
+    """A number with its noun: 1 query, 3 queries."""
+    return f"{number} {one if number == 1 else more or one + 's'}"
+
+
+def field_value(row: dict, name: str):
+    """The value of a column of a row, whatever the case of its name; None when it is not there."""
+    return next((value for key, value in row.items() if key.upper() == name.upper()), None)
 
 
 # --- Secrets out of messages (error texts reach logs, pages and alerts) ---
@@ -246,6 +241,11 @@ def reached_from_other_computers(host: str) -> bool:
     except ValueError:
         return host.strip().lower() != 'localhost'
 
+
+# --- Addresses called: HTTP sources and channels ---
+
+# The answers that send the request elsewhere: HTTP sources and webhooks do not follow them
+REDIRECTS = (301, 302, 303, 307, 308)
 
 # Cloud metadata services outside the link-local network (169.254.0.0/16 and fe80::/10, refused as a whole)
 METADATA_ADDRESSES = {ipaddress.ip_address('100.100.100.200'),   # Alibaba Cloud

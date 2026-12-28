@@ -15,8 +15,7 @@ def deleted(results):
 
 
 def test_the_retention_deletes_only_the_older_records(app, sample_errors_in_db, sample_logs_in_db):
-    results = cleanup_service.run_full_cleanup()
-    assert deleted(results) == (1, 1, 1) and 'executed_at' in results
+    assert deleted(cleanup_service.run_full_cleanup()) == (1, 1, 1)
     assert [log.rows_returned for log in QueryLog.query.all()] == [5]
     assert [email.subject for email in EmailLog.query.all()] == ['Test']
     assert sorted(e.error_hash for e in ErrorRecord.query.all()) == KEPT_ERRORS
@@ -31,16 +30,13 @@ def test_by_hand_every_log_and_resolved_error_goes_but_not_the_active_ones(app, 
 
 def test_the_counts(app, sample_errors_in_db, sample_logs_in_db):
     stats = cleanup_service.get_stats()
-    assert stats['counts'] == {'query_logs': 2, 'email_logs': 2, 'total_errors': 4, 'active_errors': 2,
-                               'resolved_errors': 2}
+    assert stats['counts'] == {'query_logs': 2, 'email_logs': 2, 'active_errors': 2, 'resolved_errors': 2}
     assert set(stats['retention_config']) == {'log_retention_days', 'email_log_retention_days',
                                               'resolved_errors_retention_days'}
 
 
 def test_the_counts_of_an_empty_database(app):
-    stats = cleanup_service.get_stats()
-    assert stats['counts']['query_logs'] == stats['counts']['total_errors'] == 0
-    assert stats['oldest_records']['query_log'] is None
+    assert set(cleanup_service.get_stats()['counts'].values()) == {0}
 
 
 def test_a_cleanup_that_fails_deletes_nothing_and_the_others_go_on(app, sample_errors_in_db, sample_logs_in_db,
@@ -51,8 +47,8 @@ def test_a_cleanup_that_fails_deletes_nothing_and_the_others_go_on(app, sample_e
     with patch.object(db.session, 'commit', side_effect=Exception('database is locked')), \
             caplog.at_level(logging.ERROR, logger='errorengine.cleanup_service'):
         assert deleted(cleanup_service.run_full_cleanup()) == (0, 0, 0)
-    for kind in ('QueryLog', 'EmailLog', 'ErrorRecord'):
-        assert f'{kind} cleanup error: database is locked' in caplog.text
+    for kind in ('run logs', 'email logs', 'resolved errors'):
+        assert f'Cleanup of the {kind}: database is locked' in caplog.text
     # Nothing was deleted, and the next cleanup works
     assert deleted(cleanup_service.run_full_cleanup()) == (1, 1, 1)
 

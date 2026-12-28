@@ -2,26 +2,15 @@
 Where the rows of a query come from: its database connection, or an HTTP address that answers with JSON. A type
 of source reads the rows of a query, and the test of a source shows that read.
 """
-import logging
-import requests
 from urllib.parse import urljoin
+
+import requests
 from flask import current_app
-from errorengine.sources.db_drivers import TooManyRows, row_limit
-from errorengine.sources.db_drivers.base import Row
-from errorengine.utils import forbidden_destination, redact_secrets
 
-logger = logging.getLogger(__name__)
-
-# The answers that send the request elsewhere: HTTP sources and webhooks do not follow them
-REDIRECTS = (301, 302, 303, 307, 308)
-
-
-def _default_http_timeout() -> int:
-    """Timeout of HTTP calls: HTTP_TIMEOUT_SECONDS from the configuration (default 30 s)."""
-    try:
-        return current_app.config.get('HTTP_TIMEOUT_SECONDS', 30)
-    except RuntimeError:  # outside the Flask context
-        return 30
+from errorengine.models import db, DatabaseConnection
+from errorengine.sources.db_drivers import row_limit
+from errorengine.sources.db_drivers.base import Row, TooManyRows
+from errorengine.utils import REDIRECTS, forbidden_destination, redact_secrets
 
 
 class DatabaseSource:
@@ -90,7 +79,8 @@ class HttpSource:
                 # Default: header
                 headers[key_name] = key_value
         return {'method': method, 'headers': headers, 'json': body if method in ('POST', 'PUT', 'PATCH') else None,
-                'params': params, 'auth': auth, 'timeout': config.get('timeout') or _default_http_timeout()}
+                'params': params, 'auth': auth,
+                'timeout': config.get('timeout') or current_app.config['HTTP_TIMEOUT_SECONDS']}
 
     @staticmethod
     def _rows_at(data, response_path: str) -> list:
@@ -124,7 +114,6 @@ class HttpSource:
 
 
 def _connection(query):
-    from errorengine.models import db, DatabaseConnection
     if not query.db_connection_id:
         raise ValueError("No database connection: choose one in the query form")
     conn = db.session.get(DatabaseConnection, query.db_connection_id)

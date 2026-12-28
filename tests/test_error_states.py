@@ -10,9 +10,9 @@ import pytest
 from errorengine.models import db, ErrorRecord
 from errorengine.monitor_service import monitor_service
 from errorengine.scheduler import queries_with_due_retries
-from tests.helpers import make_query, read
-from tests import edges
 from errorengine.utils import get_utc_now
+from tests import edges
+from tests.helpers import make_query, read
 
 ROWS = [{'ID': str(i)} for i in range(3)]
 

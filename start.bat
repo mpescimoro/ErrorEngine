@@ -1,49 +1,35 @@
 @echo off
+REM Prepares Python, then starts ErrorEngine: the settings of the first start, the log and the address to open are up to
+REM serve.py
 setlocal
+cd /d "%~dp0"
 
-echo ========================================
-echo   ErrorEngine - Monitoring System
-echo ========================================
-echo.
+if exist venv goto dependencies
 
-REM Check for Python 3 with the py launcher
-py -3 --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [ERROR] Python 3 not found.
-    echo Install Python 3.11+ from https://python.org
-    echo Make sure the "py launcher" is installed.
+py -3 -c "import sys; sys.exit(sys.version_info < (3, 11))"
+if errorlevel 1 (
+    echo [ERROR] ErrorEngine needs Python 3.11+. Install it from https://python.org, with the "py launcher".
+    pause
+    exit /b 1
+)
+echo [INFO] Creating the virtual environment...
+py -3 -m venv venv
+if errorlevel 1 (
+    REM One left half made would pass for ready at the next start
+    rmdir /s /q venv
     pause
     exit /b 1
 )
 
-REM Show the Python version
-for /f "tokens=*" %%i in ('py -3 --version') do set PYVER=%%i
-echo [OK] Found: %PYVER%
-
-REM Create the virtual environment if missing
-if not exist "venv" (
-    echo.
-    echo [INFO] Creating the virtual environment...
-    py -3 -m venv venv
+:dependencies
+echo [INFO] Checking the dependencies, the first time takes a few minutes...
+venv\Scripts\python.exe -m pip install -r requirements.txt --quiet --disable-pip-version-check
+if errorlevel 1 (
+    echo [ERROR] The dependencies are not all installed: the reason is above.
+    pause
+    exit /b 1
 )
 
-REM Activate the virtual environment
-echo [INFO] Activating the virtual environment...
-call venv\Scripts\activate.bat
-
-REM Install the dependencies
-echo [INFO] Checking dependencies...
-pip install -r requirements.txt --quiet
-
-REM Start the production server (Waitress, a single process): serve.py reads .env
-REM by itself and also writes the log to logs\errorengine.log
-echo.
-echo ========================================
-echo   Server starting on http://localhost:5000
-echo   Press CTRL+C to stop
-echo ========================================
-echo.
-
-python serve.py
+venv\Scripts\python.exe serve.py --ask-password
 
 pause

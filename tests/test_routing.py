@@ -1,13 +1,14 @@
 """
-Routing: field names in any case, every operator, how rules and conditions pick the recipients, the summary.
+Routing: field names in any case, every operator, how rules and conditions pick the recipients and the channels.
 """
 import itertools
 
 import pytest
 
 from errorengine.models import NotificationChannel, RoutingCondition, db
-from errorengine.notifications.routing_service import (OPERATORS, apply_routing_rules, channels_for, evaluate_condition, get_field_value,
-                             get_operators_list, get_routing_summary, route_each)
+from errorengine.notifications.routing_service import (OPERATORS, apply_routing_rules, channels_for,
+                                                       evaluate_condition, get_operators_list, route_each)
+from errorengine.utils import field_value
 from tests.helpers import make_query
 
 CRITICAL = [('SEVERITY', 'CRITICAL')]
@@ -22,8 +23,8 @@ def routed(errors, *rules, **settings):
 
 def test_field_names_in_any_case():
     error = {'STATUS': 'ERROR', 'CODE': '001'}
-    assert get_field_value(error, 'STATUS') == get_field_value(error, 'status') == get_field_value(error, 'Status')
-    assert get_field_value(error, 'Status') == 'ERROR' and get_field_value(error, 'MISSING') is None
+    assert field_value(error, 'STATUS') == field_value(error, 'status') == field_value(error, 'Status') == 'ERROR'
+    assert field_value(error, 'MISSING') is None
 
 
 @pytest.mark.parametrize('operator, cases', [
@@ -50,14 +51,13 @@ def test_operators_matching_the_case(operator, cases):
 
 def test_operators_ignoring_the_case():
     """A regular expression keeps its meaning: \\D is not lowered to \\d, the match ignores the case instead."""
-    assert OPERATORS['in']['fn']('apple', 'APPLE,BANANA', False) is True
-    assert OPERATORS['regex']['fn']('error-001', r'ERROR-\d+', False) is True
-
-    def matches(pattern, value):
-        condition = RoutingCondition(field_name='CODE', operator='regex', value=pattern, case_sensitive=False)
+    def matches(operator, compared, value):
+        condition = RoutingCondition(field_name='CODE', operator=operator, value=compared, case_sensitive=False)
         return evaluate_condition({'CODE': value}, condition)
-    assert matches(r'^\D+$', 'ABC') and not matches(r'^\D+$', '123')
-    assert matches('^abc$', 'ABC')
+    assert matches('equals', 'abc', 'ABC') and matches('contains', 'B', 'abc')
+    assert matches('in', 'APPLE, BANANA', 'banana') and not matches('not_in', 'APPLE, BANANA', 'banana')
+    assert matches('regex', r'^\D+$', 'ABC') and not matches('regex', r'^\D+$', '123')
+    assert matches('regex', '^abc$', 'ABC')
 
 
 def test_operators_for_the_form():
@@ -150,7 +150,8 @@ class TestChannels:
         assert route_each(query, self.ERRORS)[1]['channels'] == ['IT room']
         query.routing_no_match_action = 'skip'
         assert channels_for(query, self.ERRORS) == [[ped.id], []]
-        assert get_routing_summary(query, self.ERRORS)['unmatched'] == 1
+        nowhere = route_each(query, self.ERRORS)[1]
+        assert (nowhere['rules'], nowhere['recipients'], nowhere['channels']) == ([], [], [])
 
     def test_a_channel_in_no_rule_receives_nothing(self, app, channels):
         query = make_query(name='Routed', channels=channels, routing_enabled=True,
@@ -158,16 +159,6 @@ class TestChannels:
         assert channels_for(query, self.ERRORS) == [[], []]
         assert route_each(query, self.ERRORS)[1] == {'error': self.ERRORS[1], 'rules': [], 'recipients': ['help@x.it'],
                                                     'channels': []}
-        assert get_routing_summary(query, self.ERRORS)['unmatched'] == 0
-
-
-def test_the_summary(app):
-    query = make_query(name='Classic', email_recipients='test@x.it')
-    summary = get_routing_summary(query, [{'ID': '1'}, {'ID': '2'}])
-    assert (summary['total_errors'], summary['routing_enabled']) == (2, False) and 'test@x.it' in summary['recipients']
-    query = make_query(name='Routed', routing_enabled=True, routing_no_match_action='skip',
-                       rules=[('x@x.it', [('SEVERITY', 'IMPOSSIBLE')])])
-    assert get_routing_summary(query, [{'ID': '1', 'SEVERITY': 'WARNING'}])['unmatched'] == 1
 
 
 @pytest.mark.parametrize('operator, result', [('is_empty', True), ('is_not_empty', False), ('equals', False),

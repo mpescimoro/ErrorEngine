@@ -6,8 +6,8 @@ import re
 import pytest
 
 from errorengine.models import db, ErrorRecord
-from tests.helpers import make_query
 from errorengine.utils import get_utc_now
+from tests.helpers import make_query
 
 
 def add_error(query, n, resolved=False):

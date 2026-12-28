@@ -18,8 +18,8 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from errorengine.notifications.channels.base import Sent
 from errorengine.models import db, ErrorRecord, EmailLog, NotificationChannel
+from errorengine.notifications.channels.base import Sent
 from tests import helpers
 from tests import edges
 
@@ -34,7 +34,7 @@ def config_from_env(**env):
     """Config values as config.py computes them from these environment variables."""
     clean = {k: v for k, v in os.environ.items() if not k.startswith(('MAIL_', 'M365_'))}
     clean.update(env)
-    code = ('import json; from errorengine import config; c = config.Config; print(json.dumps({k: getattr(c, k) for k in '
+    code = ('import json; from errorengine.config import Config as c; print(json.dumps({k: getattr(c, k) for k in '
             '("MAIL_SERVER", "MAIL_SECURITY", "MAIL_PORT", "MAIL_DEFAULT_SENDER")}))')
     out = subprocess.run([sys.executable, '-c', code], cwd=ROOT, env=clean,
                          capture_output=True, text=True, timeout=60)
@@ -177,7 +177,8 @@ class TestSmtp:
         from errorengine.notifications.email_service import email_service
         with edges.smtp_ssl() as smtp_ssl, caplog.at_level(logging.WARNING):
             smtp_ssl.return_value.sendmail.return_value = {'bad@x.it': (550, b'5.1.1 User\n unknown')}
-            result = email_service.send_system_notification(['ops@x.it', 'bad@x.it'], 'S', 'T', ['line'])
+            result = email_service.send_system_notification(['ops@x.it', 'bad@x.it'], 'S', 'T', ['line'],
+                                                            make_query(), 'monitor_failed')
         assert result['success'] is True and result['recipients'] == ['ops@x.it']
         assert EmailLog.query.one().error_message == 'Refused by the mail server: bad@x.it: 550 5.1.1 User unknown'
         assert 'bad@x.it: 550 5.1.1 User unknown' in caplog.text
@@ -438,7 +439,7 @@ class TestEmailOff:
         query = make_query(email_recipients='a@x.it')
         with edges.smtp() as smtp, edges.smtp_ssl() as smtp_ssl:
             notification = email_service.send_error_notification(query, [{'ID': 1}], ['ID'], ['a@x.it'])
-            service = email_service.send_system_notification(['a@x.it'], 'S', 'T', ['line'], query=query)
+            service = email_service.send_system_notification(['a@x.it'], 'S', 'T', ['line'], query, 'monitor_failed')
             test = email_service.test_email('a@x.it')
         assert notification['email_off'] and service['email_off']
         assert test == {'success': False, 'message': EMAIL_OFF_MESSAGE}

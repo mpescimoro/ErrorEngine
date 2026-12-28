@@ -3,7 +3,6 @@ Security: escaped names and messages, write statements in Test query, secrets ke
 messages and logs, no scheduler REST API, the production server (start scripts, settings
 checked at startup, one copy per port, orderly stop).
 """
-import ast
 import http.client
 import io
 import json
@@ -15,7 +14,6 @@ import signal
 import socket
 import subprocess
 import sys
-import time
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -25,46 +23,17 @@ import requests
 from flask import Flask
 from flask_apscheduler import APScheduler
 
+from errorengine import STATIC, TEMPLATES
 from errorengine.app import CONTENT_SECURITY_POLICY
-from errorengine.config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
+from errorengine.config import Config, DevelopmentConfig, ProductionConfig
 from errorengine.models import db, MonitoredQuery, DatabaseConnection, NotificationChannel, QueryLog
-from errorengine.utils import redact_secrets, RedactSecretsFilter
 from errorengine.sources.db_drivers import ALL_DRIVERS, write_keyword
 from errorengine.sources.db_drivers.reading import Reading
-from tests.helpers import job_result, make_channel, make_query
+from errorengine.utils import get_configured_timezone, redact_secrets, RedactSecretsFilter
 from tests import edges
+from tests.helpers import job_result, make_channel, make_query, project_copy, start
 
-from errorengine import PACKAGE, STATIC, TEMPLATES
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def project_copy(tmp_path):
-    """A copy of the project, a free port and the settings: serve.py writes its log next to itself
-    and reads the .env there."""
-    project = tmp_path / 'ErrorEngine'
-    shutil.copytree(ROOT, project, ignore=shutil.ignore_patterns(
-        '.git', 'venv', '.venv', 'logs', 'instance', 'lib', 'docs', 'tests', '__pycache__', '*.db', '.env'))
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        port = probe.getsockname()[1]
-    env = {name: os.environ[name] for name in ('PATH', 'SYSTEMROOT') if name in os.environ}
-    env.update(ERRORENGINE_HOST='127.0.0.1', ERRORENGINE_PORT=str(port),
-               ERRORENGINE_ENCRYPTION_KEY=TestingConfig.ENCRYPTION_KEY,
-               DATABASE_URL=f"sqlite:///{(tmp_path / 'ee.db').as_posix()}")
-    return project, port, env
-
-
-def start(project, port, env):
-    """serve.py, once its port answers."""
-    server = subprocess.Popen([sys.executable, str(project / 'serve.py')], env=env, stderr=subprocess.DEVNULL)
-    deadline = time.monotonic() + 60
-    while True:
-        try:
-            socket.create_connection(('127.0.0.1', port), timeout=1).close()
-            return server
-        except OSError:
-            assert server.poll() is None and time.monotonic() < deadline
-            time.sleep(0.1)
 
 
 NAME = "Order's errors <script>window.x=1</script>"
@@ -143,25 +112,31 @@ class TestConfirmationsAndXss:
         js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
         assert "dataset.confirm" in js and "addEventListener('submit'" in js
 
-    def test_channel_test_result_is_escaped(self, app, client):
-        channel = NotificationChannel(name='Webhook', channel_type='webhook')
-        db.session.add(channel)
-        db.session.commit()
-        assert 'js/pages/channel_form.js' in client.get(f'/channels/{channel.id}/edit').get_data(as_text=True)
-        js = (STATIC / 'js' / 'pages' / 'channel_form.js').read_text(encoding='utf-8')
-        assert 'escapeHtml(res.message)' in js and 'escapeHtml(e.message)' in js
-        assert "+ res.message +" not in js and "+ e.message +" not in js
-
-    def test_escape_html_also_escapes_quotes(self):
-        # The page scripts put values inside attributes too: value="..." of a routing condition
+    @staticmethod
+    def in_node(expression):
+        """What an expression gives with the functions of app.js."""
         node = shutil.which('node')
         if not node:
             pytest.skip('Node.js not installed')
         js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
-        function = re.search(r'^function escapeHtml\(text\) \{.*?^\}', js, re.S | re.M).group(0)
-        script = function + "\nprocess.stdout.write(escapeHtml(`<a title=\"x\">Tom's & co</a>`));"
+        functions = re.findall(r'^(?:function \w+\([^\n]*\) \{.*?^\}|const ICONS = \{.*?^\};)', js, re.S | re.M)
+        script = '\n'.join([*functions, f'process.stdout.write({expression});'])
         out = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=60)
-        assert out.stdout == '&lt;a title=&quot;x&quot;&gt;Tom&#39;s &amp; co&lt;/a&gt;', out.stderr
+        assert out.returncode == 0, out.stderr
+        return out.stdout
+
+    def test_escape_html_also_escapes_quotes(self):
+        # The page scripts put values inside attributes too: value="..." of a routing condition
+        assert self.in_node("escapeHtml(`<a title=\"x\">Tom's & co</a>`)") \
+            == '&lt;a title=&quot;x&quot;&gt;Tom&#39;s &amp; co&lt;/a&gt;'
+
+    def test_every_notice_of_the_scripts_is_escaped(self):
+        """What a server answers, as to the test of a channel, is text: the scripts write it with notice() alone."""
+        html = self.in_node("notice('danger', '<img src=x>', '<b>Error</b>')")
+        assert '&lt;img src=x&gt;' in html and '&lt;b&gt;Error&lt;/b&gt;' in html
+        assert '<img' not in html and '<b>' not in html
+        scripts = ''.join(path.read_text(encoding='utf-8') for path in (STATIC / 'js').rglob('*.js'))
+        assert scripts.count('class="alert alert-') == 1 and scripts.count('notice(') > 10
 
 
 class TestTestQuery:
@@ -607,9 +582,10 @@ class TestStartup:
 
     @pytest.mark.parametrize('script', ['start.bat', 'start.sh'])
     def test_scripts_start_serve_py(self, script):
-        content = (ROOT / script).read_text(encoding='utf-8')
-        assert 'python serve.py' in content
-        assert 'app.py' not in content
+        lines = [line.strip() for line in (ROOT / script).read_text(encoding='utf-8').splitlines()]
+        assert len([line for line in lines if re.search(r'python(\.exe)? serve\.py --ask-password$', line)]) == 1
+        # Nor the development server in another way
+        assert not [line for line in lines if 'flask' in line.lower() or 'errorengine.app' in line]
 
     def test_a_time_zone_that_does_not_exist_is_named_at_startup(self, caplog, monkeypatch):
         from errorengine import config
@@ -623,13 +599,14 @@ class TestStartup:
         with caplog.at_level(logging.WARNING, logger='errorengine.app'):
             app = create_app('testing')
         with app.app_context():
+            assert get_configured_timezone().key == 'UTC'
             db.engine.dispose()
         assert "TIMEZONE='Europe/Rom' is not a time zone" in caplog.text
 
     def test_the_session_key_is_new_at_every_start(self):
         """Not read from .env: a SECRET_KEY there changes nothing."""
         def key():
-            return subprocess.run([sys.executable, '-c', 'from errorengine import config; print(config.Config.SECRET_KEY)'],
+            return subprocess.run([sys.executable, '-c', 'from errorengine.config import Config as c; print(c.SECRET_KEY)'],
                                   cwd=ROOT, env=dict(os.environ, SECRET_KEY='k' * 64), capture_output=True,
                                   text=True, check=True).stdout.strip()
         first, second = key(), key()
@@ -673,7 +650,7 @@ class TestStartup:
 
     def test_attempts_and_threads_are_at_least_one(self):
         # 0, or less, works as 1 and does not stop ErrorEngine
-        code = 'from errorengine import config; print(config.Config.NOTIFY_ATTEMPTS, config.Config.SCHEDULER_MAX_WORKERS)'
+        code = 'from errorengine.config import Config as c; print(c.NOTIFY_ATTEMPTS, c.SCHEDULER_MAX_WORKERS)'
         result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, text=True,
                                 env=dict(os.environ, NOTIFY_ATTEMPTS='0', SCHEDULER_MAX_WORKERS='-3'))
         assert result.stdout.split() == ['1', '1'], result.stderr
@@ -701,7 +678,6 @@ class TestStartup:
         assert 'MAIL_PORT=2.5 in .env' in refused(MAIL_PORT='2.5')
         assert 'ERRORENGINE_HTTPS=yes in .env' in refused(ERRORENGINE_HTTPS='yes')
         assert 'ERRORENGINE_TRUSTED_PROXY=proxy.local in .env' in refused(ERRORENGINE_TRUSTED_PROXY='proxy.local')
-        assert 'ERRORENGINE_ENCRYPTION_KEY is missing' in refused(ERRORENGINE_ENCRYPTION_KEY='')
 
         first = start(project, port, env)
         try:
@@ -770,13 +746,20 @@ class TestStartup:
         assert any(l.startswith('waitress==') and ';' not in l for l in lines)
         assert not any(l.startswith('gunicorn') for l in lines)
 
-    def test_development_server_local_only_without_reloader(self):
-        tree = ast.parse((PACKAGE / 'app.py').read_text(encoding='utf-8'))
-        main = next(node for node in tree.body if isinstance(node, ast.If)
-                    and ast.unparse(node.test) == "__name__ == '__main__'")
-        run = next(node for node in ast.walk(main) if isinstance(node, ast.Call)
-                   and isinstance(node.func, ast.Attribute) and node.func.attr == 'run')
-        kwargs = {k.arg: k.value for k in run.keywords}
-        assert ast.literal_eval(kwargs['host']) == '127.0.0.1'
-        assert ast.literal_eval(kwargs['use_reloader']) is False
-        assert not (isinstance(kwargs['debug'], ast.Constant) and kwargs['debug'].value is True)
+    def test_the_development_server_of_the_contributing_page(self, tmp_path):
+        """Its command reads .env, listens on this computer only and starts one scheduler, as it has no reloader."""
+        contributing = (ROOT / '.github' / 'CONTRIBUTING.md').read_text(encoding='utf-8')
+        command = re.search(r'`(flask --app [^`]+)`', contributing).group(1).split()
+        project, port, env = project_copy(tmp_path)
+        settings = {name: env.pop(name) for name in ('ERRORENGINE_ENCRYPTION_KEY', 'DATABASE_URL')}
+        (project / '.env').write_text(''.join(f'{name}={value}\n' for name, value in settings.items()))
+        with open(tmp_path / 'log', 'w', encoding='utf-8') as log:
+            server = start(project, port, env, ['-m', *command, '--port', str(port)], stderr=log)
+            try:
+                assert requests.get(f'http://127.0.0.1:{port}/login', timeout=30).status_code == 200
+            finally:
+                server.kill()
+                server.wait()
+        written = (tmp_path / 'log').read_text(encoding='utf-8')
+        assert f'Running on http://127.0.0.1:{port}' in written and written.count('Scheduler started') == 1
+        assert (tmp_path / 'ee.db').exists()

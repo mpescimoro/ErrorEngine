@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-{% from "_delivery.html" import delivery_state %}
+{% from "_error.html" import delivery_state, error_actions, error_fields, error_state %}
 {% from "_pagination.html" import page_links %}
-{% from "_error_actions.html" import error_state, error_actions %}
 {% set live_reload = true %}  {# reload the page when errors change #}
 
 {% set view_title = {'assigned': 'Assigned errors', 'ignored': 'Ignored errors'}.get(selected_state, 'Active errors') %}
@@ -17,7 +16,7 @@
         <span class="badge badge-danger">{{ pagination.total }}</span>
         {% endif %}
     </h1>
-    
+
     <!-- Filters: the views, the queries with errors in the view, the notifications (none for the ignored errors) -->
     {% if queries or state_counts.assigned or state_counts.ignored or selected_state %}
     <form method="GET" class="flex flex-wrap items-center gap-sm">
@@ -67,9 +66,6 @@
             </thead>
             <tbody>
                 {% for error in errors %}
-                {% set data = error.get_error_data() %}
-                {% set items_list = data.items()|list %}
-                {% set max_show = 3 %}
                 <tr>
                     <td>
                         <a href="{{ url_for('main.query_detail', query_id=error.query_id) }}" class="query-name">
@@ -77,41 +73,11 @@
                         </a>
                     </td>
                     <td>
-                        <div class="max-w-400">
-                            <!-- Preview of the first fields -->
-                            {% for key, value in items_list[:max_show] %}
-                            <div class="truncate" title="{{ key }}: {{ value }}">
-                                <span class="text-muted">{{ key }}:</span> 
-                                <strong>{{ value }}</strong>
-                            </div>
-                            {% endfor %}
-                            
-                            <!-- Link to expand when there are more fields -->
-                            {% if items_list|length > max_show %}
-                            <button type="button" 
-                                    class="expandable-trigger"
-                                    data-action="error-expand" data-error-id="{{ error.id }}"
-                                    aria-expanded="false"
-                                    aria-controls="error-details-{{ error.id }}">
-                                <i class="bi bi-chevron-down"></i>
-                                +{{ items_list|length - max_show }} more {{ 'field' if items_list|length - max_show == 1 else 'fields' }}
-                            </button>
-                            
-                            <!-- Expandable content -->
-                            <div id="error-details-{{ error.id }}" class="expandable-content">
-                                {% for key, value in items_list %}
-                                <div class="error-field">
-                                    <span class="error-field-key">{{ key }}:</span>
-                                    <span class="error-field-value">{{ value }}</span>
-                                </div>
-                                {% endfor %}
-                            </div>
-                            {% endif %}
-                        </div>
+                        <div class="max-w-400">{{ error_fields(error) }}</div>
                     </td>
                     <td>
-                        <!-- Who received the notification by email: first addresses, the others expandable -->
-                        {% set recipients = error.get_notified_to() %}
+                        {# Who received the notification by email: the first addresses, and a button for the others #}
+                        {% set recipients, max_show = error.get_notified_to(), 3 %}
                         {% if recipients %}
                         <div class="max-w-240">
                             {% for address in recipients[:max_show] %}
@@ -143,7 +109,7 @@
                     </td>
                     <td>
                         <span title="{{ error.first_seen_at|localtime('%d/%m/%Y %H:%M:%S') }}">
-                            {{ error.first_seen_at|localtime('%d/%m/%y %H:%M') }}                        
+                            {{ error.first_seen_at|localtime('%d/%m/%y %H:%M') }}
                         </span>
                     </td>
                     <td>

@@ -15,11 +15,11 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import Connection
 
 from errorengine import config
-from errorengine.sources import data_sources
 from errorengine.app import create_app
 from errorengine.encryption import PREFIX, REBUILD_MARKER, UnreadableSecret, encrypt_saved_secrets, read_keys
 from errorengine.models import db, DatabaseConnection, MonitoredQuery, NotificationChannel
 from errorengine.notifications.notification_service import notification_service
+from errorengine.sources import data_sources
 
 SECRETS = ('db-password-1', 'api-token-2', 'header-secret-3', 'https://hooks.example.com/secret-4',
            'hook-header-5', '123456:telegram-token-6', 'https://teams.example.com/secret-7')
@@ -180,7 +180,8 @@ class TestAtStart:
                 raise OSError('database or disk is full')
             return original(self, statement, *args, **kwargs)
 
-        with patch.object(Connection, 'exec_driver_sql', disk_full), caplog.at_level(logging.WARNING, 'errorengine.encryption'):
+        with patch.object(Connection, 'exec_driver_sql', disk_full), \
+                caplog.at_level(logging.WARNING, 'errorengine.encryption'):
             found = encrypt_saved_secrets()
         assert (found['saved'], found['rebuilt']) == (True, False)
         assert 'may still hold passwords encrypted with the older key' in caplog.text

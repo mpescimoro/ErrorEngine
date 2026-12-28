@@ -9,8 +9,8 @@ import pytest
 
 from errorengine.models import db, EmailLog
 from tests import helpers
-from tests.helpers import make_channel
 from tests import edges
+from tests.helpers import make_channel
 
 
 make_query = partial(helpers.make_query, name='Critical')

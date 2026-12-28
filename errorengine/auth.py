@@ -80,8 +80,7 @@ def init_auth(app):
     if not app.config.get('LOGIN_DISABLED'):
         problem = _configuration_problem(app.config)
         if problem:
-            logger.warning(f"Login not configured. {problem} "
-                           "Until it is fixed, nobody can open the interface.")
+            logger.warning(f"{problem} Until then nobody can sign in")
     token = app.config.get('API_TOKEN')
     if token and len(token) < MIN_TOKEN_LENGTH:
         logger.warning(f"ERRORENGINE_API_TOKEN is shorter than {MIN_TOKEN_LENGTH} characters: scripts that use "
@@ -91,7 +90,8 @@ def init_auth(app):
 def _configuration_problem(config) -> str:
     """What is missing to use the login (empty string when everything is fine)."""
     if not config.get('LOGIN_PASSWORD_HASH'):
-        return "ERRORENGINE_PASSWORD_HASH is missing from the server's .env file."
+        return ("There is no password yet (ERRORENGINE_PASSWORD_HASH in .env): start ErrorEngine in a terminal with "
+                "start.bat or start.sh, which ask for it.")
     return ''
 
 

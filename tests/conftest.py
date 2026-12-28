@@ -1,16 +1,13 @@
 """
 Shared fixtures: the app on an in-memory database (or a file), a sample query with its errors and logs.
 """
-import pytest
-import sys
-import os
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from datetime import timedelta
+
+import pytest
+
 from errorengine.app import create_app
-from errorengine.models import (db, MonitoredQuery, RoutingRule, RoutingCondition,
-                    ErrorRecord, QueryLog, EmailLog, DatabaseConnection)
+from errorengine.models import (db, MonitoredQuery, RoutingRule, RoutingCondition, ErrorRecord, QueryLog, EmailLog,
+                                DatabaseConnection)
 from errorengine.utils import get_utc_now
 
 
@@ -18,7 +15,7 @@ from errorengine.utils import get_utc_now
 def app():
     """The app on an in-memory SQLite database, new for each test."""
     app = create_app('testing')
-    
+
     with app.app_context():
         db.create_all()
         yield app
@@ -69,7 +66,7 @@ def sample_query(app):
         query = MonitoredQuery(
             name='Test Query',
             description='Test query',
-            source_type='oracle',
+            source_type='database',
             sql_query='SELECT * FROM TEST_TABLE WHERE STATUS = \'ERROR\'',
             key_fields='ID,CODE',
             email_subject='[Test] Errors: {query_name}',
@@ -91,7 +88,7 @@ def sample_query_with_routing(app, sample_query):
         query = db.session.get(MonitoredQuery, sample_query.id)
         query.routing_enabled = True
         query.routing_default_recipients = 'default@example.com'
-        
+
         rule1 = RoutingRule(
             query_id=query.id,
             name='Critical errors',
@@ -103,7 +100,7 @@ def sample_query_with_routing(app, sample_query):
         )
         db.session.add(rule1)
         db.session.flush()
-        
+
         cond1 = RoutingCondition(
             rule_id=rule1.id,
             field_name='SEVERITY',
@@ -112,7 +109,7 @@ def sample_query_with_routing(app, sample_query):
             case_sensitive=False
         )
         db.session.add(cond1)
-        
+
         rule2 = RoutingRule(
             query_id=query.id,
             name='Warning',
@@ -123,7 +120,7 @@ def sample_query_with_routing(app, sample_query):
         )
         db.session.add(rule2)
         db.session.flush()
-        
+
         cond2 = RoutingCondition(
             rule_id=rule2.id,
             field_name='SEVERITY',
@@ -132,7 +129,7 @@ def sample_query_with_routing(app, sample_query):
             case_sensitive=False
         )
         db.session.add(cond2)
-        
+
         db.session.commit()
         db.session.refresh(query)
         yield query
@@ -143,7 +140,7 @@ def sample_errors_in_db(app, sample_query):
     """Errors of sample_query: 2 active (one notified), one resolved an hour ago, one 100 days ago."""
     with app.app_context():
         now = get_utc_now()
-        
+
         e1 = ErrorRecord(
             query_id=sample_query.id,
             error_hash='hash_active_001',
@@ -151,14 +148,14 @@ def sample_errors_in_db(app, sample_query):
             email_sent_at=now - timedelta(hours=2),
         )
         e1.set_error_data({'ID': '001', 'CODE': 'ERR001', 'SEVERITY': 'CRITICAL'})
-        
+
         e2 = ErrorRecord(
             query_id=sample_query.id,
             error_hash='hash_active_002',
             email_sent=False,
         )
         e2.set_error_data({'ID': '002', 'CODE': 'ERR002', 'SEVERITY': 'WARNING'})
-        
+
         e3 = ErrorRecord(
             query_id=sample_query.id,
             error_hash='hash_resolved_recent',
@@ -166,7 +163,7 @@ def sample_errors_in_db(app, sample_query):
             resolved_at=now - timedelta(hours=1),
         )
         e3.set_error_data({'ID': '003', 'CODE': 'ERR003', 'SEVERITY': 'INFO'})
-        
+
         e4 = ErrorRecord(
             query_id=sample_query.id,
             error_hash='hash_resolved_old',
@@ -174,7 +171,7 @@ def sample_errors_in_db(app, sample_query):
             resolved_at=now - timedelta(days=100),
         )
         e4.set_error_data({'ID': '004', 'CODE': 'ERR004', 'SEVERITY': 'INFO'})
-        
+
         db.session.add_all([e1, e2, e3, e4])
         db.session.commit()
         yield {'active': [e1, e2], 'resolved': [e3, e4]}
@@ -185,7 +182,7 @@ def sample_logs_in_db(app, sample_query):
     """A run log and an email of 15 minutes ago, and older ones: a run of 60 days ago, an email of 120."""
     with app.app_context():
         now = get_utc_now()
-        
+
         log_recent = QueryLog(
             query_id=sample_query.id,
             status='success',
@@ -198,7 +195,7 @@ def sample_logs_in_db(app, sample_query):
         db.session.add(log_recent)
         db.session.flush()
         log_recent.executed_at = now - timedelta(minutes=15)
-        
+
         log_old = QueryLog(
             query_id=sample_query.id,
             status='success',
@@ -211,7 +208,7 @@ def sample_logs_in_db(app, sample_query):
         db.session.add(log_old)
         db.session.flush()
         log_old.executed_at = now - timedelta(days=60)
-        
+
         email_recent = EmailLog(
             query_id=sample_query.id,
             recipients='test@example.com',
@@ -223,7 +220,7 @@ def sample_logs_in_db(app, sample_query):
         db.session.add(email_recent)
         db.session.flush()
         email_recent.sent_at = now - timedelta(minutes=15)
-        
+
         email_old = EmailLog(
             query_id=sample_query.id,
             recipients='test@example.com',
@@ -235,7 +232,7 @@ def sample_logs_in_db(app, sample_query):
         db.session.add(email_old)
         db.session.flush()
         email_old.sent_at = now - timedelta(days=120)
-        
+
         db.session.commit()
         yield {
             'logs': [log_recent, log_old],

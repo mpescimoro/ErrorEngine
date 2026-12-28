@@ -8,8 +8,7 @@ from urllib.parse import urljoin
 
 import requests
 
-from errorengine.sources.data_sources import REDIRECTS
-from errorengine.utils import forbidden_destination, redact_secrets
+from errorengine.utils import REDIRECTS, forbidden_destination, redact_secrets
 
 ERROR_EVENTS = ('errors_detected', 'errors_reminder')
 

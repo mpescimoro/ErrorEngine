@@ -3,13 +3,12 @@ The check of a query: errors found, seen again and resolved, the time window, a 
 logs, key fields, disabled connections, the data of an active error.
 """
 from datetime import datetime, time, timedelta
-from unittest.mock import patch
 
 from errorengine.models import db, ErrorRecord, QueryLog, DatabaseConnection
 from errorengine.monitor_service import monitor_service
-from tests.helpers import make_query, read
-from tests import edges
 from errorengine.utils import get_utc_now
+from tests import edges
+from tests.helpers import fixed_clock, make_query, read
 
 ROWS = [{'ID': '001', 'CODE': 'ERR001'}, {'ID': '002', 'CODE': 'ERR002'}]
 
@@ -41,7 +40,7 @@ def test_errors_found_seen_again_and_resolved(app, sample_query):
 def test_the_time_window_unless_forced(app, sample_query):
     sample_query.schedule_start_time, sample_query.schedule_end_time = time(8, 0), time(10, 0)
     db.session.commit()
-    with patch.object(sample_query, '_get_local_now', return_value=datetime(2025, 2, 10, 22, 0)):
+    with fixed_clock(datetime(2025, 2, 10, 22, 0)):
         result, source = check(sample_query, [], force=False)
     assert result['status'] == 'skipped' and not source.called
     result, source = check(sample_query, [])
@@ -66,13 +65,12 @@ def test_statistics_and_log_of_a_run(app, sample_query):
 def test_active_errors_and_status(app, sample_query, sample_errors_in_db):
     # The fixture: 2 active errors, 2 resolved
     assert len(monitor_service.get_active_errors(sample_query.id)) == len(monitor_service.get_active_errors()) == 2
-    status = monitor_service.get_query_status(sample_query.id)
+    status = monitor_service.get_query_status(sample_query)
     assert status['name'] == 'Test Query' and {'active_errors', 'is_active'} <= set(status)
     assert status['last_execution'] is None                # never run
     check(sample_query, ROWS)
-    last = monitor_service.get_query_status(sample_query.id)['last_execution']
+    last = monitor_service.get_query_status(sample_query)['last_execution']
     assert (last['status'], last['rows_returned']) == ('success', 2)
-    assert 'error' in monitor_service.get_query_status(99999)
 
 
 class TestKeyFields:

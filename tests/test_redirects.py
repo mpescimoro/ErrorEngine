@@ -7,9 +7,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from errorengine.sources.data_sources import HttpSource
 from errorengine.models import db, MonitoredQuery, NotificationChannel
 from errorengine.notifications.notification_service import notification_service
+from errorengine.sources.data_sources import HttpSource
 
 
 @pytest.fixture

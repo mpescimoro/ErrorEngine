@@ -1,42 +1,23 @@
 #!/bin/bash
+# Prepares Python, then starts ErrorEngine: the settings of the first start, the log and the address to open are up to
+# serve.py
+cd "$(dirname "$0")" || exit 1
 
-echo "========================================"
-echo "  ErrorEngine - Monitoring System"
-echo "========================================"
-echo
+if [ ! -d venv ]; then
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        echo "[ERROR] ErrorEngine needs Python 3.11+. Install it, e.g. with: sudo apt install python3 python3-venv"
+        echo "If it is there under another name, first run: python3.12 -m venv venv (with its version)"
+        exit 1
+    fi
+    echo "[INFO] Creating the virtual environment..."
+    # One left half made would pass for ready at the next start
+    python3 -m venv venv || { rm -rf venv; exit 1; }
+fi
 
-# Check for Python 3
-if ! command -v python3 &> /dev/null; then
-    echo "[ERROR] Python 3 not found."
-    echo "Install Python 3.11+ with: sudo apt install python3 python3-venv python3-pip"
+echo "[INFO] Checking the dependencies (the first time takes a few minutes)..."
+if ! venv/bin/python -m pip install -r requirements.txt --quiet --disable-pip-version-check; then
+    echo "[ERROR] The dependencies are not all installed: the reason is above."
     exit 1
 fi
 
-PYVER=$(python3 --version)
-echo "[OK] Found: $PYVER"
-
-# Create the virtual environment if missing
-if [ ! -d "venv" ]; then
-    echo
-    echo "[INFO] Creating the virtual environment..."
-    python3 -m venv venv
-fi
-
-# Activate the virtual environment
-echo "[INFO] Activating the virtual environment..."
-source venv/bin/activate
-
-# Install the dependencies
-echo "[INFO] Checking dependencies..."
-pip install -r requirements.txt --quiet
-
-# Start the production server (Waitress, a single process): serve.py reads .env
-# by itself and also writes the log to logs/errorengine.log
-echo
-echo "========================================"
-echo "  Server starting on http://localhost:5000"
-echo "  Press CTRL+C to stop"
-echo "========================================"
-echo
-
-python serve.py
+exec venv/bin/python serve.py --ask-password

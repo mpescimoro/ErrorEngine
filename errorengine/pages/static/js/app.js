@@ -19,6 +19,35 @@ function escapeHtml(text) {
 }
 
 /**
+ * A number with its noun: 1 row, 3 rows
+ */
+function counted(number, one) {
+    return `${number} ${one}${number === 1 ? '' : 's'}`;
+}
+
+const ICONS = {
+    success: 'bi-check-circle-fill',
+    warning: 'bi-exclamation-triangle-fill',
+    danger: 'bi-x-circle-fill',
+    info: 'bi-info-circle-fill'
+};
+
+/**
+ * The HTML of a notice inside a page, its title and its text escaped
+ */
+function notice(type, text, title = '', classes = '') {
+    return `
+        <div class="alert alert-${type} ${classes}" role="alert">
+            <i class="alert-icon bi ${ICONS[type]}"></i>
+            <div class="alert-content">
+                ${title ? `<div class="alert-title">${escapeHtml(title)}</div>` : ''}
+                ${escapeHtml(text)}
+            </div>
+        </div>
+    `;
+}
+
+/**
  * Asks for confirmation before submitting forms with data-confirm (e.g. deletions).
  * The text lives in an attribute, not in inline JavaScript: a name with apostrophes
  * or with code in it stays text, and the confirmation always appears.
@@ -61,19 +90,19 @@ const api = {
                 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || ''
             }
         };
-        
+
         if (data && method !== 'GET') {
             options.body = JSON.stringify(data);
         }
-        
+
         try {
             const response = await fetch(url, options);
             const result = await response.json();
-            
+
             if (!response.ok) {
                 throw new Error(result.message || `HTTP ${response.status}`);
             }
-            
+
             return result;
         } catch (error) {
             if (error.name === 'TypeError' && error.message.includes('fetch')) {
@@ -82,7 +111,7 @@ const api = {
             throw error;
         }
     },
-    
+
     get(url) { return this.request(url, 'GET'); },
     post(url, data) { return this.request(url, 'POST', data); },
 
@@ -104,163 +133,92 @@ const api = {
 // --- Toasts ---
 
 const toast = {
-    container: null,
-    
-    init() {
-        if (!this.container) {
-            this.container = document.createElement('div');
-            this.container.className = 'toast-container';
-            this.container.setAttribute('role', 'alert');
-            this.container.setAttribute('aria-live', 'polite');
-            document.body.appendChild(this.container);
-        }
-    },
-    
-    show(message, type = 'info', duration = 4000) {
-        this.init();
-        
-        const icons = {
-            success: 'bi-check-circle-fill',
-            warning: 'bi-exclamation-triangle-fill',
-            danger: 'bi-x-circle-fill',
-            info: 'bi-info-circle-fill'
-        };
-        
+    show(message, type) {
         const toastEl = document.createElement('div');
         toastEl.className = `toast toast-${type}`;
         toastEl.innerHTML = `
-            <i class="toast-icon bi ${icons[type] || icons.info}"></i>
+            <i class="toast-icon bi ${ICONS[type]}"></i>
             <div class="toast-content">${escapeHtml(message)}</div>
             <button class="toast-close" aria-label="Close notification">&times;</button>
         `;
-        
-        this.container.appendChild(toastEl);
-        
-        const closeBtn = toastEl.querySelector('.toast-close');
+        document.querySelector('.toast-container').appendChild(toastEl);
+
         const hide = () => {
             toastEl.classList.add('hiding');
             setTimeout(() => toastEl.remove(), 300);
         };
-        
-        closeBtn.addEventListener('click', hide);
-        
-        if (duration > 0) {
-            setTimeout(hide, duration);
-        }
-        
-        return toastEl;
+        toastEl.querySelector('.toast-close').addEventListener('click', hide);
+        setTimeout(hide, 4000);
     },
-    
-    success(message) { return this.show(message, 'success'); },
-    warning(message) { return this.show(message, 'warning'); },
-    error(message) { return this.show(message, 'danger'); },
-    info(message) { return this.show(message, 'info'); }
+
+    success(message) { this.show(message, 'success'); },
+    warning(message) { this.show(message, 'warning'); },
+    error(message) { this.show(message, 'danger'); },
+    info(message) { this.show(message, 'info'); }
 };
 
 // --- Form validation ---
 
+// ASCII without spaces, as on the server (validators.py): smtplib cannot send to other letters
+const EMAIL_PATTERN = /^[\x21-\x3f\x41-\x7e]+@[\x21-\x3f\x41-\x7e]+\.[\x21-\x3f\x41-\x7e]+$/;
+
 const validator = {
-    patterns: {
-        // ASCII without spaces, as on the server (validators.py): smtplib cannot send to other letters
-        email: /^[\x21-\x3f\x41-\x7e]+@[\x21-\x3f\x41-\x7e]+\.[\x21-\x3f\x41-\x7e]+$/,
-        name: /^[\w\s\-àèéìòù]+$/i,
-        fieldName: /^[a-zA-Z_][a-zA-Z0-9_]*$/
-    },
-    
     /**
-     * Validate a single field
+     * What is wrong with a field; empty when nothing is
      */
-    validateField(input) {
+    problemOf(input) {
         const value = input.value.trim();
         const rules = input.dataset;
-        let isValid = true;
-        let errorMessage = '';
-        
-        if (rules.required !== undefined && !value) {
-            isValid = false;
-            errorMessage = 'Required field';
-        }
-        
-        if (isValid && rules.minLength && value.length < parseInt(rules.minLength)) {
-            isValid = false;
-            errorMessage = `Minimum ${rules.minLength} characters`;
-        }
-        
-        if (isValid && rules.maxLength && value.length > parseInt(rules.maxLength)) {
-            isValid = false;
-            errorMessage = `Maximum ${rules.maxLength} characters`;
-        }
-        
-        if (isValid && rules.pattern && value) {
-            const pattern = this.patterns[rules.pattern];
-            if (pattern && !pattern.test(value)) {
-                isValid = false;
-                errorMessage = rules.patternMessage || 'Invalid format';
-            }
-        }
-        
-        if (isValid && input.type === 'email' && value) {
-            if (!this.patterns.email.test(value)) {
-                isValid = false;
-                errorMessage = 'Invalid email';
-            }
-        }
-        
+
+        if (rules.required !== undefined && !value) return 'Required field';
+        if (rules.minLength && value.length < parseInt(rules.minLength)) return `Minimum ${rules.minLength} characters`;
+        if (rules.maxLength && value.length > parseInt(rules.maxLength)) return `Maximum ${rules.maxLength} characters`;
+
         // data-email-list has no value: its dataset entry is '', so present, not true
-        if (isValid && rules.emailList !== undefined && value) {
-            const emails = value.split(',').map(e => e.trim()).filter(e => e);
-            for (const email of emails) {
-                if (!this.patterns.email.test(email)) {
-                    isValid = false;
-                    errorMessage = `Invalid email: ${email}`;
-                    break;
-                }
-            }
+        if (rules.emailList !== undefined) {
+            const wrong = value.split(',').map(e => e.trim()).find(e => e && !EMAIL_PATTERN.test(e));
+            if (wrong) return `Invalid email: ${wrong}`;
         }
-        
-        if (isValid && input.type === 'number' && value) {
+        if (input.type === 'number' && value) {
             const num = parseFloat(value);
-            if (input.min && num < parseFloat(input.min)) {
-                isValid = false;
-                errorMessage = `Minimum value: ${input.min}`;
-            }
-            if (input.max && num > parseFloat(input.max)) {
-                isValid = false;
-                errorMessage = `Maximum value: ${input.max}`;
-            }
+            if (input.min && num < parseFloat(input.min)) return `Minimum value: ${input.min}`;
+            if (input.max && num > parseFloat(input.max)) return `Maximum value: ${input.max}`;
         }
-        
-        this.setFieldState(input, isValid, errorMessage);
-        
-        return isValid;
+        return '';
     },
-    
+
     /**
-     * Update field visual state
+     * Checks a field, and shows what is wrong with it below: true when nothing is
      */
-    setFieldState(input, isValid, errorMessage = '') {
+    validateField(input) {
+        const problem = this.problemOf(input);
+        input.classList.toggle('is-invalid', problem !== '');
+        input.setAttribute('aria-invalid', problem !== '');
+
         const formGroup = input.closest('.form-group');
-        let errorEl = formGroup?.querySelector('.form-error');
-        
-        input.classList.toggle('is-invalid', !isValid);
-        input.setAttribute('aria-invalid', !isValid);
-        
         if (formGroup) {
-            if (!isValid && errorMessage) {
-                if (!errorEl) {
-                    errorEl = document.createElement('div');
-                    errorEl.className = 'form-error';
-                    errorEl.setAttribute('role', 'alert');
-                    formGroup.appendChild(errorEl);
-                }
-                errorEl.textContent = errorMessage;
-                input.setAttribute('aria-describedby', errorEl.id || '');
-            } else if (errorEl) {
-                errorEl.remove();
+            // Its own for each field, as a group can hold two; read by screen readers after the help of the field
+            const id = `${input.id || input.name}-error`;
+            const described = (input.getAttribute('aria-describedby') || '').split(' ').filter(part => part && part !== id);
+            document.getElementById(id)?.remove();
+            if (problem) {
+                const errorEl = document.createElement('div');
+                errorEl.id = id;
+                errorEl.className = 'form-error';
+                errorEl.setAttribute('role', 'alert');
+                errorEl.textContent = problem;
+                formGroup.appendChild(errorEl);
+                described.push(id);
+            }
+            if (described.length) {
+                input.setAttribute('aria-describedby', described.join(' '));
+            } else {
+                input.removeAttribute('aria-describedby');
             }
         }
+        return problem === '';
     },
-    
+
     /**
      * Validate entire form
      */
@@ -268,37 +226,37 @@ const validator = {
         const inputs = form.querySelectorAll('input, textarea, select');
         let isValid = true;
         let firstInvalid = null;
-        
+
         inputs.forEach(input => {
             if (!this.validateField(input)) {
                 isValid = false;
                 if (!firstInvalid) firstInvalid = input;
             }
         });
-        
+
         if (firstInvalid) {
             firstInvalid.focus();
         }
-        
+
         return isValid;
     },
-    
+
     /**
      * Setup real-time validation on form
      */
     setupForm(form) {
         const inputs = form.querySelectorAll('input, textarea, select');
-        
+
         inputs.forEach(input => {
             input.addEventListener('blur', () => this.validateField(input));
-            
+
             input.addEventListener('input', debounce(() => {
                 if (input.classList.contains('is-invalid')) {
                     this.validateField(input);
                 }
             }, 300));
         });
-        
+
         form.addEventListener('submit', (e) => {
             if (!this.validateForm(form)) {
                 e.preventDefault();
@@ -312,47 +270,47 @@ const validator = {
 
 const modal = {
     current: null,
-    
+
     open(modalId) {
         const modalEl = document.getElementById(modalId);
         if (!modalEl) return;
-        
+
         let backdrop = document.querySelector('.modal-backdrop');
         if (!backdrop) {
             backdrop = document.createElement('div');
             backdrop.className = 'modal-backdrop';
             document.body.appendChild(backdrop);
         }
-        
+
         modalEl.classList.add('show');
         backdrop.classList.add('show');
         document.body.style.overflow = 'hidden';
-        
+
         setTimeout(() => {
             const firstInput = modalEl.querySelector('input, textarea, select');
             if (firstInput) firstInput.focus();
         }, 100);
-        
+
         this.current = modalEl;
-        
+
         backdrop.onclick = () => this.close();
-        
+
         document.addEventListener('keydown', this.handleEscape);
     },
-    
+
     close() {
         if (!this.current) return;
-        
+
         const backdrop = document.querySelector('.modal-backdrop');
-        
+
         this.current.classList.remove('show');
         if (backdrop) backdrop.classList.remove('show');
         document.body.style.overflow = '';
-        
+
         this.current = null;
         document.removeEventListener('keydown', this.handleEscape);
     },
-    
+
     handleEscape(e) {
         if (e.key === 'Escape') {
             modal.close();
@@ -365,20 +323,16 @@ const modal = {
 const sidebar = {
     init() {
         const toggle = document.querySelector('.sidebar-toggle');
-        const sidebarEl = document.querySelector('.sidebar');
+        const menu = document.querySelector('.sidebar');
         const backdrop = document.querySelector('.sidebar-backdrop');
-        
-        if (toggle && sidebarEl) {
-            toggle.addEventListener('click', () => {
-                sidebarEl.classList.toggle('open');
-                backdrop?.classList.toggle('show');
-            });
-            
-            backdrop?.addEventListener('click', () => {
-                sidebarEl.classList.remove('open');
-                backdrop.classList.remove('show');
-            });
-        }
+
+        const show = (open) => {
+            menu.classList.toggle('open', open);
+            backdrop.classList.toggle('show', open);
+            toggle.setAttribute('aria-expanded', open);
+        };
+        toggle.addEventListener('click', () => show(!menu.classList.contains('open')));
+        backdrop.addEventListener('click', () => show(false));
     }
 };
 
@@ -386,7 +340,7 @@ const sidebar = {
 
 const clock = {
     element: null,
-    
+
     init() {
         this.element = document.getElementById('currentTime');
         if (this.element) {
@@ -394,14 +348,14 @@ const clock = {
             setInterval(() => this.update(), 1000);
         }
     },
-    
+
     update() {
         if (this.element) {
             this.element.textContent = new Date().toLocaleString('en-GB', {
                 weekday: 'short',
                 day: '2-digit',
                 month: '2-digit',
-				year: '2-digit',
+                year: '2-digit',
                 hour: '2-digit',
                 minute: '2-digit'
             });
@@ -417,12 +371,12 @@ const queryManager = {
      */
     async run(queryId) {
         toast.info('Running...');
-        
+
         try {
             const result = await api.job(`/api/queries/${queryId}/run`);
-            
+
             if (result.status === 'success') {
-                toast.success(`Done: ${result.rows_returned} rows, ${result.new_errors} new errors`);
+                toast.success(`Done: ${counted(result.rows_returned, 'row')}, ${counted(result.new_errors, 'new error')}`);
                 // The source was read, but the notifications did not all go out
                 if (result.error_message) toast.warning(result.error_message);
             } else if (result.status === 'skipped') {
@@ -430,14 +384,14 @@ const queryManager = {
             } else {
                 toast.error(result.error_message || 'Unknown error');
             }
-            
+
             setTimeout(() => location.reload(), 1500);
-            
+
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
     },
-    
+
     /**
      * Toggle query active state
      */
@@ -461,7 +415,7 @@ const errorManager = {
     async resolve(errorId) {
         if (!confirm('Mark this error as resolved?\n\nIf the query still returns it, it comes back '
                      + 'as a new error at the next check and is notified again.')) return;
-        
+
         try {
             await api.post(`/api/errors/${errorId}/resolve`);
             toast.success('Error marked as resolved');
@@ -533,56 +487,40 @@ const routingManager = {
     channels: [],
     operators: [],
     queryId: null,
-    
+
     init(queryId, operators) {
         this.queryId = queryId;
-        this.operators = operators || [];
+        this.operators = operators;
+        // What makes a channel idle can change in the form too, before it is saved
+        document.querySelectorAll('#routing_enabled, #routing_no_match_action, input[name="routing_default_channels"]')
+            .forEach(input => input.addEventListener('change', () => this.checkChannels()));
         this.loadRules();
     },
-    
+
     async loadRules() {
-        if (!this.queryId) return;
-        
         try {
             const data = await api.get(`/api/queries/${this.queryId}/routing/rules`);
-            this.rules = data.rules || [];
-            this.channels = data.channels || [];
+            this.rules = data.rules;
+            this.channels = data.channels;
             this.render();
             this.renderTester();
-            // What makes a channel idle can change in the form too, before it is saved
-            ['routing_enabled', 'routing_no_match_action'].forEach(id =>
-                document.getElementById(id)?.addEventListener('change', () => this.checkChannels()));
-            document.querySelectorAll('input[name="routing_default_channels"]').forEach(box =>
-                box.addEventListener('change', () => this.checkChannels()));
-            
+
             const fieldsData = await api.get(`/api/queries/${this.queryId}/fields`);
-            window.availableFields = (fieldsData.fields || []).map(f => f.name);
+            window.availableFields = fieldsData.fields.map(f => f.name);
         } catch (error) {
             console.error('Error loading routing rules:', error);
         }
     },
-    
+
     render() {
-        const container = document.getElementById('routingRulesContainer');
-        const emptyState = document.getElementById('noRulesMessage');
-        
-        if (!container) return;
         this.checkChannels();
-        
-        if (this.rules.length === 0) {
-            container.innerHTML = '';
-            if (emptyState) emptyState.classList.remove('hidden');
-            return;
-        }
-        
-        if (emptyState) emptyState.classList.add('hidden');
-        
-        container.innerHTML = this.rules.map((rule, idx) => `
+        document.getElementById('noRulesMessage').classList.toggle('hidden', this.rules.length > 0);
+        document.getElementById('routingRulesContainer').innerHTML = this.rules.map((rule, idx) => `
             <div class="routing-rule">
                 <div class="routing-rule-info">
                     <div class="routing-rule-name">
                         ${escapeHtml(rule.name) || `Rule ${idx + 1}`}
-                        <span class="badge badge-secondary">${rule.conditions.length} ${rule.conditions.length === 1 ? 'condition' : 'conditions'}</span>
+                        <span class="badge badge-secondary">${counted(rule.conditions.length, 'condition')}</span>
                         ${rule.stop_on_match ? '<span class="badge badge-warning">STOP</span>' : ''}
                         ${!rule.is_active ? '<span class="badge badge-secondary">Paused</span>' : ''}
                     </div>
@@ -603,36 +541,32 @@ const routingManager = {
             </div>
         `).join('');
     },
-    
+
     // An active channel of the query in no active rule and not a default one gets no errors, only the alerts of
     // a query that cannot read its source: it looks as if it worked
     checkChannels() {
-        const box = document.getElementById('routingIdleChannels');
-        if (!box) return;
-        const defaults = document.getElementById('routing_no_match_action')?.value === 'send_default'
+        const defaults = document.getElementById('routing_no_match_action').value === 'send_default'
             ? [...document.querySelectorAll('input[name="routing_default_channels"]:checked')].map(b => Number(b.value))
             : [];
-        const named = new Set([...this.rules.filter(r => r.is_active).flatMap(r => r.channel_ids || []), ...defaults]);
+        const named = new Set([...this.rules.filter(r => r.is_active).flatMap(r => r.channel_ids), ...defaults]);
         const idle = this.channels.filter(c => c.is_active && !named.has(c.id)).map(c => c.name);
-        box.innerHTML = document.getElementById('routing_enabled')?.checked && idle.length ? `
-            <div class="alert alert-warning mt-md" role="alert">
-                <i class="alert-icon bi bi-exclamation-triangle-fill"></i>
-                <div class="alert-content">
-                    No errors reach ${escapeHtml(idle.join(', '))}, only the alerts of a query that cannot read its
-                    source: name ${idle.length > 1 ? 'them' : 'it'} in a rule or among the default channels.
-                </div>
-            </div>` : '';
+        document.getElementById('routingIdleChannels').innerHTML =
+            document.getElementById('routing_enabled').checked && idle.length
+                ? notice('warning', `No errors reach ${idle.join(', ')}, only the alerts of a query that cannot read its `
+                         + `source: name ${idle.length > 1 ? 'them' : 'it'} in a rule or among the default channels.`,
+                         '', 'mt-md')
+                : '';
     },
 
     // Recipients and the names of the channels of the query the rule names
     destinations(rule) {
-        const names = this.channels.filter(c => (rule.channel_ids || []).includes(c.id)).map(c => c.name);
+        const names = this.channels.filter(c => rule.channel_ids.includes(c.id)).map(c => c.name);
         return [rule.recipients, ...names].filter(Boolean).join(', ');
     },
 
     openModal(rule = null) {
         const isEdit = !!rule;
-        
+
         document.getElementById('ruleModalTitle').textContent = isEdit ? 'Edit rule' : 'New rule';
         document.getElementById('ruleId').value = rule?.id || '';
         document.getElementById('ruleName').value = rule?.name || '';
@@ -650,33 +584,24 @@ const routingManager = {
         document.getElementById('ruleStopOnMatch').checked = rule?.stop_on_match || false;
         // A new rule starts active; an existing one keeps its state
         document.getElementById('ruleIsActive').checked = rule ? rule.is_active !== false : true;
-        
-        const conditionsContainer = document.getElementById('conditionsContainer');
-        conditionsContainer.innerHTML = '';
-        
-        if (rule?.conditions?.length > 0) {
-            rule.conditions.forEach(cond => this.addConditionRow(cond));
-        }
-        
+
+        document.getElementById('fieldsList').innerHTML = (window.availableFields || [])
+            .map(field => `<option value="${escapeHtml(field)}">`).join('');
+        document.getElementById('conditionsContainer').innerHTML = '';
+        (rule?.conditions || []).forEach(condition => this.addConditionRow(condition));
         this.updateConditionsHint();
         modal.open('ruleModal');
     },
-    
+
     addConditionRow(condition = null) {
-        const container = document.getElementById('conditionsContainer');
-        const fields = window.availableFields || [];
-        
         const row = document.createElement('div');
         row.className = 'condition-row';
         row.innerHTML = `
             <div>
-                <input type="text" class="form-control cond-field" 
+                <input type="text" class="form-control cond-field"
                        placeholder="Field" list="fieldsList"
                        value="${escapeHtml(condition?.field_name || '')}"
                        aria-label="Field name">
-                <datalist id="fieldsList">
-                    ${fields.map(f => `<option value="${escapeHtml(f)}">`).join('')}
-                </datalist>
             </div>
             <div>
                 <select class="form-control form-select cond-operator" aria-label="Operator">
@@ -688,14 +613,14 @@ const routingManager = {
                 </select>
             </div>
             <div>
-                <input type="text" class="form-control cond-value" 
+                <input type="text" class="form-control cond-value"
                        placeholder="Value"
                        value="${escapeHtml(condition?.value || '')}"
                        aria-label="Value">
             </div>
             <div class="flex items-center gap-sm">
                 <label class="form-check" title="Case sensitive">
-                    <input type="checkbox" class="form-check-input cond-case" 
+                    <input type="checkbox" class="form-check-input cond-case"
                            ${condition?.case_sensitive ? 'checked' : ''}>
                     <span class="form-check-label">Aa</span>
                 </label>
@@ -705,30 +630,27 @@ const routingManager = {
                 </button>
             </div>
         `;
-        
-        container.appendChild(row);
+
+        document.getElementById('conditionsContainer').appendChild(row);
         this.updateConditionsHint();
     },
-    
+
     updateConditionsHint() {
-        const container = document.getElementById('conditionsContainer');
-        const hint = document.getElementById('noConditionsHint');
-        if (hint) {
-            hint.classList.toggle('hidden', container.children.length > 0);
-        }
+        const conditions = document.getElementById('conditionsContainer').children.length;
+        document.getElementById('noConditionsHint').classList.toggle('hidden', conditions > 0);
     },
-    
+
     async save() {
         const ruleId = document.getElementById('ruleId').value;
         const recipients = document.getElementById('ruleRecipients').value.trim();
         const channelIds = [...document.querySelectorAll('.rule-channel:checked')].map(box => Number(box.value));
-        
+
         if (!recipients && !channelIds.length) {
             toast.warning('Enter at least one recipient, or choose a channel');
             document.getElementById('ruleRecipients').focus();
             return;
         }
-        
+
         const conditions = [];
         document.querySelectorAll('.condition-row').forEach(row => {
             const field = row.querySelector('.cond-field').value.trim();
@@ -741,7 +663,7 @@ const routingManager = {
                 });
             }
         });
-        
+
         const ruleData = {
             name: document.getElementById('ruleName').value.trim(),
             recipients,
@@ -752,33 +674,22 @@ const routingManager = {
             is_active: document.getElementById('ruleIsActive').checked,
             conditions
         };
-        
+
+        const url = `/api/queries/${this.queryId}/routing/rules`;
         try {
-            let result;
-            if (ruleId) {
-                result = await api.put(`/api/queries/${this.queryId}/routing/rules/${ruleId}`, ruleData);
-            } else {
-                result = await api.post(`/api/queries/${this.queryId}/routing/rules`, ruleData);
-            }
-            
-            if (result.success) {
-                modal.close();
-                toast.success('Rule saved');
-                this.loadRules();
-            } else {
-                toast.error(result.message || 'Save failed');
-            }
+            await (ruleId ? api.put(`${url}/${ruleId}`, ruleData) : api.post(url, ruleData));
+            modal.close();
+            toast.success('Rule saved');
+            this.loadRules();
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
     },
-    
+
     // A value to type for each field of the conditions
     renderTester() {
-        const box = document.getElementById('routingTestFields');
-        if (!box) return;
         const fields = [...new Set(this.rules.flatMap(r => r.conditions.map(c => c.field_name)))];
-        box.innerHTML = fields.map(field => `
+        document.getElementById('routingTestFields').innerHTML = fields.map(field => `
             <div class="form-group mb-0">
                 <label class="form-label font-mono">${escapeHtml(field)}</label>
                 <input type="text" class="form-control routing-test-value" data-field="${escapeHtml(field)}">
@@ -799,8 +710,8 @@ const routingManager = {
         box.innerHTML = '<div class="spinner"></div>';
         try {
             const result = await api.post(`/api/queries/${this.queryId}/routing/test`, body);
-            if (!result.errors) {
-                box.innerHTML = `<p class="text-muted mb-0">${escapeHtml(result.message || 'No errors to test')}</p>`;
+            if (!result.errors.length) {
+                box.innerHTML = `<p class="text-muted mb-0">${escapeHtml(result.message)}</p>`;
                 return;
             }
             const list = items => items.length ? escapeHtml(items.join(', ')) : '<span class="text-muted">none</span>';
@@ -829,16 +740,14 @@ const routingManager = {
             this.openModal(rule);
         }
     },
-    
+
     async delete(ruleId) {
         if (!confirm('Delete this rule?')) return;
-        
+
         try {
-            const result = await api.delete(`/api/queries/${this.queryId}/routing/rules/${ruleId}`);
-            if (result.success) {
-                toast.success('Rule deleted');
-                this.loadRules();
-            }
+            await api.delete(`/api/queries/${this.queryId}/routing/rules/${ruleId}`);
+            toast.success('Rule deleted');
+            this.loadRules();
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -849,27 +758,14 @@ const routingManager = {
 
 const dayPicker = {
     init() {
-        const buttons = document.querySelectorAll('.day-picker-btn');
-        const hiddenInput = document.getElementById('schedule_days');
-        
-        if (!buttons.length || !hiddenInput) return;
-        
-        buttons.forEach(btn => {
-            btn.addEventListener('click', () => {
-                btn.classList.toggle('active');
-                this.updateHiddenInput(buttons, hiddenInput);
-            });
-        });
-    },
-    
-    updateHiddenInput(buttons, input) {
-        const days = [];
-        buttons.forEach(btn => {
-            if (btn.classList.contains('active')) {
-                days.push(btn.dataset.day);
-            }
-        });
-        input.value = days.join(',');
+        const input = document.getElementById('schedule_days');
+        if (!input) return;
+
+        const buttons = [...document.querySelectorAll('.day-picker-btn')];
+        buttons.forEach(btn => btn.addEventListener('click', () => {
+            btn.setAttribute('aria-pressed', btn.classList.toggle('active'));
+            input.value = buttons.filter(b => b.classList.contains('active')).map(b => b.dataset.day).join(',');
+        }));
     }
 };
 
@@ -879,34 +775,25 @@ const sourceToggle = {
     init() {
         const select = document.getElementById('source_type');
         if (!select) return;
-        
-        select.addEventListener('change', () => this.update());
-        this.update();
+
+        select.addEventListener('change', () => this.update(select.value));
+        this.update(select.value);
     },
-    
-    update() {
-        const sourceType = document.getElementById('source_type')?.value;
-		const databaseSection = document.getElementById('source-database');
-        const httpSection = document.getElementById('source-http');
-        
-		if (databaseSection) {
-			databaseSection.classList.toggle('hidden', sourceType !== 'database');
-		}
-		const dbConnectionGroup = document.getElementById('dbConnectionGroup');
-		if (dbConnectionGroup) {
-			dbConnectionGroup.style.display = sourceType === 'database' ? 'block' : 'none';
-		}
-        if (httpSection) {
-			httpSection.classList.toggle('hidden', sourceType === 'database');
-        }
+
+    update(type) {
+        document.getElementById('dbConnectionGroup').classList.toggle('hidden', type === 'http');
+        document.getElementById('source-database').classList.toggle('hidden', type === 'http');
+        document.getElementById('source-http').classList.toggle('hidden', type !== 'http');
     }
 };
+
+// --- Test query and sample email of the query form ---
 
 async function testSqlQuery() {
     const connId = document.getElementById('db_connection_id').value;
     const sql = document.getElementById('sql_query').value;
     const container = document.getElementById('testResults');
-    
+
     if (!connId) {
         toast.warning('Select a database connection');
         return;
@@ -931,46 +818,30 @@ async function testSqlQuery() {
         }
 
         if (result.valid) {
-            let html = `
-                <div class="alert alert-success">
-                    <i class="alert-icon bi bi-check-circle-fill"></i>
-                    <div class="alert-content">
-                        <div class="alert-title">Valid query</div>
-                        ${result.row_count} rows returned
-                    </div>
-                </div>
-            `;
+            let html = notice('success', `${counted(result.row_count, 'row')} returned`, 'Valid query');
 
             // The routing conditions suggest these columns; the key fields must be among them
-            const columns = result.columns || [];
+            const columns = result.columns;
             window.availableFields = columns;
-            window.lastTestResult = { columns, rows: result.sample_rows || [] };  // for the sample email
+            window.lastTestResult = { columns, rows: result.sample_rows };  // for the sample email
             const known = columns.map(c => String(c).toUpperCase());
-            const keyInput = document.getElementById('key_fields');
-            const missing = (keyInput ? keyInput.value.split(',') : [])
+            const missing = document.getElementById('key_fields').value.split(',')
                 .map(f => f.trim()).filter(f => f && !known.includes(f.toUpperCase()));
             if (columns.length && missing.length) {
-                html += `
-                    <div class="alert alert-warning mt-md">
-                        <i class="alert-icon bi bi-exclamation-triangle-fill"></i>
-                        <div class="alert-content">
-                            Key fields not among the columns: ${escapeHtml(missing.join(', '))}.
-                            The checks fail until they match.
-                        </div>
-                    </div>
-                `;
+                html += notice('warning', `Key fields not among the columns: ${missing.join(', ')}. The checks fail until `
+                               + 'they match.', '', 'mt-md');
             }
 
-            if (result.sample_rows && result.sample_rows.length > 0) {
+            if (result.sample_rows.length > 0) {
                 html += '<div class="table-container mt-md"><table class="table"><thead><tr>';
-                result.columns.forEach(col => {
+                columns.forEach(col => {
                     html += `<th>${escapeHtml(col)}</th>`;
                 });
                 html += '</tr></thead><tbody>';
-                
-                result.sample_rows.slice(0, 5).forEach(row => {
+
+                result.sample_rows.forEach(row => {
                     html += '<tr>';
-                    result.columns.forEach(col => {
+                    columns.forEach(col => {
                         const val = row[col];
                         html += `<td>${val !== null ? escapeHtml(String(val)) : '<span class="text-muted">NULL</span>'}</td>`;
                     });
@@ -978,31 +849,15 @@ async function testSqlQuery() {
                 });
                 html += '</tbody></table></div>';
             }
-            
+
             container.innerHTML = html;
         } else {
-            container.innerHTML = `
-                <div class="alert alert-danger">
-                    <i class="alert-icon bi bi-x-circle-fill"></i>
-                    <div class="alert-content">
-                        <div class="alert-title">Error</div>
-                        ${escapeHtml(result.error)}
-                    </div>
-                </div>
-            `;
+            container.innerHTML = notice('danger', result.error, 'Error');
         }
     } catch (error) {
-        container.innerHTML = `
-            <div class="alert alert-danger">
-                <i class="alert-icon bi bi-x-circle-fill"></i>
-                <div class="alert-content">${escapeHtml(error.message)}</div>
-            </div>
-        `;
+        container.innerHTML = notice('danger', error.message);
     }
 }
-
-
-// --- Sample email from the query form ---
 
 async function sendSampleEmail() {
     const input = document.getElementById('sampleEmailRecipients');
@@ -1036,100 +891,76 @@ async function sendSampleEmail() {
     }
     btn.disabled = false;
 
-    const notice = (type, icon, text) => `
-        <div class="alert alert-${type} mt-sm mb-0">
-            <i class="alert-icon bi ${icon}"></i>
-            <div class="alert-content">${escapeHtml(text)}</div>
-        </div>`;
-    box.innerHTML = result.success
-        ? notice('success', 'bi-check-circle-fill', result.message)
-            + (result.warning ? notice('warning', 'bi-exclamation-triangle-fill', result.warning) : '')
-        : notice('danger', 'bi-x-circle-fill', result.message);
+    box.innerHTML = notice(result.success ? 'success' : 'danger', result.message, '', 'mt-sm mb-0')
+        + (result.warning ? notice('warning', result.warning, '', 'mt-sm mb-0') : '');
     box.classList.remove('hidden');
 }
 
+// --- Test email of the Settings page ---
 
-// --- Connection tests ---
-
-const testConnections = {
-    async email(recipient) {
-        if (!recipient) {
-            toast.warning('Enter an email address');
-            return;
-        }
-        
-        const btn = document.getElementById('testEmailBtn');
-        if (btn) btn.disabled = true;
-        
-        try {
-            const result = await api.post('/api/test/email', { recipient });
-            
-            if (result.success) {
-                toast.success('Test email sent!');
-            } else {
-                toast.error(result.message);
-            }
-        } catch (error) {
-            toast.error(`Error: ${error.message}`);
-        }
-        
-        if (btn) btn.disabled = false;
+async function sendTestEmail() {
+    const recipient = document.getElementById('testEmailRecipient').value;
+    if (!recipient) {
+        toast.warning('Enter an email address');
+        return;
     }
-};
 
+    const btn = document.getElementById('testEmailBtn');
+    btn.disabled = true;
+    try {
+        const result = await api.post('/api/test/email', { recipient });
+        if (result.success) {
+            toast.success('Test email sent!');
+        } else {
+            toast.error(result.message);
+        }
+    } catch (error) {
+        toast.error(`Error: ${error.message}`);
+    }
+    btn.disabled = false;
+}
 
 // --- Countdown to the next check ---
 
 const nextCheckTimer = {
     element: null,
     queryNameElement: null,
-    countdownId: null,
-    refreshId: null,
     secondsRemaining: 0,
-    
+
     init() {
         this.element = document.getElementById('nextCheckTime');
         this.queryNameElement = document.getElementById('nextCheckQuery');
         if (this.element) {
             this.update();
-            this.refreshId = setInterval(() => this.update(), 30000);
-            this.countdownId = setInterval(() => this.tick(), 1000);
+            setInterval(() => this.update(), 30000);
+            setInterval(() => this.tick(), 1000);
         }
     },
-    
+
     async update() {
-        if (!this.element) return;
-        
         try {
             const data = await api.get('/api/scheduler/next');
-            
+
             if (data.has_scheduled) {
                 this.secondsRemaining = data.seconds_remaining;
                 this.element.textContent = this.formatTime(this.secondsRemaining);
-                
-                if (this.queryNameElement) {
-                    this.queryNameElement.textContent = data.query_name;
-                    this.queryNameElement.classList.remove('hidden');
-                }
+                this.queryNameElement.textContent = data.query_name;
             } else {
                 this.secondsRemaining = -1;
                 this.element.textContent = '—';
-                if (this.queryNameElement) {
-                    this.queryNameElement.textContent = data.message || 'No active queries';
-                    this.queryNameElement.classList.remove('hidden');
-                }
+                this.queryNameElement.textContent = data.message;
             }
         } catch (error) {
             console.error('Error fetching next check:', error);
             this.element.textContent = '—';
         }
     },
-    
+
     tick() {
-        if (!this.element || this.secondsRemaining < 0) return;
-        
+        if (this.secondsRemaining < 0) return;
+
         this.secondsRemaining--;
-        
+
         if (this.secondsRemaining <= 0) {
             this.element.textContent = 'Running...';
             // The check starts now: ask again once it had time to run
@@ -1138,27 +969,26 @@ const nextCheckTimer = {
             this.element.textContent = this.formatTime(this.secondsRemaining);
         }
     },
-    
+
     formatTime(totalSeconds) {
         if (totalSeconds <= 0) return 'Now';
-        
+
         const minutes = Math.floor(totalSeconds / 60);
         const seconds = totalSeconds % 60;
-        
+
         if (minutes >= 60) {
             const hours = Math.floor(minutes / 60);
             const mins = minutes % 60;
             return `${hours}h ${mins}m`;
         }
-        
+
         if (minutes > 0) {
             return `${minutes}m ${seconds.toString().padStart(2, '0')}s`;
         }
-        
+
         return `${seconds}s`;
     }
 };
-
 
 // --- Expandable error details ---
 
@@ -1166,13 +996,13 @@ const errorExpander = {
     toggle(button, errorId) {
         const content = document.getElementById(`error-details-${errorId}`);
         if (!content) return;
-        
+
         const isExpanded = content.classList.contains('show');
-        
+
         content.classList.toggle('show');
-        
+
         button.classList.toggle('expanded');
-        
+
         button.setAttribute('aria-expanded', !isExpanded);
     }
 };
@@ -1181,22 +1011,19 @@ const errorExpander = {
 
 const settingsPage = {
     init() {
-        const statsContainer = document.getElementById('cleanupStats');
-        if (statsContainer) {
-            this.loadCleanupStats();
-        }
-		this.loadConnectionsStatus();
+        this.loadCleanupStats();
+        this.loadConnectionsStatus();
     },
-    
+
     async loadCleanupStats() {
         const container = document.getElementById('cleanupStats');
         if (!container) return;
-        
+
         container.innerHTML = '<div class="flex items-center justify-center p-md"><div class="spinner"></div></div>';
-        
+
         try {
             const stats = await api.get('/api/cleanup/stats');
-            
+
             container.innerHTML = `
                 <div class="grid grid-cols-2 gap-md">
                     <div>
@@ -1227,69 +1054,50 @@ const settingsPage = {
                 </div>
             `;
         } catch (error) {
-            container.innerHTML = `
-                <div class="alert alert-danger">
-                    <i class="alert-icon bi bi-x-circle-fill"></i>
-                    <div class="alert-content">Error: ${escapeHtml(error.message)}</div>
-                </div>
-            `;
+            container.innerHTML = notice('danger', `Error: ${error.message}`);
         }
     },
-    
-	async loadConnectionsStatus() {
-		const container = document.getElementById('connectionsStatus');
-		if (!container) return;
-		
-		try {
-			const connections = await api.get('/api/connections');
-			
-			if (connections.length === 0) {
-				container.innerHTML = `
-					<div class="alert alert-warning">
-						<i class="alert-icon bi bi-exclamation-triangle"></i>
-						<div class="alert-content">No connections configured</div>
-					</div>
-				`;
-				return;
-			}
-			
-			let html = '<div class="table-container"><table class="table"><tbody>';
-			connections.forEach(conn => {
-				html += `
-					<tr>
-						<td><strong>${escapeHtml(conn.name)}</strong></td>
-						<td><span class="badge badge-primary">${escapeHtml(conn.db_label || conn.db_type)}</span></td>
-						<td class="text-muted">${escapeHtml(conn.db_type === 'sqlite' ? (conn.database || '') : (conn.host || ''))}</td>
-					</tr>
-				`;
-			});
-			html += '</tbody></table></div>';
-			html += `<p class="text-muted mt-sm">${connections.length} active ${connections.length === 1 ? 'connection' : 'connections'}</p>`;
-			
-			container.innerHTML = html;
-		} catch (error) {
-			container.innerHTML = `
-				<div class="alert alert-danger">
-					<i class="alert-icon bi bi-x-circle"></i>
-					<div class="alert-content">Loading failed: ${escapeHtml(error.message)}</div>
-				</div>
-			`;
-		}
-	},
-	
+
+    async loadConnectionsStatus() {
+        const container = document.getElementById('connectionsStatus');
+        if (!container) return;
+
+        try {
+            const connections = await api.get('/api/connections');
+
+            if (connections.length === 0) {
+                container.innerHTML = notice('warning', 'No connections configured');
+                return;
+            }
+
+            let html = '<div class="table-container"><table class="table"><tbody>';
+            connections.forEach(conn => {
+                html += `
+                    <tr>
+                        <td><strong>${escapeHtml(conn.name)}</strong></td>
+                        <td><span class="badge badge-primary">${escapeHtml(conn.db_label || conn.db_type)}</span></td>
+                        <td class="text-muted">${escapeHtml(conn.db_type === 'sqlite' ? (conn.database || '') : (conn.host || ''))}</td>
+                    </tr>
+                `;
+            });
+            html += '</tbody></table></div>';
+            html += `<p class="text-muted mt-sm">${counted(connections.length, 'active connection')}</p>`;
+
+            container.innerHTML = html;
+        } catch (error) {
+            container.innerHTML = notice('danger', `Loading failed: ${error.message}`);
+        }
+    },
+
     async runCleanup() {
         if (!confirm('Run a full manual cleanup?\n\nThis deletes:\n• All run logs\n• All email logs\n• All resolved errors\n\nActive errors are NOT touched.\n\nContinue?')) return;
-        
+
         try {
-            const result = await api.post('/api/cleanup/run');
-            
-            if (result.success) {
-                const r = result.result;
-                toast.success(`Cleanup done: ${r.query_logs_deleted} logs, ${r.email_logs_deleted} emails, ${r.resolved_errors_deleted} errors deleted`);
-                this.loadCleanupStats();
-            } else {
-                toast.error(result.message);
-            }
+            const deleted = (await api.post('/api/cleanup/run')).result;
+            toast.success(`Cleanup done: ${counted(deleted.query_logs_deleted, 'run log')}, `
+                          + `${counted(deleted.email_logs_deleted, 'email log')} and `
+                          + `${counted(deleted.resolved_errors_deleted, 'resolved error')} deleted`);
+            this.loadCleanupStats();
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -1406,7 +1214,7 @@ const actions = {
     'error-reopen': el => errorManager.setState(Number(el.dataset.errorId), null),
     'error-assign': el => errorManager.assign(Number(el.dataset.errorId), el.dataset.assignedTo),
     'error-ignore': el => errorManager.ignore(Number(el.dataset.errorId)),
-    'email-test': () => testConnections.email(document.getElementById('testEmailRecipient').value),
+    'email-test': () => sendTestEmail(),
     'cleanup-run': () => settingsPage.runCleanup(),
     'rule-new': () => routingManager.openModal(),
     'rule-edit': el => routingManager.edit(Number(el.dataset.ruleId)),
@@ -1441,11 +1249,11 @@ document.addEventListener('DOMContentLoaded', () => {
     dayPicker.init();
     sourceToggle.init();
     settingsPage.init();
-    
+
     document.querySelectorAll('form[data-validate]').forEach(form => {
         validator.setupForm(form);
     });
-    
+
     document.querySelectorAll('.alert-dismissible .alert-close').forEach(btn => {
         btn.addEventListener('click', () => {
             btn.closest('.alert').remove();

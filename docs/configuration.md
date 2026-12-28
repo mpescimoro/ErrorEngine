@@ -1,23 +1,23 @@
 # Configuration
 
-Settings live in `.env` in the project folder: copy `.env.example`, which has the ones most installations need. All of them are listed below, with their defaults. Restart ErrorEngine after a change.
+Settings live in `.env` in the project folder. The first start makes it from `.env.example`, which has the ones most installations need, and fills in the password, the key and the time zone. All of them are listed below, with their defaults. Restart ErrorEngine after a change.
 
 ## Settings
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ERRORENGINE_PASSWORD_HASH` | — | **Required.** Hash of the password, see [Sign-in](#sign-in) |
-| `ERRORENGINE_ENCRYPTION_KEY` | — | **Required.** Key that encrypts the passwords and tokens saved in the database, see [Saved passwords and tokens](#saved-passwords-and-tokens) |
+| `ERRORENGINE_PASSWORD_HASH` | — | **Required.** Hash of the password, which the first start asks for, see [Sign-in](#sign-in) |
+| `ERRORENGINE_ENCRYPTION_KEY` | — | **Required.** Key that encrypts the passwords and tokens saved in the database, which the first start generates, see [Saved passwords and tokens](#saved-passwords-and-tokens) |
 | `DATABASE_URL` | `instance/errorengine.db` | Where the database is: `sqlite:///` and the full path of the file, on a disk of this machine, see [Saved passwords and tokens](#saved-passwords-and-tokens) |
 | `ERRORENGINE_USER` | `admin` | User name |
 | `ERRORENGINE_SESSION_HOURS` | `12` | Hours without doing anything before the session expires: what a page asks by itself, every 30 seconds, does not count |
 | `ERRORENGINE_API_TOKEN` | — | Token of at least 32 characters for scripts that call the [API](api-reference.md) |
-| `ERRORENGINE_HOST` | `0.0.0.0` | Address the server listens on |
+| `ERRORENGINE_HOST` | `127.0.0.1` | Address the server listens on. With the default only this computer reaches it; `0.0.0.0` is every address of the machine, for the other computers too, see [Running in production](#running-in-production) |
 | `ERRORENGINE_PORT` | `5000` | Port the server listens on |
 | `ERRORENGINE_THREADS` | `4` | Requests the server handles at the same time: raise it if pages wait while **Run now** or **Test query** run slow queries |
 | `ERRORENGINE_HTTPS` | `false` | `true` when users open ErrorEngine with `https://`, through a reverse proxy: the session cookie travels only over HTTPS. With `true`, the sign-in works only from `https://` addresses and from `localhost` or `127.0.0.1`; elsewhere the sign-in page says so. HSTS is up to the proxy, see [Running in production](#running-in-production) |
 | `ERRORENGINE_TRUSTED_PROXY` | — | Address of the reverse proxy, e.g. `127.0.0.1`. From it alone, the client address, the host and `https` come from the `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` headers; from anyone else they are dropped. `*` trusts every address: only if nothing but the proxy can reach ErrorEngine |
-| `TIMEZONE` | `UTC` | Time zone of dates, schedules and statistics, e.g. `Europe/Rome`. A name that does not exist means UTC, and the log says so at startup |
+| `TIMEZONE` | `UTC` | Time zone of dates, schedules and statistics, e.g. `Europe/Rome`: the first start writes the one of the computer. A name that does not exist means UTC, and the log says so at startup |
 | `MAIL_SERVER` | — | SMTP server. Empty: email is off and notifications go only to the channels, see [Email](#email) |
 | `MAIL_SECURITY` | `starttls` | `starttls`, `ssl` (the default on port 465) or `none`, only for a relay without login on the internal network |
 | `MAIL_PORT` | `587` | SMTP port; `465` with `ssl`, `25` with `none` |
@@ -46,13 +46,13 @@ A setting that takes a number but holds something else, or a number out of its r
 
 ## Sign-in
 
-ErrorEngine has a single user. Generate the hash of the password with the Python of the virtual environment (on Windows `venv\Scripts\python.exe`) and paste it in `.env`:
+ErrorEngine has a single user, `admin` unless `ERRORENGINE_USER` says otherwise. `start.bat` and `start.sh` ask for its password when there is none yet, and save the hash in `.env`. To change it, stop ErrorEngine, empty `ERRORENGINE_PASSWORD_HASH` in `.env` and start it with one of them: it asks for the new one.
+
+They run `serve.py --ask-password`. `serve.py` alone, as a service runs it, never waits for an answer: without a password ErrorEngine checks the queries but nobody can sign in, and the sign-in page says so. To write the hash by hand, as for a container, generate it with the Python of the virtual environment (on Windows `venv\Scripts\python.exe`):
 
 ```bash
 venv/bin/python -c "import getpass; from werkzeug.security import generate_password_hash as h; print(h(getpass.getpass('Password: ')))"
 ```
-
-Without the password hash, ErrorEngine checks the queries but nobody can sign in, and the sign-in page says what is missing.
 
 A session ends after `ERRORENGINE_SESSION_HOURS` without opening a page or changing something; a page left open does not keep it alive. **Sign out** ends it in every browser, and so does a restart of ErrorEngine: after one, sign in again.
 
@@ -62,13 +62,13 @@ Scripts call the API with `Authorization: Bearer <ERRORENGINE_API_TOKEN>`, a ran
 
 ## Saved passwords and tokens
 
-The passwords of the connections and the secrets of the HTTP sources and of the channels (tokens, keys, headers, the addresses of webhooks, Teams and Slack) are saved in the database encrypted with `ERRORENGINE_ENCRYPTION_KEY`. The key is in `.env`, with the other secrets of the instance, such as `MAIL_PASSWORD` and `ERRORENGINE_API_TOKEN`: the database can then be kept apart from the instance, and a copy of it without the key does not reveal them. Generate the key once, with the Python of the virtual environment (on Windows `venv\Scripts\python.exe`), and save a copy of it apart, in a password manager: without it the saved passwords cannot be read.
+The passwords of the connections and the secrets of the HTTP sources and of the channels (tokens, keys, headers, the addresses of webhooks, Teams and Slack) are saved in the database encrypted with `ERRORENGINE_ENCRYPTION_KEY`. The key is in `.env`, with the other secrets of the instance, such as `MAIL_PASSWORD` and `ERRORENGINE_API_TOKEN`: the database can then be kept apart from the instance, and a copy of it without the key does not reveal them. The first start of a new installation generates the key: save a copy of it apart, in a password manager, as without it the saved passwords cannot be read. Where the database is already there ErrorEngine does not start without its key, and the log says so: a new one could not read what the old one encrypted.
+
+To generate a key by hand, with the Python of the virtual environment (on Windows `venv\Scripts\python.exe`):
 
 ```bash
 venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
-
-Without the key ErrorEngine does not start, and the log gives the command.
 
 - **Where the database is.** By default in `instance/`, inside the folder of ErrorEngine: a copy of the folder takes it together with `.env`. To keep it apart, set `DATABASE_URL` to `sqlite:///` followed by the full path of the file, in another folder or on another disk of the same machine, with its own permissions and backups: `sqlite:////var/lib/errorengine/errorengine.db`, `sqlite:///D:/ErrorEngine-data/errorengine.db`. Not on a network share, where SQLite in WAL mode does not work. A database server such as PostgreSQL, for a database on another machine, is not supported.
 - **Upgrading.** First make a backup of the database. At the first start ErrorEngine adds the new columns and indexes and runs the numbered migrations of the database, each once and in order, and the log names each change (`Database updated: ...`). A migration that fails leaves the database as it was and ErrorEngine does not start: the log says which one. To go back to the version of before, use the backup, as that version does not know what the migrations changed.
@@ -140,12 +140,17 @@ With **Allow statements that change data**, each save of the query asks to confi
 
 ## Running in production
 
-`start.bat` and `start.sh` create the virtual environment, install the dependencies and run `serve.py`: the Waitress server, in a single process, so the scheduler starts once. `python -m errorengine.app` is Flask's development server and listens on this computer only.
+`start.bat` and `start.sh` create the virtual environment, install the dependencies and run `serve.py`: the Waitress server, in a single process, so the scheduler starts once.
 
 - **Log:** `logs/errorengine.log` (a new file every 10 MB, the last 5 kept), and the console when there is one. **Settings** shows where it is and how much space it takes.
-- **Windows service or scheduled task:** run `C:\path\to\ErrorEngine\venv\Scripts\python.exe C:\path\to\ErrorEngine\serve.py` with full paths; it moves to its own folder and reads `.env` by itself.
+- **Windows service or scheduled task:** start ErrorEngine once with `start.bat`, which prepares Python and asks for the password. Then run `C:\path\to\ErrorEngine\venv\Scripts\python.exe C:\path\to\ErrorEngine\serve.py` with full paths; it moves to its own folder and reads `.env` by itself.
 - **Stopping:** Ctrl+C, or SIGTERM on Linux (`kill`, `systemctl stop`, `docker stop`): the queries still running finish first. A second copy started on the same port stops at once, without touching the first one, and the log says why.
-- **Network access:** put it behind a reverse proxy with HTTPS (IIS, nginx) if users reach it from other computers, then set `ERRORENGINE_HTTPS=true` and `ERRORENGINE_TRUSTED_PROXY` to the address of the proxy. The proxy must send the original address, host and protocol; with nginx:
+- **Network access:** only the computer it runs on reaches ErrorEngine, unless `ERRORENGINE_HOST` says otherwise. For the users of other computers:
+  - with a reverse proxy with HTTPS (IIS, nginx) on the same machine, which forwards to `http://127.0.0.1:5000`, set `ERRORENGINE_HTTPS=true` and `ERRORENGINE_TRUSTED_PROXY=127.0.0.1`;
+  - with the proxy on another machine, or ErrorEngine in a container, also `ERRORENGINE_HOST=0.0.0.0`, to listen on every address, and the address of the proxy in `ERRORENGINE_TRUSTED_PROXY`. Let only the proxy through the firewall;
+  - without a proxy, `ERRORENGINE_HOST=0.0.0.0` alone works, but the password and the session cross the network in clear: the log says so at every start.
+
+  The proxy must send the original address, host and protocol; with nginx:
 
   ```nginx
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -159,7 +164,7 @@ With **Allow statements that change data**, each save of the query asks to confi
 
   ErrorEngine sends its own Content-Security-Policy: the pages load only its files, and no script or style written in them. A proxy that adds scripts or styles to the pages, or a stricter policy of its own, breaks them.
 - **Outgoing proxy:** HTTP sources, webhooks, Teams, Slack, Telegram and Microsoft 365 go through the proxy in `HTTPS_PROXY` (`HTTP_PROXY` for `http://` addresses), in `.env` or in the environment; `NO_PROXY` lists the hosts to reach directly, such as the servers of the internal network. Email by SMTP and the databases do not use it.
-- **External monitoring:** `GET /api/health` answers 200 (`healthy`; `degraded` when some queries cannot read their source; `busy` when a query has waited more than a minute for a free thread, and the log says which queries hold them: check those, or raise `SCHEDULER_MAX_WORKERS`) or 503 when the internal database or the scheduler is not working.
+- **External monitoring:** `GET /api/health`, which a monitor on another computer reaches as the users do (Network access, above), answers 200 (`healthy`; `degraded` when some queries cannot read their source; `busy` when a query has waited more than a minute for a free thread, and the log says which queries hold them: check those, or raise `SCHEDULER_MAX_WORKERS`) or 503 when the internal database or the scheduler is not working.
 
 ## Notification channels
 

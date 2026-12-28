@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from "_delivery.html" import delivery_state %}
-{% from "_error_actions.html" import error_state, error_actions %}
+{% from "_error.html" import delivery_state, error_actions, error_fields, error_state %}
+{% from "_query.html" import query_interval, query_source, query_status_badge %}
 
 {% block title %}{{ query.name }} - ErrorEngine{% endblock %}
 
@@ -10,7 +10,7 @@
     <ol class="flex flex-wrap items-center gap-sm text-muted list-plain">
         <li><a href="{{ url_for('main.queries_list') }}" class="text-muted">Queries</a></li>
         <li><i class="bi bi-chevron-right"></i></li>
-        <li aria-current="page">{{ query.name }}</li>
+        <li aria-current="page" class="wrap-any">{{ query.name }}</li>
     </ol>
 </nav>
 
@@ -19,19 +19,7 @@
     <div>
         <h1 class="page-title mb-sm">
             {{ query.name }}
-            {% if query.is_active %}
-                {% if query.connection_disabled() %}
-                <span class="badge badge-secondary" title="The database connection {{ query.db_connection.name }} is disabled: the query does not run">Connection disabled</span>
-                {% elif query.consecutive_failures %}
-                <span class="badge badge-danger">Failing</span>
-                {% elif query.is_in_schedule() %}
-                <span class="badge badge-success">Active</span>
-                {% else %}
-                <span class="badge badge-warning">Outside schedule</span>
-                {% endif %}
-            {% else %}
-            <span class="badge badge-secondary">Inactive</span>
-            {% endif %}
+            {{ query_status_badge(query) }}
         </h1>
         {% if query.description %}
         <p class="text-muted mb-0">{{ query.description }}</p>
@@ -45,9 +33,9 @@
         </div>
         {% endif %}
     </div>
-    
+
     <div class="flex flex-wrap items-center gap-sm">
-        <button type="button" 
+        <button type="button"
                 class="btn btn-primary"
                 data-action="query-run" data-query-id="{{ query.id }}">
             <i class="bi bi-play-fill"></i>
@@ -57,7 +45,7 @@
             <i class="bi bi-pencil"></i>
             Edit
         </a>
-        <button type="button" 
+        <button type="button"
                 class="btn btn-secondary"
                 data-action="query-toggle" data-query-id="{{ query.id }}">
             <i class="bi bi-{{ 'pause-circle' if query.is_active else 'play-circle' }}"></i>
@@ -72,7 +60,7 @@
     <i class="alert-icon bi bi-x-circle-fill"></i>
     <div class="alert-content">
         <div class="alert-title">
-            This query could not read its data in the last {{ query.consecutive_failures }} {{ 'run' if query.consecutive_failures == 1 else 'runs' }}{% if query.failing_since %} (failing since {{ query.failing_since|localtime }}){% endif %}
+            This query could not read its data in the last {{ counted(query.consecutive_failures, 'run') }}{% if query.failing_since %} (failing since {{ query.failing_since|localtime }}){% endif %}
         </div>
         {{ query.last_failure_message or '' }}
         {% if query.failure_alerted_at %}
@@ -97,7 +85,7 @@
             </div>
         </div>
     </div>
-    
+
     <div class="card stat-card stat-success">
         <div class="card-body">
             <div class="flex justify-between items-start">
@@ -122,13 +110,13 @@
             </div>
         </div>
     </div>
-    
+
     <div class="card stat-card stat-info">
         <div class="card-body">
             <div class="flex justify-between items-start">
                 <div>
                     <div class="stat-label">Interval</div>
-                    <div class="stat-value text-xl">{% if query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 %}{{ query.check_interval_minutes // 60 }} h{% else %}{{ query.check_interval_minutes }} min{% endif %}</div>
+                    <div class="stat-value text-xl">{{ query_interval(query) }}</div>
                 </div>
                 <div class="stat-icon">
                     <i class="bi bi-arrow-repeat"></i>
@@ -136,7 +124,7 @@
             </div>
         </div>
     </div>
-    
+
     <div class="card stat-card">
         <div class="card-body">
             <div class="flex justify-between items-start">
@@ -182,7 +170,7 @@
                     {% endif %}
                 </div>
             </div>
-            
+
             {% if active_errors %}
             <div class="table-container">
                 <table class="table">
@@ -197,39 +185,9 @@
                     </thead>
                     <tbody>
                         {% for error in active_errors %}
-                        {% set data = error.get_error_data() %}
-                        {% set items_list = data.items()|list %}
-                        {% set max_show = 3 %}
                         <tr>
                             <td>
-                                <div class="max-w-350">
-                                    {% for key, value in items_list[:max_show] %}
-                                    <div class="truncate" title="{{ key }}: {{ value }}">
-                                        <span class="text-muted">{{ key }}:</span> 
-                                        <strong>{{ value }}</strong>
-                                    </div>
-                                    {% endfor %}
-                                    
-                                    {% if items_list|length > max_show %}
-                                    <button type="button" 
-                                            class="expandable-trigger"
-                                            data-action="error-expand" data-error-id="{{ error.id }}"
-                                            aria-expanded="false"
-                                            aria-controls="error-details-{{ error.id }}">
-                                        <i class="bi bi-chevron-down"></i>
-                                        +{{ items_list|length - max_show }} more {{ 'field' if items_list|length - max_show == 1 else 'fields' }}
-                                    </button>
-                                    
-                                    <div id="error-details-{{ error.id }}" class="expandable-content">
-                                        {% for key, value in items_list %}
-                                        <div class="error-field">
-                                            <span class="error-field-key">{{ key }}:</span>
-                                            <span class="error-field-value">{{ value }}</span>
-                                        </div>
-                                        {% endfor %}
-                                    </div>
-                                    {% endif %}
-                                </div>
+                                <div class="max-w-350">{{ error_fields(error) }}</div>
                             </td>
                             <td>
                                 {% if error.notify_pending or error.undeliverable %}
@@ -242,7 +200,7 @@
                             </td>
                             <td>
                                 <span title="{{ error.first_seen_at|localtime('%d/%m/%Y %H:%M') }}">
-                                    {{ error.first_seen_at|localtime('%d/%m/%y %H:%M') }}                                
+                                    {{ error.first_seen_at|localtime('%d/%m/%y %H:%M') }}
                                 </span>
                             </td>
                             <td>
@@ -276,7 +234,7 @@
             </div>
             {% endif %}
         </div>
-        
+
         <!-- Recent Logs -->
         <div class="card">
             <div class="card-header">
@@ -289,7 +247,7 @@
                     <i class="bi bi-arrow-right"></i>
                 </a>
             </div>
-            
+
             {% if recent_logs %}
             <div class="table-container">
                 <table class="table">
@@ -314,8 +272,6 @@
                             <td>
                                 {% if log.status == 'success' %}
                                 <span class="badge badge-success">OK</span>
-                                {% elif log.status == 'skipped' %}
-                                <span class="badge badge-warning">Skip</span>
                                 {% else %}
                                 <span class="badge badge-danger">Error</span>
                                 {% endif %}
@@ -355,7 +311,7 @@
             {% endif %}
         </div>
     </div>
-    
+
     <!-- Sidebar -->
     <div>
         <!-- Configuration -->
@@ -368,36 +324,29 @@
                 <div class="mb-md">
                     <div class="text-muted mb-xs text-xs">Source type</div>
                     <div>
-                        {% if query.source_type == 'http' %}
-                        <span class="badge badge-info">
-                            <i class="bi bi-cloud"></i> HTTP
-                        </span>
-                        {% else %}
-                        <span class="badge badge-primary">
-                            <i class="bi bi-database"></i>
-                            {{ driver_labels.get(query.db_connection.db_type, query.db_connection.db_type|upper) if query.db_connection else 'Database' }}
-                        </span>
-                        {% if query.db_connection %}<span class="text-muted text-sm">{{ query.db_connection.name }}</span>{% endif %}
+                        {{ query_source(query) }}
+                        {% if query.source_type != 'http' and query.db_connection %}
+                        <span class="text-muted text-sm">{{ query.db_connection.name }}</span>
                         {% endif %}
                     </div>
                 </div>
-                
+
                 <div class="mb-md">
                     <div class="text-muted mb-xs text-xs">Key fields</div>
                     <div>
-                        {% for field in query.key_fields.split(',') %}
-                        <code class="mr-xs">{{ field.strip() }}</code>
+                        {% for field in query.get_key_fields_list() %}
+                        <code class="mr-xs">{{ field }}</code>
                         {% endfor %}
                     </div>
                 </div>
-                
+
                 <div class="mb-md">
                     <div class="text-muted mb-xs text-xs">Email recipients</div>
                     <div class="text-md">
                         {{ query.email_recipients or '—' }}
                     </div>
                 </div>
-                
+
                 {% if query.schedule_start_time or query.schedule_end_time %}
                 <div class="mb-md">
                     <div class="text-muted mb-xs text-xs">Time window</div>
@@ -408,7 +357,7 @@
                     </div>
                 </div>
                 {% endif %}
-                
+
                 {% if query.schedule_reference_time %}
                 <div class="mb-md">
                     <div class="text-muted mb-xs text-xs">First run at</div>
@@ -417,13 +366,13 @@
                     </div>
                 </div>
                 {% endif %}
-                
+
                 <div>
                     <div class="text-muted mb-xs text-xs">Active days</div>
                     <div class="day-picker">
                         {% set active_days = query.get_schedule_days_list() %}
                         {% for day, label in [(1,'Mo'), (2,'Tu'), (3,'We'), (4,'Th'), (5,'Fr'), (6,'Sa'), (7,'Su')] %}
-                        <button type="button" 
+                        <button type="button"
                                 class="day-picker-btn day-picker-readonly {{ 'active' if day in active_days }}"
                                 tabindex="-1">
                             {{ label }}
@@ -433,7 +382,7 @@
                 </div>
             </div>
         </div>
-        
+
         <!-- Reminder -->
         <div class="card mb-lg">
             <div class="card-header">
@@ -454,7 +403,7 @@
                 {% endif %}
             </div>
         </div>
-        
+
         <!-- Routing -->
         <div class="card mb-lg">
             <div class="card-header">
@@ -465,9 +414,9 @@
                 {% if query.routing_enabled %}
                 <div class="flex items-center gap-sm mb-md">
                     <span class="badge badge-success">Active</span>
-                    <span class="text-muted">{{ query.routing_rules|length }} {{ 'rule' if query.routing_rules|length == 1 else 'rules' }}</span>
+                    <span class="text-muted">{{ counted(query.routing_rules|length, 'rule') }}</span>
                 </div>
-                
+
                 {% if query.routing_rules %}
                 <div class="mb-md">
                     {% for rule in query.routing_rules[:3] %}
@@ -477,18 +426,18 @@
                             {% if not rule.is_active %}<span class="badge badge-secondary">Paused</span>{% endif %}
                         </div>
                         <div class="routing-rule-recipients text-xs">
-                            {{ rule.conditions|length }} {{ 'condition' if rule.conditions|length == 1 else 'conditions' }}
+                            {{ counted(rule.conditions|length, 'condition') }}
                         </div>
                     </div>
                     {% endfor %}
                     {% if query.routing_rules|length > 3 %}
                     <div class="text-muted text-xs">
-                        +{{ query.routing_rules|length - 3 }} more rules
+                        +{{ counted(query.routing_rules|length - 3, 'more rule') }}
                     </div>
                     {% endif %}
                 </div>
                 {% endif %}
-                
+
                 <a href="{{ url_for('main.query_edit', query_id=query.id) }}#routing" class="btn btn-ghost btn-sm w-full">
                     Manage rules
                 </a>
@@ -497,7 +446,7 @@
                 {% endif %}
             </div>
         </div>
-        
+
         <!-- Statistics -->
         <div class="card">
             <div class="card-header">

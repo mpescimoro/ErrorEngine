@@ -11,17 +11,15 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
+from errorengine import STATIC, TEMPLATES
 from errorengine.models import (db, MonitoredQuery, ErrorRecord, EmailLog, DatabaseConnection, RoutingRule,
-                    NotificationChannel)
+                                NotificationChannel)
 from errorengine.utils import get_utc_now, get_local_now, local_day_start_utc, format_local
 from errorengine.version import __version__
-from tests import helpers
-from tests import edges
-
+from tests import edges, helpers
 
 make_query = partial(helpers.make_query, email_recipients='ops@x.it')
 
-from errorengine import STATIC, TEMPLATES
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -215,7 +213,7 @@ def test_every_type_of_channel_has_its_icon_and_color(app, client):
     for kind in CHANNEL_TYPES:
         helpers.make_channel(f'{kind} room', kind)
     query_form = client.get('/queries/new').get_data(as_text=True)
-    shown = re.findall(r'<i class="bi (bi-[a-z-]+) kind-icon kind-(\w+)"></i>\s*<span>(\w+) room</span>', query_form)
+    shown = re.findall(r'<i class="bi (bi-[a-z-]+) kind-icon kind-(\w+)"></i>\s*<span[^>]*>(\w+) room</span>', query_form)
     assert sorted(kind for _, kind, room in shown if kind == room) == sorted(CHANNEL_TYPES)
     assert len({icon for icon, _, _ in shown}) == len(CHANNEL_TYPES)
     badges = re.findall(r'<span class="badge kind-badge kind-(\w+)"><i class="bi (bi-[a-z-]+)">',
@@ -340,7 +338,7 @@ def test_form_texts_say_what_happens(app, client):
     html = client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
     assert 'every error goes to the default recipients and channels, or to nobody' in html   # routing without rules
     assert 'never more often than the query runs' in html                       # reminders at the checks
-    assert 'Changing them closes the open errors' in html                       # key fields edited
+    assert 'Changing them keeps the open errors' in html                        # key fields edited
     assert 'Changing them' not in client.get('/queries/new').get_data(as_text=True)
 
 
@@ -461,8 +459,6 @@ class TestStatisticsOfOneQuery:
         assert re.search(rf'<option value="{stock.id}"\s+selected>Stock</option>', html)
         html = client.get(f'/queries/{stock.id}').get_data(as_text=True)
         assert f'id="queryStatsContainer" data-query-id="{stock.id}"' in html
-        js = (STATIC / 'js' / 'pages' / 'query_detail.js').read_text(encoding='utf-8')
-        assert """href="/stats?query_id=' + queryId""" in js
 
 
 # --- Scripts and styles, checked in their source ---

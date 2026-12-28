@@ -6,15 +6,12 @@ import ast
 import re
 from pathlib import Path
 
+from errorengine import PACKAGE, STATIC, TEMPLATES
 from errorengine.version import __version__
 
-from errorengine import PACKAGE, STATIC, TEMPLATES
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = sorted((ROOT / 'docs').glob('*.md'))
 CONFIGURATION = (ROOT / 'docs' / 'configuration.md').read_text(encoding='utf-8')
-
-# Read by the code but not meant for users: development, tests, internal database URL
-NOT_DOCUMENTED = {'FLASK_ENV', 'FLASK_DEBUG', 'PATH', 'EE_SECRET_MARKER'}
 
 
 def variables_read_by_the_code():
@@ -33,7 +30,7 @@ def test_every_setting_is_documented():
     documented = {name for pair in documented for name in pair if name}
     example_text = (ROOT / '.env.example').read_text(encoding='utf-8')
     example = set(re.findall(r'^#? ?([A-Z_]{3,})=', example_text, re.M))
-    code = variables_read_by_the_code() - NOT_DOCUMENTED
+    code = variables_read_by_the_code() - {'PATH'}   # of Windows: where the AS/400 driver puts the DLLs of ibm_db
 
     assert code - documented == set(), 'read by the code, missing from docs/configuration.md'
     assert documented - code == set(), 'in docs/configuration.md, never read by the code'
@@ -137,7 +134,8 @@ def test_docs_use_the_interface_labels():
     # The types of database, as the connection form shows them, and the fields and guides of the types of channel
     from errorengine.sources.db_drivers import ALL_DRIVERS
     templates += ' '.join(driver.label for driver in ALL_DRIVERS.values())
-    templates += ' '.join(path.read_text(encoding='utf-8') for path in (PACKAGE / 'notifications' / 'channels').glob('*.py'))
+    channels = (PACKAGE / 'notifications' / 'channels').glob('*.py')
+    templates += ' '.join(path.read_text(encoding='utf-8') for path in channels)
     # The ROADMAP names what is not there yet
     for page in [ROOT / 'README.md'] + [doc for doc in DOCS if doc.name != 'ROADMAP.md']:
         for label in re.findall(r'\*\*([A-Z][A-Za-z ]+?)\*\*', page.read_text(encoding='utf-8')):

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_query.html" import query_interval, query_source, query_status %}
 
 {% block title %}Queries - ErrorEngine{% endblock %}
 
@@ -21,12 +22,12 @@
     <div class="card-body p-sm">
         <div class="flex items-center gap-sm flex-wrap">
             <span class="text-muted mr-sm"><i class="bi bi-tags"></i> Filter:</span>
-            <a href="{{ url_for('main.queries_list') }}" 
+            <a href="{{ url_for('main.queries_list') }}"
                class="badge {{ 'badge-primary' if not current_tag else 'badge-secondary' }}">
                 All
             </a>
             {% for tag in all_tags %}
-            <a href="{{ url_for('main.queries_list', tag=tag) }}" 
+            <a href="{{ url_for('main.queries_list', tag=tag) }}"
                class="badge {{ 'badge-primary' if current_tag == tag else 'badge-secondary' }}">
                 {{ tag }}
             </a>
@@ -44,78 +45,38 @@
             <div class="flex flex-wrap justify-between items-start gap-lg">
                 <div class="flex-1">
                     <div class="flex flex-wrap items-center gap-md mb-sm">
-                        <a href="{{ url_for('main.query_detail', query_id=query.id) }}" class="query-name text-lg">
+                        <a href="{{ url_for('main.query_detail', query_id=query.id) }}" class="query-name wrap-any text-lg">
                             {{ query.name }}
                         </a>
-                        
-						{% if query.source_type == 'http' %}
-						<span class="badge badge-info">
-							<i class="bi bi-cloud"></i> HTTP
-						</span>
-						{% elif query.db_connection %}
-						<span class="badge badge-primary">
-							<i class="bi bi-database"></i> {{ driver_labels.get(query.db_connection.db_type, query.db_connection.db_type|upper) }}
-						</span>
-						{% else %}
-						<span class="badge badge-secondary">
-							<i class="bi bi-question-circle"></i> N/D
-						</span>
-						{% endif %}
-                        
-                        {% if query.is_active %}
-                            {% if query.connection_disabled() %}
-                            <span class="status-indicator status-inactive" title="The database connection {{ query.db_connection.name }} is disabled: the query does not run">
-                                <span class="status-dot"></span>
-                                Connection disabled
-                            </span>
-                            {% elif query.consecutive_failures %}
-                            <span class="status-indicator status-danger" title="{{ query.last_failure_message or '' }}">
-                                <span class="status-dot"></span>
-                                Failing
-                            </span>
-                            {% elif query.is_in_schedule() %}
-                            <span class="status-indicator status-active">
-                                <span class="status-dot"></span>
-                                Active
-                            </span>
-                            {% else %}
-                            <span class="status-indicator status-warning">
-                                <span class="status-dot"></span>
-                                Outside schedule
-                            </span>
-                            {% endif %}
-                        {% else %}
-                        <span class="status-indicator status-inactive">
-                            <span class="status-dot"></span>
-                            Inactive
-                        </span>
-                        {% endif %}
+
+                        {{ query_source(query) }}
+                        {{ query_status(query) }}
                     </div>
-                    
+
                     {% if query.description %}
                     <p class="text-muted mb-md">{{ query.description }}</p>
                     {% endif %}
-                    
+
                     <div class="flex flex-wrap items-center gap-lg text-muted text-md">
                         <span>
                             <i class="bi bi-clock"></i>
-							Every {% if query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 %}{{ query.check_interval_minutes // 60 }} h{% else %}{{ query.check_interval_minutes }} min{% endif %}
+                            Every {{ query_interval(query) }}
                         </span>
-                        
+
                         {% if query.last_check_at %}
                         <span>
                             <i class="bi bi-arrow-repeat"></i>
                             Last: {{ query.last_check_at|localtime('%d/%m/%y %H:%M') }}
                         </span>
                         {% endif %}
-                        
+
                         {% if query.routing_enabled %}
                         <span>
                             <i class="bi bi-signpost-split"></i>
-                            {{ query.routing_rules|length }} routing rules
+                            {{ counted(query.routing_rules|length, 'routing rule') }}
                         </span>
                         {% endif %}
-                        
+
                         {% if query.reminder_enabled %}
                         <span>
                             <i class="bi bi-bell"></i>
@@ -124,7 +85,7 @@
                         {% endif %}
                     </div>
                 </div>
-                
+
                 <div class="flex items-center gap-md">
                     {% set error_count = error_counts.get(query.id, 0) %}
                     {% if error_count > 0 %}
@@ -133,26 +94,26 @@
                         <div class="text-muted text-xs">active errors</div>
                     </div>
                     {% endif %}
-                    
+
                     <div class="actions">
-                        <button type="button" 
-                                class="btn btn-ghost btn-icon" 
+                        <button type="button"
+                                class="btn btn-ghost btn-icon"
                                 data-action="query-run" data-query-id="{{ query.id }}"
                                 title="Run now"
                                 aria-label="Run query {{ query.name }}">
                             <i class="bi bi-play-fill"></i>
                         </button>
-                        <a href="{{ url_for('main.query_edit', query_id=query.id) }}" 
+                        <a href="{{ url_for('main.query_edit', query_id=query.id) }}"
                            class="btn btn-ghost btn-icon"
                            title="Edit"
                            aria-label="Edit query {{ query.name }}">
                             <i class="bi bi-pencil"></i>
                         </a>
-                        <form method="POST" action="{{ url_for('main.query_delete', query_id=query.id) }}" 
+                        <form method="POST" action="{{ url_for('main.query_delete', query_id=query.id) }}"
                               class="inline"
                               data-confirm="Delete query {{ query.name }}? This cannot be undone.">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" 
+                            <button type="submit"
                                     class="btn btn-ghost btn-icon text-danger"
                                     title="Delete"
                                     aria-label="Delete query {{ query.name }}">

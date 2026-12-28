@@ -303,7 +303,7 @@ class TestConnectionDeleteAndTest:
         db.session.add(query)
         db.session.commit()
         page = client.post(f'/connections/{source.id}/delete', follow_redirects=True).get_data(as_text=True)
-        assert 'Cannot delete: the connection is used by 1 queries.' in page
+        assert 'Cannot delete: the connection is used by 1 query.' in page
         assert db.session.get(DatabaseConnection, source.id) is not None
         db.session.delete(query)
         db.session.commit()

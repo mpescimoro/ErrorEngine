@@ -140,15 +140,15 @@ class DatabaseDriver(ABC):
     @abstractmethod
     def connect(self, host: str, port: int, database: str, username: str, password: str):
         """Creates and returns a connection."""
-        pass
 
     def execute_query(self, connection, sql: str) -> tuple:
-        """Runs a query and returns (columns, rows), rows a list of Row. Oracle, IBM i and AS/400 read their own way."""
+        """Runs a query and returns (columns, rows), rows a list of Row. IBM i and AS/400 read their own way."""
         cursor = connection.cursor()
         try:
             self.send(connection, cursor, sql)
             if not cursor.description:
-                return [], []   # nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
+                # Nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
+                return [], []
             columns = [desc[0] for desc in cursor.description]
             return columns, [self._row(columns, row) for row in self._fetch_rows(cursor)]
         finally:
@@ -225,11 +225,7 @@ class DatabaseDriver(ABC):
 
     def close(self, connection):
         """Closes a connection. Override if the driver needs it."""
-        try:
-            connection.close()
-        except AttributeError:
-            # Some drivers (e.g. ibm_db) have no connection.close()
-            pass
+        connection.close()
 
     def test_connection(self, host: str, port: int, database: str, username: str, password: str) -> dict:
         """Tests the connection, whatever the driver; the error with the secrets of its text hidden."""
@@ -247,7 +243,7 @@ class DatabaseDriver(ABC):
         """What the test of a connection runs once connected, where connecting alone proves little."""
 
     def _fetch_rows(self, cursor) -> list:
-        """The rows of a DB-API cursor: past max_rows TooManyRows, without reading the rest."""
+        """The rows of a DB-API cursor: past max_rows TooManyRows, without reading the rest. Oracle reads its LOBs."""
         if not self.max_rows:
             return cursor.fetchall()
         rows = cursor.fetchmany(self.max_rows + 1)

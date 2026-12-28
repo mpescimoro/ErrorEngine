@@ -5,14 +5,15 @@ Requires: Java 11+, JPype1 1.8.1 (requirements.txt), jt400.jar in lib/
 
 Why all this mess? See docs/ibmi-driver.md
 """
-import os
 import logging
+import os
 import threading
+from datetime import datetime
+from decimal import Decimal
+
 from errorengine import JT400_JAR
 from .base import DatabaseDriver
 from .reading import DB2
-from datetime import datetime
-from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -35,23 +36,23 @@ def _ensure_jvm():
 def _start_jvm():
     global _jvm_started, _jvm_failure
     import jpype
-    
+
     if _jvm_failure:
         raise RuntimeError(_jvm_failure)
     if jpype.isJVMStarted():
         _jvm_started = True
         return
-    
+
     # Find jt400.jar
     jar_path = str(JT400_JAR)
-    
+
     if not os.path.exists(jar_path):
         raise FileNotFoundError(
             f"jt400.jar not found at {jar_path}\n"
             "Download it from: https://repo1.maven.org/maven2/net/sf/jt400/jt400/20.0.7/jt400-20.0.7.jar\n"
             "Rename it to jt400.jar and put it in the lib/ folder"
         )
-    
+
     try:
         jpype.startJVM(classpath=[jar_path])
     except Exception as e:
@@ -86,7 +87,7 @@ def _is_timestamp(val) -> bool:
 
 class IBMiDriver(DatabaseDriver):
     """IBM i (AS/400) driver via JT400 JDBC."""
-    
+
     name = "ibmi"
     label = 'IBM i (AS/400)'
     autocommit = True    # as JT400 opens the connection: each statement is saved as it runs
@@ -106,12 +107,11 @@ class IBMiDriver(DatabaseDriver):
         return super().open(host, port, database, username, password)
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
-        """Connection via JT400 JDBC."""
-        _ensure_jvm()
+        """Connection via JT400 JDBC, once open() has started the JVM."""
         _attach_as_daemon()
-        
+
         from java.sql import DriverManager
-        
+
         # database = library
         url = f"jdbc:as400://{host}"
         if database:
@@ -130,7 +130,7 @@ class IBMiDriver(DatabaseDriver):
             # JT400 then sends only what starts with SELECT, WITH or VALUES, and refuses the rest, CALL included
             # (SQLSTATE 42505). Last in the URL: where a property comes twice, the last one counts
             url += ";access=read only"
-        
+
         return DriverManager.getConnection(url, username, password)
 
     def execute_query(self, connection, sql: str) -> tuple:
@@ -158,7 +158,7 @@ class IBMiDriver(DatabaseDriver):
                 rs.close()
         finally:
             stmt.close()
-        
+
         return columns, rows
 
     def _java_to_python(self, val):
@@ -207,10 +207,6 @@ class IBMiDriver(DatabaseDriver):
             # Binary data is not read (it shows as <binary>): its bytes stay on IBM i
             return b''
         return str(val)
-
-    def close(self, connection):
-        """Closes the connection."""
-        connection.close()
 
     def probe(self, connection):
         """SELECT 1 FROM SYSIBM.SYSDUMMY1: the test proves that a query goes through, not only the sign-on."""

@@ -4,8 +4,8 @@
 
 In the root, only what starts ErrorEngine: `serve.py`, the server, which `start.bat` and `start.sh` run once Python is ready. The code is in `errorengine/`, whose `__init__.py` names the folders it uses:
 
-- `app.py`: creates the app, with its settings, the headers of every response and the scheduler; `python -m errorengine.app` runs Flask's development server
-- `config.py`: the settings, from `.env`
+- `app.py`: creates the app, with its settings, the headers of every response and the scheduler
+- `config.py`: the settings, from `.env`; `first_start.py`, those a new installation writes there, and the password it asks for
 - `version.py`: the version
 - `models.py`: the tables of the internal database; `migrations.py`, the numbered changes to it
 - `auth.py`: the sign-in, the API token of the scripts and the check of the CSRF token
@@ -19,6 +19,8 @@ In the root, only what starts ErrorEngine: `serve.py`, the server, which `start.
 - `pages/`: the pages and the API. `routes/`, with `web.py` for the pages and `api.py` for the API; `validators.py`, what the API accepts; `templates/`, with `email/`, the email templates; `static/`, scripts, styles, images and the libraries the pages use
 
 Outside the code: `docs/`, with the ROADMAP; `tests/`, where `edges.py` names the modules the tests patch; `lib/`, for `jt400.jar`; and, not in git, `.env`, `instance/` with the internal database and `logs/`.
+
+While working on it, `flask --app errorengine.app run --debug --no-reload` starts Flask's development server, with its debugger, on this computer only: it reads the same `.env`, which the first start of `serve.py` writes. Without `--no-reload` two copies would run, each with its scheduler.
 
 ## Adding a database driver
 

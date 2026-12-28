@@ -1,6 +1,6 @@
 # Getting Started
 
-Your first monitor: ErrorEngine watching itself, to find active queries that have not run for 24 hours. You need ErrorEngine running and the sign-in set up, see the [Quick start](../README.md#quick-start).
+Your first monitor: ErrorEngine watching itself, to find active queries that have not run for 24 hours. You need ErrorEngine running, see the [Quick start](../README.md#quick-start).
 
 ## 1. Create a database connection
 
@@ -10,9 +10,9 @@ Go to **DB connections** → **New connection**
 |-------|-------|
 | Connection name | ErrorEngine SQLite |
 | Database type | SQLite |
-| File path | `C:\path\to\ErrorEngine\instance\errorengine.db` |
+| File path | The one that **Settings** shows under Internal database, e.g. `C:\ErrorEngine\instance\errorengine.db` |
 
-Use the **full path** of the file (on Linux, e.g. `/home/user/ErrorEngine/instance/errorengine.db`). Click **Test connection**, then save.
+Click **Test connection**, then save.
 
 ## 2. Create a query
 
@@ -43,6 +43,10 @@ Click **Test query**. If the scheduler works, the query returns no rows.
 ## 4. Add recipients and save
 
 Enter your email in **Recipients**, or choose a notification channel, then save. **Send sample email** shows the email before saving. The query runs by itself at every interval; **Run now** runs it immediately.
+
+## 5. See an error come and go
+
+Give the query something to find: replace its SQL with `SELECT 1 AS id, 'Try' AS name`, save, and click **Run now**. The error is on the **Dashboard**, and is notified. Then put the SQL of before back and run it again: the row is gone, and the error is resolved.
 
 ---
 

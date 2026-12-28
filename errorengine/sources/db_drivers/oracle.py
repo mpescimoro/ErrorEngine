@@ -1,4 +1,4 @@
-"""Driver Oracle (thin mode)."""
+"""Oracle driver (thin mode)."""
 from .base import DatabaseDriver
 from .reading import Reading
 
@@ -27,20 +27,11 @@ class OracleDriver(DatabaseDriver):
             connection.call_timeout = int(self.query_timeout * 1000)
         return connection
 
-    def execute_query(self, connection, sql: str) -> tuple:
+    def _fetch_rows(self, cursor) -> list:
+        """Row by row, as each LOB is read before the next fetch."""
         import oracledb
-        cursor = connection.cursor()
-        try:
-            cursor.execute(sql)
-            if not cursor.description:
-                return [], []   # nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
-            columns = [desc[0] for desc in cursor.description]
-            rows = []
-            for row in cursor:
-                rows.append(self._row(columns, [value.read() if isinstance(value, oracledb.LOB) else value
-                                                for value in row]))
-                # Row by row, as each LOB is read before the next fetch: past MAX_ROWS the rest is not read
-                self._check_row_count(len(rows))
-            return columns, rows
-        finally:
-            cursor.close()
+        rows = []
+        for row in cursor:
+            rows.append([value.read() if isinstance(value, oracledb.LOB) else value for value in row])
+            self._check_row_count(len(rows))
+        return rows

@@ -8,8 +8,8 @@ import pytest
 
 from errorengine import jobs
 from errorengine.models import db
-from tests.helpers import job_result, make_query
 from tests import edges
+from tests.helpers import job_result, make_query
 
 
 @pytest.fixture

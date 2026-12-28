@@ -9,6 +9,11 @@ from urllib3.util import parse_url
 from errorengine.encryption import PREFIX, decrypt
 
 
+def database_server(host, port) -> tuple:
+    """Host and port of a database connection, to compare them: its saved password goes only there."""
+    return (host or '').strip().lower(), port
+
+
 def json_object(text: str):
     """The JSON object typed in a form field ({} when empty); None when the text is not one."""
     try:

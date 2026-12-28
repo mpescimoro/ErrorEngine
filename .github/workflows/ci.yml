@@ -22,8 +22,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
-      # Syntax errors, undefined names, unused imports and variables
-      - run: flake8 --select=E9,F --exclude=venv,.venv,static .
+      # Syntax errors, undefined names, unused imports and variables, tabs and blanks left at the end of a line
+      - run: flake8 --select=E9,F,W1,W2,W3,W6 --exclude=venv,.venv,static .
       # Syntax errors in the scripts of the pages
       - run: for f in $(find errorengine/pages/static/js -name '*.js'); do node --check "$f"; done
       - run: pytest

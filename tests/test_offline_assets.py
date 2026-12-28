@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from errorengine import STATIC, TEMPLATES
+
 ROOT = Path(__file__).resolve().parent.parent
 CDN = re.compile(r'https?://[^"\'\s)]*(googleapis|gstatic|jsdelivr|cdnjs|unpkg)', re.I)
 

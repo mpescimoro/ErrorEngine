@@ -1,12 +1,9 @@
+// Statistics: the cards, the chart and the table, of every query or of the one chosen
 var statsPage = {
     // The latest request of each kind: a later choice can be answered before an earlier one
     overviewRequest: 0,
     timelineRequest: 0,
     detailsRequest: 0,
-
-    init: function() {
-        this.reload();
-    },
 
     reload: function() {
         var days = document.getElementById('periodFilter').value;
@@ -72,7 +69,7 @@ var statsPage = {
     renderTopQueries: function(queries) {
         var container = document.getElementById('topQueries');
 
-        if (!queries || queries.length === 0) {
+        if (queries.length === 0) {
             container.innerHTML = '<div class="empty-state p-lg">' +
                 '<div class="empty-state-icon text-3xl"><i class="bi bi-check-circle"></i></div>' +
                 '<p class="text-muted mb-0">No errors in this period</p></div>';
@@ -82,11 +79,11 @@ var statsPage = {
         var maxCount = queries[0].count;
         var html = '';
 
-        queries.forEach(function(q, i) {
+        queries.forEach(function(q) {
             var barWidth = (q.count / maxCount) * 100;
             html += '<div class="mb-md">' +
                 '<div class="flex justify-between items-center mb-xs">' +
-                    '<a href="/queries/' + q.id + '" class="query-name text-md">' + escapeHtml(q.name) + '</a>' +
+                    '<a href="/queries/' + q.id + '" class="query-name wrap-any text-md">' + escapeHtml(q.name) + '</a>' +
                     '<span class="badge badge-danger">' + q.count + '</span>' +
                 '</div>' +
                 '<div class="bar-track">' +
@@ -109,14 +106,12 @@ var statsPage = {
 
     loadTimeline: function(days) {
         var container = document.getElementById('timelineChart');
-        if (!container) return;
-
         var self = this;
         var request = ++this.timelineRequest;
         var queryId = this.selectedQuery();
         api.get('/api/stats/timeline?days=' + days + (queryId ? '&query_id=' + queryId : '')).then(function(data) {
             if (request !== self.timelineRequest) return;
-            if (data.length === 0 || data.every(function(d) { return d.count === 0; })) {
+            if (data.every(function(d) { return d.count === 0; })) {
                 container.innerHTML = '<div class="empty-state h-full flex items-center justify-center">' +
                     '<div><div class="empty-state-icon text-3xl"><i class="bi bi-bar-chart"></i></div>' +
                     '<p class="text-muted mb-0">No errors in this period</p></div></div>';
@@ -124,7 +119,6 @@ var statsPage = {
             }
 
             var maxCount = Math.max.apply(null, data.map(function(d) { return d.count; }));
-            if (maxCount < 1) maxCount = 1;
             var chartHeight = 220;
 
             // A date every so many bars, as many as the width holds without overlapping (about 34 px each)
@@ -143,7 +137,7 @@ var statsPage = {
                     '<div class="timeline-column">' +
                         countLabel +
                         '<div class="timeline-bar" data-height="' + barHeight + '" ' +
-                             'title="' + d.label + ': ' + d.count + ' errors"></div>' +
+                             'title="' + d.label + ': ' + counted(d.count, 'error') + '"></div>' +
                     '</div>' +
                     '<div class="timeline-date">' + dateLabel + '</div>' +
                 '</div>';
@@ -239,7 +233,7 @@ actions['stats-query'] = function(select) { statsPage.selectQuery(select.value);
 actions['stats-period'] = function() { statsPage.reload(); };
 
 document.addEventListener('DOMContentLoaded', function() {
-    statsPage.init();
+    statsPage.reload();
     // A click on a row shows its query in the chart, a second one all of them again; the name opens the query
     document.getElementById('queryDetails').addEventListener('click', function(event) {
         var row = event.target.closest('tr[data-query-id]');

@@ -1,4 +1,4 @@
-"""Driver PostgreSQL (psycopg 3)."""
+"""PostgreSQL driver (psycopg 3)."""
 from dataclasses import replace
 from datetime import date, datetime, timezone
 

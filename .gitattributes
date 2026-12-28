@@ -1,0 +1,4 @@
+# LF in the repository; in a checkout, and in the ZIP that GitHub makes, each start script with the line ends of its shell
+* text=auto
+*.bat text eol=crlf
+*.sh text eol=lf

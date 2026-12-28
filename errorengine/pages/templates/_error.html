@@ -1,0 +1,84 @@
+{# What the lists of errors show of each #}
+
+{# Its first fields, and a button that opens them all #}
+{% macro error_fields(error, shown=3) %}
+{% set fields = error.get_error_data().items()|list %}
+{% for name, value in fields[:shown] %}
+<div class="truncate" title="{{ name }}: {{ value }}">
+    <span class="text-muted">{{ name }}:</span>
+    <strong>{{ value }}</strong>
+</div>
+{% endfor %}
+{% if fields|length > shown %}
+<button type="button" class="expandable-trigger" data-action="error-expand" data-error-id="{{ error.id }}"
+        aria-expanded="false" aria-controls="error-details-{{ error.id }}">
+    <i class="bi bi-chevron-down"></i>
+    +{{ counted(fields|length - shown, 'more field') }}
+</button>
+<div id="error-details-{{ error.id }}" class="expandable-content">
+    {% for name, value in fields %}
+    <div class="error-field">
+        <span class="error-field-key">{{ name }}:</span>
+        <span class="error-field-value">{{ value }}</span>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{# Notification state of an error: still being retried, or given up (to whom, and why) #}
+{% macro delivery_state(error, channel_names) %}
+{% if error.notify_pending and error.state == 'ignored' %}
+<span class="badge badge-secondary badge-wrap" title="Nothing is sent while it is ignored">Not sent: ignored</span>
+{% elif error.notify_pending and error.held_until %}
+<span class="badge badge-warning badge-wrap" title="Notifications were paused: it is sent when the pause ends, if still open">
+    Not sent: notifications paused
+</span>
+{% elif error.notify_pending %}
+<span class="badge badge-warning badge-wrap" title="{{ error.last_notify_error or 'Will be retried' }}">
+    Delivery pending{% if error.notify_attempts %} <span class="nowrap">· {{ counted(error.notify_attempts, 'attempt') }}</span>{% endif %}
+</span>
+{% endif %}
+{% if error.undeliverable %}
+<span class="badge badge-danger badge-wrap">Not delivered</span>
+<div class="text-danger text-sm">to {{ error.undelivered_to(channel_names)|join(', ') }}</div>
+{% if error.last_notify_error %}
+<div class="text-muted truncate text-sm max-w-240" title="{{ error.last_notify_error }}">{{ error.last_notify_error }}</div>
+{% endif %}
+{% endif %}
+{% endmacro %}
+
+{# What was made of an error: assigned to someone, or ignored #}
+{% macro error_state(error) %}
+{% if error.state == 'assigned' %}
+<span class="badge badge-info error-state" title="Since {{ error.state_changed_at|localtime('%d/%m/%Y %H:%M') }}">Assigned to {{ error.assigned_to }}</span>
+{% elif error.state == 'ignored' %}
+<span class="badge badge-secondary error-state" title="Since {{ error.state_changed_at|localtime('%d/%m/%Y %H:%M') }}">Ignored</span>
+{% endif %}
+{% endmacro %}
+
+{# Resolve, and under it the other actions, small: the rows of the list stay short #}
+{% macro error_actions(error, style='btn-secondary') %}
+<div class="error-actions">
+    <button type="button" class="btn btn-sm {{ style }}" data-action="error-resolve" data-error-id="{{ error.id }}"
+            title="Mark as resolved" aria-label="Resolve error">
+        <i class="bi bi-check-lg"></i> Resolve
+    </button>
+    <div class="error-more">
+        {% if error.state == 'ignored' %}
+        <button type="button" data-action="error-reopen" data-error-id="{{ error.id }}"
+                title="Back among the active errors, with its notifications and reminders">Stop ignoring</button>
+        {% else %}
+        <button type="button" data-assigned-to="{{ error.assigned_to or '' }}"
+                data-action="error-assign" data-error-id="{{ error.id }}"
+                title="Who is on it: no more reminders">{{ 'Reassign' if error.state == 'assigned' else 'Assign' }}</button>
+        {% if error.state == 'assigned' %}
+        <button type="button" data-action="error-reopen" data-error-id="{{ error.id }}"
+                title="Nobody on it: the reminders start again">Unassign</button>
+        {% endif %}
+        <button type="button" data-action="error-ignore" data-error-id="{{ error.id }}"
+                title="Out of the list, with no notifications or reminders, until it is resolved">Ignore</button>
+        {% endif %}
+    </div>
+</div>
+{% endmacro %}

@@ -16,9 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from errorengine.models import db, DatabaseConnection, ErrorRecord
-from tests.helpers import make_query, read
-from tests import edges
 from errorengine.utils import get_utc_now
+from tests import edges
+from tests.helpers import make_query, read
 
 
 def h(data, keys=('ID', 'CODE')):

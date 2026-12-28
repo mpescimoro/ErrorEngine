@@ -6,7 +6,7 @@ imported only to connect: a driver whose library is missing stays known, and is 
 import importlib
 import logging
 
-from .base import TooManyRows  # noqa: F401 (for the callers: from db_drivers import TooManyRows)
+from flask import current_app
 
 logger = logging.getLogger(__name__)
 
@@ -47,25 +47,13 @@ def write_keyword(sql: str, db_type: str = None):
 
 def driver_timeouts() -> dict:
     """Connection and query timeouts (seconds) from the app configuration."""
-    try:
-        from flask import current_app
-        cfg = current_app.config
-    except RuntimeError:  # outside the Flask context: default values
-        cfg = {}
-    return {
-        'connect_timeout': cfg.get('DB_CONNECT_TIMEOUT_SECONDS', 15),
-        'query_timeout': cfg.get('DB_QUERY_TIMEOUT_SECONDS', 300),
-    }
+    return {'connect_timeout': current_app.config['DB_CONNECT_TIMEOUT_SECONDS'],
+            'query_timeout': current_app.config['DB_QUERY_TIMEOUT_SECONDS']}
 
 
 def row_limit():
     """Most rows a source may return (MAX_ROWS from the app configuration); None = no limit."""
-    try:
-        from flask import current_app
-        limit = current_app.config.get('MAX_ROWS', 10000)
-    except RuntimeError:  # outside the Flask context: the default value
-        limit = 10000
-    return limit or None
+    return current_app.config['MAX_ROWS'] or None
 
 
 def get_driver(db_type: str, connect_timeout: float = None, query_timeout: float = None, max_rows: int = None,

@@ -7,39 +7,39 @@ Supports conditional routing and reminders.
 import base64
 import csv
 import io
+import logging
 import re
 import smtplib
 import ssl
-import logging
-import os
 import threading
 import time
 import unicodedata
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from email import encoders
 from email.mime.base import MIMEBase
-from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid, parseaddr
+from html import escape
 from urllib.parse import quote
+
 import requests
-from contextlib import contextmanager
 from flask import current_app
 from jinja2.sandbox import ImmutableSandboxedEnvironment
-from datetime import datetime, timezone
+
 from errorengine import EMAIL_TEMPLATES
-from errorengine.models import db, EmailLog
+from errorengine.models import db, DEFAULT_SUBJECT, EmailLog
 from errorengine.utils import format_local, format_local_now, redact_secrets
 
 logger = logging.getLogger(__name__)
 
-# Names allowed for file templates: {name} -> templates/email/name.html
+# Names allowed for file templates: {name} is name.html in EMAIL_TEMPLATES
 TEMPLATE_NAME_RE = re.compile(r'^[A-Za-z0-9_-]+$')
-
 
 EMAIL_OFF_MESSAGE = 'Email is off: set MAIL_SERVER, or the Microsoft 365 settings, in .env'
 SECURITY_LABELS = {'starttls': 'STARTTLS', 'ssl': 'SSL/TLS', 'none': 'no encryption'}
 
-DEFAULT_SUBJECT = '[ErrorEngine] New errors: {query_name}'
 SUBJECT_PLACEHOLDERS = ('query_name', 'error_count')
 _SUBJECT_FIELD_RE = re.compile(r'\{([^{}]*)\}')
 
@@ -197,24 +197,23 @@ def render_email_template(template: str, **context) -> str:
 
 def load_email_template(template_name=None, strict=False):
     """
-    Content of templates/email/<template_name>.html (default.html when None). A name that
+    Content of <template_name>.html in EMAIL_TEMPLATES (default.html when None). A name that
     cannot be used gives the default template, or raises ValueError with strict.
     """
     if template_name is None:
         template_name = 'default'
 
     if not TEMPLATE_NAME_RE.match(template_name):
-        # No paths: only files in templates/email
+        # No paths: only files in EMAIL_TEMPLATES
         if strict:
             raise ValueError(f"{{{template_name}}} is not a template name: letters, digits, - and _ only")
         logger.warning(f"Invalid email template name: {template_name!r}, using the default")
         template_name = 'default'
 
-    template_path = os.path.join(EMAIL_TEMPLATES, f'{template_name}.html')
-    
+    template_path = EMAIL_TEMPLATES / f'{template_name}.html'
+
     try:
-        with open(template_path, 'r', encoding='utf-8') as f:
-            return f.read()
+        return template_path.read_text(encoding='utf-8')
     except FileNotFoundError:
         if strict:
             raise ValueError(f"errorengine/pages/templates/email/{template_name}.html not found") from None
@@ -244,19 +243,19 @@ def load_email_template(template_name=None, strict=False):
 def resolve_template(template_field, strict=False):
     """
     Template of a query's email_template field: empty → default.html,
-    {name} → templates/email/name.html, anything else is the HTML itself.
+    {name} → name.html in EMAIL_TEMPLATES, anything else is the HTML itself.
     """
     if not template_field or not template_field.strip():
         return load_email_template('default')
-    
+
     template_field = template_field.strip()
-    
+
     if template_field.startswith('{') and template_field.endswith('}'):
         template_name = template_field[1:-1].strip()
         # {{ ... }}, {% ... %} and {# ... #} are Jinja: HTML that starts and ends with code, not a name
         if not template_name.startswith(('{', '%', '#')):
             return load_email_template(template_name or 'default', strict)
-    
+
     return template_field
 
 
@@ -494,12 +493,8 @@ MAILERS = {'microsoft365': graph_mailer, 'smtp': smtp_mailer}
 class EmailService:
     """Sends notification emails."""
 
-    def __init__(self, app=None):
-        self.app = app
-
     def init_app(self, app):
-        self.app = app
-        app.extensions['email'] = self
+        """Says in the log, at startup, when the settings leave email off or incomplete."""
         cfg = app.config
         m365 = [name for name in ('M365_TENANT_ID', 'M365_CLIENT_ID', 'M365_CLIENT_SECRET') if cfg.get(name)]
         if m365 and len(m365) < 3:
@@ -569,7 +564,6 @@ class EmailService:
             if server is not None:
                 smtp_mailer.close(server)
 
-    
     def render_notification(self, query, errors: list, columns: list, email_type: str = 'new_errors',
                             strict: bool = False) -> tuple:
         """
@@ -677,9 +671,9 @@ class EmailService:
         return result
 
     def send_system_notification(self, recipients: list, subject: str, title: str,
-                                 lines: list, query=None, email_type: str = 'system') -> dict:
+                                 lines: list, query, email_type: str) -> dict:
         """
-        ErrorEngine service email (e.g. query failing or recovered),
+        ErrorEngine service email about a query (failing, or recovered),
         with fixed text: it does not use the queries' custom templates.
         """
         if not recipients:
@@ -687,7 +681,6 @@ class EmailService:
         if not self.is_enabled():
             return {'success': False, 'message': EMAIL_OFF_MESSAGE, 'recipients': recipients, 'email_off': True}
 
-        from html import escape
         html_lines = ''.join(
             f'<p style="margin:0 0 10px 0;">{escape(line)}</p>' for line in lines)
         html_content = (
@@ -709,7 +702,7 @@ class EmailService:
             result = {'success': False, 'message': error, 'recipients': recipients}
 
         db.session.add(EmailLog(
-            query_id=query.id if query is not None else None,
+            query_id=query.id,
             recipients=', '.join(recipients),
             subject=subject[:200],
             error_count=0,
@@ -719,13 +712,12 @@ class EmailService:
         ))
         db.session.commit()
         return result
-    
+
     def test_email(self, recipient: str) -> dict:
         """Sends a test email; returns {'success', 'message'}."""
         status = self.status()
         if status is None:
             return {'success': False, 'message': EMAIL_OFF_MESSAGE}
-        from html import escape
         html = """
             <html>
             <body style="font-family: Arial, sans-serif; padding: 20px;">

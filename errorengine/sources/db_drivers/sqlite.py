@@ -1,7 +1,8 @@
-"""Driver SQLite."""
-import sqlite3
+"""SQLite driver."""
 import os
+import sqlite3
 import time
+
 from .base import DatabaseDriver
 from .reading import Reading
 

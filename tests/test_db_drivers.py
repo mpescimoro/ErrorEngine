@@ -15,8 +15,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from errorengine.models import db, DatabaseConnection
-from tests.helpers import job_result
 from tests import edges
+from tests.helpers import job_result
 
 
 class WithoutClose:

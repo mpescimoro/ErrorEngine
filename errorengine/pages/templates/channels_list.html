@@ -38,7 +38,7 @@
                     <td>
                         <strong>{{ channel.name }}</strong>
                         {% if channel.last_error %}
-                        <br><small class="text-danger">{{ channel.last_error[:50] }}...</small>
+                        <br><small class="text-danger" title="{{ channel.last_error }}">{{ channel.last_error[:50] }}{{ '...' if channel.last_error|length > 50 }}</small>
                         {% endif %}
                     </td>
                     <td>
@@ -78,22 +78,22 @@
                     </td>
                     <td class="text-right">
                         <div class="actions justify-end">
-                            <button type="button" 
+                            <button type="button"
                                     class="btn btn-ghost btn-sm btn-icon"
                                     data-action="channel-test" data-channel-id="{{ channel.id }}"
                                     title="Test channel">
                                 <i class="bi bi-send"></i>
                             </button>
-                            <a href="{{ url_for('main.channel_edit', channel_id=channel.id) }}" 
+                            <a href="{{ url_for('main.channel_edit', channel_id=channel.id) }}"
                                class="btn btn-ghost btn-sm btn-icon"
                                title="Edit">
                                 <i class="bi bi-pencil"></i>
                             </a>
-                            <form method="POST" action="{{ url_for('main.channel_delete', channel_id=channel.id) }}" 
+                            <form method="POST" action="{{ url_for('main.channel_delete', channel_id=channel.id) }}"
                                   class="inline"
                                   data-confirm="Delete channel {{ channel.name }}?">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <button type="submit" 
+                                <button type="submit"
                                         class="btn btn-ghost btn-sm btn-icon text-danger"
                                         title="Delete"
                                         {% if channel.queries|length > 0 %}disabled{% endif %}>

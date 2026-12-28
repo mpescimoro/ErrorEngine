@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_query.html" import query_source, query_status %}
 {% set live_reload = true %}  {# reload the page when errors change #}
 
 {% block title %}Dashboard - ErrorEngine{% endblock %}
@@ -82,7 +83,7 @@
             </div>
         </div>
     </div>
-    
+
     <!-- Active Errors -->
     <div class="card stat-card stat-danger">
         <div class="card-body">
@@ -106,7 +107,7 @@
             </div>
         </div>
     </div>
-    
+
     <!-- Emails Today -->
     <div class="card stat-card stat-success">
         <div class="card-body">
@@ -128,7 +129,7 @@
             </div>
         </div>
     </div>
-    
+
     <!-- Next Check - Real time -->
     <div class="card stat-card stat-info">
         <div class="card-body">
@@ -163,7 +164,7 @@
             <i class="bi bi-arrow-right"></i>
         </a>
     </div>
-    
+
     {% if queries %}
     <div class="table-container">
         <table class="table">
@@ -190,49 +191,10 @@
                         {% endif %}
                     </td>
                     <td>
-						{% if query.source_type == 'http' %}
-						<span class="badge badge-info">
-							<i class="bi bi-cloud"></i> HTTP
-						</span>
-						{% elif query.db_connection %}
-						<span class="badge badge-primary">
-							<i class="bi bi-database"></i> {{ driver_labels.get(query.db_connection.db_type, query.db_connection.db_type|upper) }}
-						</span>
-						{% else %}
-						<span class="badge badge-secondary">
-							<i class="bi bi-question-circle"></i> N/D
-						</span>
-						{% endif %}
-					</td>
+                        {{ query_source(query) }}
+                    </td>
                     <td>
-                        {% if query.is_active %}
-                            {% if query.connection_disabled() %}
-                            <span class="status-indicator status-inactive" title="The database connection {{ query.db_connection.name }} is disabled: the query does not run">
-                                <span class="status-dot"></span>
-                                Connection disabled
-                            </span>
-                            {% elif query.consecutive_failures %}
-                            <span class="status-indicator status-danger" title="{{ query.last_failure_message or '' }}">
-                                <span class="status-dot"></span>
-                                Failing
-                            </span>
-                            {% elif query.is_in_schedule() %}
-                            <span class="status-indicator status-active">
-                                <span class="status-dot"></span>
-                                Active
-                            </span>
-                            {% else %}
-                            <span class="status-indicator status-warning">
-                                <span class="status-dot"></span>
-                                Outside schedule
-                            </span>
-                            {% endif %}
-                        {% else %}
-                        <span class="status-indicator status-inactive">
-                            <span class="status-dot"></span>
-                            Inactive
-                        </span>
-                        {% endif %}
+                        {{ query_status(query) }}
                     </td>
                     <td>
                         {% set error_count = error_counts.get(query.id, 0) %}
@@ -257,7 +219,7 @@
                     </td>
                     <td>
                         {% if query.routing_enabled %}
-                        <span class="badge badge-info" title="{{ query.routing_rules|length }} rules configured">
+                        <span class="badge badge-info" title="{{ counted(query.routing_rules|length, 'rule') }} configured">
                             <i class="bi bi-signpost-split"></i>
                             {{ query.routing_rules|length }}
                         </span>
@@ -267,21 +229,21 @@
                     </td>
                     <td>
                         <div class="actions justify-end">
-                            <button type="button" 
-                                    class="btn btn-ghost btn-sm btn-icon" 
+                            <button type="button"
+                                    class="btn btn-ghost btn-sm btn-icon"
                                     data-action="query-run" data-query-id="{{ query.id }}"
                                     title="Run now"
                                     aria-label="Run query {{ query.name }}">
                                 <i class="bi bi-play-fill"></i>
                             </button>
-                            <button type="button" 
-                                    class="btn btn-ghost btn-sm btn-icon btn-toggle {{ 'is-on' if query.is_active }}" 
+                            <button type="button"
+                                    class="btn btn-ghost btn-sm btn-icon btn-toggle {{ 'is-on' if query.is_active }}"
                                     data-action="query-toggle" data-query-id="{{ query.id }}"
                                     title="{{ 'Active: click to deactivate' if query.is_active else 'Inactive: click to activate' }}"
                                     aria-label="{{ 'Deactivate' if query.is_active else 'Activate' }} query {{ query.name }}">
                                 <i class="bi bi-{{ 'toggle-on' if query.is_active else 'toggle-off' }}"></i>
                             </button>
-                            <a href="{{ url_for('main.query_edit', query_id=query.id) }}" 
+                            <a href="{{ url_for('main.query_edit', query_id=query.id) }}"
                                class="btn btn-ghost btn-sm btn-icon"
                                title="Edit"
                                aria-label="Edit query {{ query.name }}">

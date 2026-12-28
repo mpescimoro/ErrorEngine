@@ -1,14 +1,18 @@
 """
 Application Factory - ErrorEngine Monitoring System
 """
-import os
 import logging
 import mimetypes
+from datetime import datetime
 from zoneinfo import ZoneInfo
+
 from flask import Flask, request, jsonify
+from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
+
 from errorengine import INSTANCE, STATIC, TEMPLATES
 from errorengine.config import config
+from errorengine.utils import counted, format_local, install_log_redaction, utc_iso
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,12 +26,22 @@ CONTENT_SECURITY_POLICY = ("default-src 'self'; script-src 'self'; object-src 'n
                            "form-action 'self'; frame-ancestors 'none'")
 
 
-def create_app(config_name=None):
-    """Creates and configures the application."""
-    if config_name is None:
-        config_name = os.environ.get('FLASK_ENV', 'development')
+class JSONAnswers(DefaultJSONProvider):
+    """The API gives every date in the form of the webhooks, in UTC: Flask would write it as the headers of HTTP do."""
+
+    @staticmethod
+    def default(value):
+        return utc_iso(value) if isinstance(value, datetime) else DefaultJSONProvider.default(value)
+
+
+def create_app(config_name: str = 'development'):
+    """
+    Creates and configures the application: 'production' for serve.py, 'testing' for the tests, 'development' for
+    Flask's own command (.github/CONTRIBUTING.md).
+    """
     app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=str(STATIC), instance_path=str(INSTANCE))
     app.config.from_object(config[config_name])
+    app.json = JSONAnswers(app)
 
     try:
         ZoneInfo(app.config['TIMEZONE'] or 'UTC')   # empty: UTC, the default
@@ -47,27 +61,20 @@ def create_app(config_name=None):
         engine_options.setdefault('connect_args', {}).setdefault('timeout', 30)
 
     # Secrets in URLs (tokens, keys) hidden in every log line
-    from errorengine.utils import install_log_redaction
     install_log_redaction()
 
     from errorengine.models import db
     db.init_app(app)
 
-    # Jinja2 filter: UTC to the configured local time, as in the emails
-    from errorengine.utils import format_local
-    app.add_template_filter(format_local, 'localtime')
-    # The types of channel, as each declares itself: their icons in any page, their fields in the channel form
+    # For every page: UTC to the configured local time, as in the emails; a number with its noun; the types of
+    # channel, as each declares itself, and the names of the databases
     from errorengine.notifications.channels import CHANNEL_TYPES
-    app.jinja_env.globals['channel_types'] = CHANNEL_TYPES
+    from errorengine.sources.db_drivers import DRIVER_LABELS
+    app.add_template_filter(format_local, 'localtime')
+    app.jinja_env.globals.update(counted=counted, channel_types=CHANNEL_TYPES, driver_labels=DRIVER_LABELS)
 
     from errorengine.notifications.email_service import email_service
     email_service.init_app(app)
-    from errorengine.monitor_service import monitor_service
-    monitor_service.init_app(app)
-    from errorengine.cleanup_service import cleanup_service
-    cleanup_service.init_app(app)
-    from errorengine.notifications.notification_service import notification_service
-    notification_service.init_app(app)
 
     from errorengine.pages.routes import main_bp, api_bp
     app.register_blueprint(main_bp)
@@ -140,12 +147,3 @@ def _prepare_database(app):
             with db.engine.connect() as connection:
                 connection.exec_driver_sql('PRAGMA journal_mode=WAL')
         logger.info("Database initialized")
-
-
-# Development only (production: serve.py). Local only, and no reloader: it would start
-# a second scheduler. The debugger is on only with FLASK_DEBUG=1.
-if __name__ == '__main__':
-    app = create_app()
-    app.run(host='127.0.0.1', port=5000,
-            debug=os.environ.get('FLASK_DEBUG') == '1', use_reloader=False)
-

@@ -10,7 +10,6 @@ The work before the public launch, below.
 
 A patch of 2.6 for each step, up to 3.0.0, the public launch.
 
-- [ ] **2.6.7 First start.** Setup in one step: at the first start ErrorEngine creates `.env`, generates the encryption key and asks for the password, without commands to copy; **Your first monitor** in Getting started to match. Listening on this computer only unless set otherwise (`ERRORENGINE_HOST`), said at startup, Docker apart. A README that says how ErrorEngine works in a few steps (source, query, rows that become errors, their identity from the key fields, notifications, reminders, resolution) and its parts, a line each; no diagrams
 - [ ] **2.6.8 Distribution.** Every database driver installed by default, and `requirements-override.txt` for who chooses their own. Every dependency pinned to a version, the indirect ones too, so that two installations are the same. Docker image. A backup of ErrorEngine's database while it runs, and the way back tried
 
 3.0.0 does not come out while one of these is true:
@@ -30,7 +29,7 @@ A patch of 2.6 for each step, up to 3.0.0, the public launch.
 - Settings editable in **Settings** instead of `.env`
 - Error history with search and export
 - Several users with the same rights, and a log of who did what
-- API: every read documented, dates in one format, a read-only token
+- API: every read documented, a read-only token
 - Notifications sent from a queue of their own: attempts counted for each recipient and channel, not for the error, and a check that no longer waits for its deliveries; an alert to `ERRORENGINE_ADMIN_EMAILS` when a notification ends as **Not delivered**
 - A database that does not answer holds back no other: a limit on the checks running at once on each connection, and a connection that fails for all its queries waits as one, instead of query by query
 - A limit in bytes on the answer of an HTTP source and on a value in an email, as `MAX_ROWS` limits the rows

@@ -1,8 +1,21 @@
 """
-Saved objects for the tests: queries with their channels and routing rules, channels.
+Saved objects for the tests: queries with their channels and routing rules, channels; the rows of a source, the
+result of a job, the clock stopped at a time; a copy of the project, to start ErrorEngine for real.
 """
-from errorengine.sources.db_drivers.base import Row
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+from errorengine import ROOT
+from errorengine.config import TestingConfig
 from errorengine.models import db, MonitoredQuery, NotificationChannel, RoutingRule, RoutingCondition
+from errorengine.sources.db_drivers.base import Row
+from errorengine.utils import get_configured_timezone
+from tests import edges
 
 
 def make_query(name='Orders', channels=(), rules=(), **kwargs):
@@ -40,7 +53,6 @@ def job_result(client, response, seconds=10):
     What a Run now or a Test gives: they answer with a job, asked for until it is done, as the page does.
     An answer without a job (refused, or a confirmation asked) is given as it is.
     """
-    import time
     answer = response.get_json()
     if response.status_code != 202:
         return answer
@@ -54,6 +66,46 @@ def job_result(client, response, seconds=10):
     raise AssertionError(f'job not done in {seconds} s')
 
 
+def fixed_clock(local_moment):
+    """The clock of ErrorEngine at that local time, in the configured time zone."""
+    moment = local_moment.replace(tzinfo=get_configured_timezone()).astimezone(timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
+    return edges.clock(Clock)
+
+
 def read(columns, rows) -> tuple:
     """What a source gives for these rows: the columns, and the rows as Row, as the drivers and HTTP give them."""
     return list(columns), [Row(row) for row in rows]
+
+
+def project_copy(tmp_path):
+    """A copy of the project, a free port and the settings: serve.py writes its log next to itself
+    and reads the .env there."""
+    project = tmp_path / 'ErrorEngine'
+    shutil.copytree(ROOT, project, ignore=shutil.ignore_patterns(
+        '.git', 'venv', '.venv', 'logs', 'instance', 'lib', 'docs', 'tests', '__pycache__', '*.db', '.env'))
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    env = {name: os.environ[name] for name in ('PATH', 'SYSTEMROOT') if name in os.environ}
+    env.update(ERRORENGINE_HOST='127.0.0.1', ERRORENGINE_PORT=str(port),
+               ERRORENGINE_ENCRYPTION_KEY=TestingConfig.ENCRYPTION_KEY,
+               DATABASE_URL=f"sqlite:///{(tmp_path / 'ee.db').as_posix()}")
+    return project, port, env
+
+
+def start(project, port, env, command=('serve.py',), stderr=subprocess.DEVNULL, stdin=None):
+    """serve.py, or another command of Python, once its port answers."""
+    server = subprocess.Popen([sys.executable, *command], cwd=project, env=env, stderr=stderr, stdin=stdin)
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            socket.create_connection(('127.0.0.1', port), timeout=1).close()
+            return server
+        except OSError:
+            assert server.poll() is None and time.monotonic() < deadline
+            time.sleep(0.1)
