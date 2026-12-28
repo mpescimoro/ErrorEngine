@@ -21,7 +21,7 @@
     </h1>
 </div>
 
-<form method="POST">
+<form method="POST" data-draft>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="grid grid-main-side">
 
@@ -181,9 +181,9 @@
                         <span class="form-check-label">Allow statements that change data</span>
                     </label>
                     <div class="form-text">
-                        INSERT, UPDATE, DELETE, procedures (EXEC, CALL) and the like: on, what they change is saved;
-                        off, the queries that contain them are refused. The check reads the text of the query: the real
-                        guarantee is a database user that can only read.
+                        Off, ErrorEngine refuses the queries that contain INSERT, UPDATE, DELETE, EXEC, CALL and the
+                        like. On, it runs them, and what they change is saved. Only a database user that cannot write
+                        rules out every change.
                     </div>
                 </div>
             </div>

@@ -134,4 +134,4 @@ def test_a_java_that_does_not_start_says_why_at_every_check(computer):
         with pytest.raises(RuntimeError, match=r'^Java did not start, from .*: Java version too old\. Java 9 or later '
                                                r'is required\. IBM i needs Java 11 or later .*restart ErrorEngine'):
             jvm.ensure_started()
-    assert starts == [True] and jvm.needs() == ['a restart, as Java did not start']
+    assert starts == [True] and jvm.needs() == ['a restart, because Java did not start']

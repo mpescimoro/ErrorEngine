@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo.svg') }}">
-    <meta name="theme-color" content="#0d9488">
+    <meta name="theme-color" content="#0f766e">
     <title>Sign in - ErrorEngine</title>
 
     <!-- Fonts and icons, served by the app (no Internet access needed) -->
@@ -52,6 +52,14 @@
                     </div>
                 </div>
                 {% endif %}
+
+                <div class="alert alert-info hidden" role="alert" id="draftKept">
+                    <i class="alert-icon bi bi-info-circle-fill"></i>
+                    <div class="alert-content">
+                        <div class="alert-title">The session has ended</div>
+                        Sign in to go on: what you were typing is still here.
+                    </div>
+                </div>
 
                 <form method="POST" action="{{ url_for('auth.login') }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

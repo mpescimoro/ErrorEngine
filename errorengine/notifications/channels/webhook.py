@@ -13,14 +13,14 @@ class Webhook(ChannelType):
     label = 'Generic webhook'
     short_name = 'Webhook'
     icon = 'bi-globe'
-    color = 'var(--color-info)'
+    color = 'var(--color-info-text)'
     tint = 'var(--color-info-bg)'
     fields = (
         Field('url', 'URL', input='url', secret=True, placeholder='https://example.com/webhook'),
         Field('method', 'Method', input='select', required=False, options=('POST', 'PUT')),
         Field('headers', 'Headers (JSON)', input='headers', secret=True, required=False, mono=True,
               placeholder='{"Authorization": "Bearer xxx"}',
-              help='The saved values are shown as <code>(saved)</code>: left so, they stay.'),
+              help='The saved values show as <code>(saved)</code>: leave them so to keep them.'),
     )
     guide = Guide('Webhook', 'Generic', 'Sends JSON to any URL. Ideal for n8n, Make, Zapier or custom systems.',
                   ('Standard JSON payload: query and errors', 'Custom headers', 'POST or PUT'), numbered=False)
@@ -57,6 +57,8 @@ class Webhook(ChannelType):
         else:
             payload['title'] = message.title
             payload['message'] = '\n'.join(message.lines)
+        if message.link:
+            payload['url'] = message.link
         return self._send_json(url, payload, headers, config.get('method', 'POST').upper())
 
     def _send_json(self, url: str, payload: dict, headers: dict, method: str) -> Sent:

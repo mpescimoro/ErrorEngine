@@ -21,7 +21,7 @@
     </h1>
 </div>
 
-<form method="POST" id="queryForm" data-validate data-query-id="{{ query.id if editing else '' }}">
+<form method="POST" id="queryForm" data-validate data-draft data-query-id="{{ query.id if editing else '' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="grid grid-main-side">
 
@@ -98,7 +98,7 @@
                                        value="{{ (query.check_interval_minutes // 60) if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else (query.check_interval_minutes if query else 15) }}"
                                        required>
                                 <select class="form-control form-select interval-unit" id="check_interval_unit" name="check_interval_unit"
-                                        data-change="interval-limit">
+                                        data-change="interval-limit" aria-label="Unit of the interval">
                                     <option value="minutes" {{ 'selected' if not query or query.check_interval_minutes < 60 or query.check_interval_minutes % 60 != 0 else '' }}>minutes</option>
                                     <option value="hours" {{ 'selected' if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else '' }}>hours</option>
                                 </select>
@@ -163,7 +163,7 @@
                                 <div class="alert-title">The query contains {{ write_keyword }}: it can change data</div>
                                 The connection allows it, and ErrorEngine runs it at every check.
                                 <label class="form-check mt-sm mb-xs">
-                                    <input type="checkbox" class="form-check-input" name="confirm_write">
+                                    <input type="checkbox" class="form-check-input" name="confirm_write" data-no-draft>
                                     <span class="form-check-label">I know what it does: save it</span>
                                 </label>
                             </div>
@@ -178,8 +178,14 @@
             <!-- HTTP Source (hidden by default) -->
             <div class="card mb-lg hidden" id="source-http">
                 <div class="card-header">
-                    <i class="bi bi-cloud"></i>
-                    HTTP/API configuration
+                    <div class="flex items-center gap-sm">
+                        <i class="bi bi-cloud"></i>
+                        HTTP/API configuration
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" data-action="source-test">
+                        <i class="bi bi-play"></i>
+                        Test source
+                    </button>
                 </div>
                 <div class="card-body">
                     <div class="grid grid-cols-2 gap-md">
@@ -191,7 +197,7 @@
                                    name="source_url"
                                    value="{{ source_config.get('url', '') }}"
                                    placeholder="https://api.example.com/errors">
-                            <div class="form-text">Saved and shown in clear: a key or a password goes below, not in the URL.</div>
+                            <div class="form-text">The URL is saved and shown in clear. Write keys and passwords in the fields below.</div>
                         </div>
 
                         <div class="form-group">
@@ -220,7 +226,7 @@
                                    name="source_auth_username"
                                    value="{{ source_config.get('auth_username', '') }}"
                                    autocomplete="off">
-                            <div class="form-text">For Basic only.</div>
+                            <div class="form-text">Only for Basic.</div>
                         </div>
 
                         <div class="form-group">
@@ -234,7 +240,7 @@
                                    id="source_auth_token"
                                    name="source_auth_token"
                                    autocomplete="new-password">
-                            <div class="form-text">Bearer Token: sent as <code>Authorization: Bearer …</code>. API Key: sent as below. Basic: the password.{% if token_hint == 'saved' %} Authentication None removes the saved one.{% endif %}</div>
+                            <div class="form-text">The token for Bearer, the key for API Key, or the password for Basic.{% if token_hint == 'saved' %} To remove the saved one, choose None in Authentication.{% endif %}</div>
                         </div>
 
                         <div class="form-group">
@@ -245,7 +251,7 @@
                                    name="source_api_key_name"
                                    value="{{ source_config.get('api_key_name', '') }}"
                                    placeholder="X-API-Key">
-                            <div class="form-text">Of the header or of the query string parameter; empty: <code>X-API-Key</code>.</div>
+                            <div class="form-text">Name of the header, or of the parameter in the query string. If empty, it is <code>X-API-Key</code>.</div>
                         </div>
 
                         <div class="form-group">
@@ -254,7 +260,7 @@
                                 <option value="">Header</option>
                                 <option value="query" {{ 'selected' if source_config.get('api_key_in') == 'query' }}>Query string</option>
                             </select>
-                            <div class="form-text">Query string: added to the URL when the request is sent, saved encrypted as the token.</div>
+                            <div class="form-text">In the query string, the key is added to the URL only when the request is sent.</div>
                         </div>
 
                         <div class="form-group col-span-full">
@@ -263,8 +269,9 @@
                                       id="source_headers"
                                       name="source_headers"
                                       rows="2"
+                                      data-no-draft
                                       placeholder='{"Accept": "application/json"}'>{{ headers }}</textarea>
-                            <div class="form-text">Other headers to send, as a JSON object. Optional. The saved values are shown as <code>(saved)</code>: left so, they stay.</div>
+                            <div class="form-text">Optional. Other headers to send, as a JSON object. The saved values show as <code>(saved)</code>: leave them so to keep them.</div>
                         </div>
 
                         <div class="form-group col-span-full">
@@ -276,10 +283,12 @@
                                    value="{{ source_config.get('response_path', '') }}"
                                    placeholder="data.items">
                             <div class="form-text">
-                                Path in the JSON response (e.g. data.items). Leave empty if the response is already an array.
+                                Where the list of rows is in the answer, such as <code>data.items</code>. Leave it empty if the answer is the list itself.
                             </div>
                         </div>
                     </div>
+
+                    <div id="sourceTestResults" class="hidden"></div>
                 </div>
             </div>
 
@@ -323,8 +332,8 @@
                             <span class="input-group-text">checks without it</span>
                         </div>
                         <div class="form-text" id="resolveAfterHelp">
-                            1: an error is resolved at the first check that does not return it. More for data that
-                            comes and goes: back before then, it is the same error, not notified again.
+                            With 1, an error is resolved at the first check that does not return it. Use more for data
+                            that comes and goes: an error that comes back before then is still the same one.
                         </div>
                     </div>
                 </div>
@@ -494,7 +503,7 @@
                                 <span class="text-muted">The query has no channels</span>
                                 {% endfor %}
                             </div>
-                            <div class="form-text">Used when no rule matches, as the default recipients: the channels of the query, as saved</div>
+                            <div class="form-text">Used when no rule matches. Only the channels saved with the query are listed.</div>
                         </div>
 
                         <div class="form-group mb-0">
@@ -555,7 +564,7 @@
                             Test these values
                         </button>
                     </div>
-                    <div class="form-text">Where an error goes, with the rules and the routing settings as saved: values typed for the fields of the conditions, or the active errors of the query.</div>
+                    <div class="form-text">Shows where an error would go, with the rules and the settings as saved. Type some values, or use the active errors of the query.</div>
                     <div id="routingTestResults" class="mt-md"></div>
                 </div>
             </div>
@@ -592,7 +601,7 @@
                 </div>
                 <div class="card-body">
                     <div class="form-group">
-                        <label class="form-label">Time window</label>
+                        <span class="form-label">Time window <span class="text-muted">({{ time_zone }})</span></span>
                         <div class="grid grid-cols-2 gap-sm">
                             <div>
                                 <label for="schedule_start_time" class="form-label text-muted text-xs">From</label>
@@ -611,30 +620,29 @@
                                        value="{{ query.schedule_end_time.strftime('%H:%M') if query and query.schedule_end_time else '' }}">
                             </div>
                         </div>
-                        <div class="form-text">Leave empty to run from First run at to midnight</div>
+                        <div class="form-text">Leave both empty to run until midnight.</div>
                     </div>
 
                     <div class="form-group">
-                        <label for="schedule_reference_time" class="form-label">First run at</label>
+                        <label for="schedule_reference_time" class="form-label">First run at <span class="text-muted">({{ time_zone }})</span></label>
                         <input type="time"
                                class="form-control"
                                id="schedule_reference_time"
                                name="schedule_reference_time"
                                value="{{ query.schedule_reference_time.strftime('%H:%M') if query and query.schedule_reference_time else '00:00' }}">
                         <div class="form-text">
-                            The first check of each day, then one every interval: 00:05 every 15 minutes → 00:05, 00:20, 00:35… Before From, the start of the time window, it sets only the minutes.
+                            The first check of the day. The others follow at every interval: 00:05, 00:20, 00:35 and so on with 15 minutes. If the time window opens later, the first check is when it opens.
                         </div>
                     </div>
 
                     <div class="form-group mb-0">
-                        <label class="form-label">Active days</label>
+                        <span class="form-label">Active days</span>
                         {% set active_days = query.get_schedule_days_list() if query else [1,2,3,4,5,6,7] %}
                         <div class="day-picker" role="group" aria-label="Select active days">
                             {% for day, label in [(1,'Mo'), (2,'Tu'), (3,'We'), (4,'Th'), (5,'Fr'), (6,'Sa'), (7,'Su')] %}
                             <button type="button"
-                                    class="day-picker-btn {{ 'active' if day in active_days }}"
+                                    class="day-picker-btn"
                                     data-day="{{ day }}"
-                                    aria-pressed="{{ 'true' if day in active_days else 'false' }}"
                                     title="{{ ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][day] }}">
                                 {{ label }}
                             </button>
@@ -677,7 +685,7 @@
                                    value="{{ (query.reminder_interval_minutes or 60) if query else 60 }}">
                             <span class="input-group-text">minutes</span>
                         </div>
-                        <div class="form-text">Sent at the query's checks: never more often than the query runs</div>
+                        <div class="form-text">Reminders are sent during the checks, so never more often than the query runs.</div>
                     </div>
 
                     <div class="form-group mb-0">
@@ -730,7 +738,7 @@
 </form>
 
 <!-- SQL Safety Warning Modal -->
-<div class="modal" id="sqlWarningModal" role="dialog" aria-labelledby="sqlWarningTitle" aria-modal="true">
+<dialog class="modal" id="sqlWarningModal" aria-labelledby="sqlWarningTitle">
     <div class="modal-dialog">
         <div class="modal-header modal-header-warning">
             <h3 class="modal-title" id="sqlWarningTitle">
@@ -767,11 +775,11 @@
             </button>
         </div>
     </div>
-</div>
+</dialog>
 
 <!-- No day selected -->
-<div class="modal" id="noDaysModal" role="dialog" aria-labelledby="noDaysTitle" aria-modal="true">
-    <div class="modal-dialog max-w-440">
+<dialog class="modal max-w-440" id="noDaysModal" aria-labelledby="noDaysTitle">
+    <div class="modal-dialog">
         <div class="modal-header modal-header-warning">
             <h3 class="modal-title" id="noDaysTitle">
                 <i class="bi bi-calendar-x text-warning"></i>
@@ -793,12 +801,12 @@
             </button>
         </div>
     </div>
-</div>
+</dialog>
 
 {% if editing %}
 <!-- Routing Rule Modal (only for edit mode) -->
-<div class="modal" id="ruleModal" role="dialog" aria-labelledby="ruleModalTitle" aria-modal="true">
-    <div class="modal-dialog modal-dialog-lg">
+<dialog class="modal modal-lg" id="ruleModal" aria-labelledby="ruleModalTitle">
+    <div class="modal-dialog">
         <div class="modal-header">
             <h3 class="modal-title" id="ruleModalTitle">New rule</h3>
             <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
@@ -828,7 +836,7 @@
             <div class="form-group">
                 <span class="form-label">Channels</span>
                 <div id="ruleChannels" class="flex flex-wrap gap-md"></div>
-                <div class="form-text">The channels of the query, as saved. A rule sends to recipients, channels or both.</div>
+                <div class="form-text">Only the channels saved with the query are listed. A rule sends to recipients, to channels, or to both.</div>
             </div>
 
             <div class="grid grid-cols-3 gap-md">
@@ -890,7 +898,7 @@
             </button>
         </div>
     </div>
-</div>
+</dialog>
 {% endif %}
 {% endblock %}
 

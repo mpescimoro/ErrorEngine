@@ -152,6 +152,14 @@ class TestQueryDetail:
         title = html[html.index('<h1'):html.index('</h1>')]
         assert 'Failing' in title and 'badge-success' not in title
 
+    def test_a_query_that_cannot_read_its_source_is_not_all_clear(self, app, client):
+        """The errors it would find are not in the pages: they do not say that there are none."""
+        failing, working = make_query('Shipments', consecutive_failures=3), make_query('Orders')
+        html = client.get(f'/queries/{failing.id}').get_data(as_text=True)
+        assert 'No active errors, but the source cannot be read' in html and ' data-failing>' in html
+        html = client.get(f'/queries/{working.id}').get_data(as_text=True)
+        assert 'No active errors right now' in html and ' data-failing>' not in html
+
     def test_activate_button_has_a_label(self, app, client):
         query = make_query('Orders')
         html = client.get(f'/queries/{query.id}').get_data(as_text=True)
@@ -164,6 +172,50 @@ class TestQueryDetail:
         db.session.commit()
         html = client.get(f'/queries/{query.id}').get_data(as_text=True)
         assert 'Paused' in html and '0 conditions' in html and '1 rule<' in html
+
+
+# --- Errors, with sources that cannot be read ---
+
+def test_errors_name_the_queries_that_cannot_read_their_source(app, client):
+    orders = make_query('Orders')
+    html = client.get('/errors').get_data(as_text=True)
+    assert 'Great! There are no errors to resolve right now.' in html and 'alert-warning' not in html
+    names = [make_query(f'Failing {i}', consecutive_failures=1).name for i in range(7)]
+    make_query('Off', consecutive_failures=3, is_active=False)
+    html = client.get('/errors').get_data(as_text=True)
+    assert 'Great!' not in html and 'No errors in the sources that could be read.' in html
+    said = ' '.join(re.search(r'(?s)<div class="alert alert-warning">(.*?)</div>\s*</div>', html)[1].split())
+    assert '7 queries cannot read their source, and the errors they would find are not here:' in said
+    assert re.findall(r'<a href="/queries/\d+">([^<]+)</a>', said) == names[:5] and 'and 2 more' in said
+    # With errors in the list too; of one query, only about that one
+    add_errors(orders, 1)
+    assert '7 queries cannot read' in client.get('/errors').get_data(as_text=True)
+    assert 'cannot read' not in client.get(f'/errors?query_id={orders.id}').get_data(as_text=True)
+    html = client.get('/errors?query_id=2').get_data(as_text=True)
+    assert '1 query cannot read its source, and the errors it would find are not here:' in html
+
+
+# --- An address that does not open ---
+
+def test_an_address_that_does_not_open_has_the_menu_to_go_on(app, client):
+    for method, url, code, said in (('get', '/queries/99999', 404, 'This page does not exist.'),
+                                    ('get', '/nothing-here', 404, 'This page does not exist.'),
+                                    ('get', '/queries/1/delete', 405, 'The method is not allowed')):
+        response = getattr(client, method)(url)
+        html = response.get_data(as_text=True)
+        assert response.status_code == code and said in html, url
+        assert 'aria-label="Main menu"' in html and 'href="/errors"' in html, url
+    assert 'POST' in response.headers['Allow']
+    # A file of the pages that is not there: short, nobody opens it by hand
+    assert 'Main menu' not in client.get('/static/none.css').get_data(as_text=True)
+
+
+def test_a_failure_of_errorengine_opens_a_page_that_needs_nothing(app, client, monkeypatch):
+    """What draws the menu may be what does not work, such as the database."""
+    monkeypatch.setitem(app.config, 'PROPAGATE_EXCEPTIONS', False)
+    with edges.scheduler_status(side_effect=OSError('disk full')):
+        response = client.get('/settings')
+    assert response.status_code == 500 and 'Main menu' not in response.get_data(as_text=True)
 
 
 # --- Deleting a query ---
@@ -510,15 +562,6 @@ class TestSourceChecks:
         form = (TEMPLATES / 'query_form.html').read_text(encoding='utf-8')
         assert 'id="ruleIsActive"' in form and 'max="1000"' in form
 
-    def test_run_now_and_resolve_say_what_happens(self):
-        js = (STATIC / 'js' / 'app.js').read_text(encoding='utf-8')
-        run = js[js.index('async run(queryId)'):]
-        run = run[:run.index('setTimeout')]
-        # The source was read, but the notifications did not all go out
-        assert 'if (result.error_message) toast.warning(result.error_message)' in run
-        resolve = js[js.index('async resolve(errorId)'):]
-        assert 'comes back' in resolve[:resolve.index('api.post')]
-
     def test_every_action_of_the_pages_is_defined(self):
         """A data-action or data-change names an action of static/js, and each action is used: a misspelled one
         would do nothing, without a word."""
@@ -530,11 +573,6 @@ class TestSourceChecks:
         pages = [path.read_text(encoding='utf-8') for path in TEMPLATES.rglob('*.html')]
         used = {name for text in pages + scripts for name in re.findall(r'data-(?:action|change)="([^"]+)"', text)}
         assert len(defined) > 30 and used == defined
-
-    def test_sql_warning_answers_before_closing(self):
-        form = (STATIC / 'js' / 'pages' / 'query_form.js').read_text(encoding='utf-8')
-        handler = form[form.index("fresh.addEventListener('click'"):]
-        assert handler.index('resolve(true)') < handler.index('modal.close()')
 
     def test_css_rules(self):
         css = (STATIC / 'css' / 'app.css').read_text(encoding='utf-8')

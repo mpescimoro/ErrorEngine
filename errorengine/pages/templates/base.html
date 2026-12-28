@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo.svg') }}">
     <meta name="description" content="ErrorEngine - Error monitoring system">
-    <meta name="theme-color" content="#0d9488">
+    <meta name="theme-color" content="#0f766e">
     <!-- Read by app.js: the requests of the page that change something carry it (CSRF) -->
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
@@ -20,9 +20,14 @@
     <link href="{{ url_for('main.channel_types_css') }}" rel="stylesheet">
 </head>
 <body data-errors-signature="{{ errors_signature|default('') }}"{% if live_reload|default(false) %} data-live-reload="true"{% endif %}>
+    <!-- On narrow screens the menu is closed: its button comes first, for the keyboard too -->
+    <button type="button" class="sidebar-toggle" aria-label="Menu" aria-expanded="false" aria-controls="sidebar">
+        <i class="bi bi-list"></i>
+    </button>
+
     <div class="app-container">
         <!-- Sidebar -->
-        <nav class="sidebar" role="navigation" aria-label="Main menu">
+        <nav class="sidebar" id="sidebar" role="navigation" aria-label="Main menu">
             <div class="sidebar-header">
                 <a href="{{ url_for('main.dashboard') }}" class="sidebar-logo">
                     <div class="sidebar-logo-icon">
@@ -35,37 +40,38 @@
                 </a>
             </div>
 
+            {% set endpoint = request.endpoint or '' %}  {# None on the page of an address that does not exist #}
             <div class="sidebar-nav">
                 <div class="nav-section">
                     <div class="nav-section-title">Monitoring</div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.dashboard' }}"
+                        <a class="nav-link {{ 'active' if endpoint == 'main.dashboard' }}"
                            href="{{ url_for('main.dashboard') }}"
-                           aria-current="{{ 'page' if request.endpoint == 'main.dashboard' else 'false' }}">
+                           aria-current="{{ 'page' if endpoint == 'main.dashboard' else 'false' }}">
                             <i class="bi bi-speedometer2"></i>
                             <span>Dashboard</span>
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'queries' in request.endpoint|default('') }}"
+                        <a class="nav-link {{ 'active' if 'queries' in endpoint }}"
                            href="{{ url_for('main.queries_list') }}"
-                           aria-current="{{ 'page' if 'queries' in request.endpoint|default('') else 'false' }}">
+                           aria-current="{{ 'page' if 'queries' in endpoint else 'false' }}">
                             <i class="bi bi-search"></i>
                             <span>Queries</span>
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.stats_page' }}"
+                        <a class="nav-link {{ 'active' if endpoint == 'main.stats_page' }}"
                            href="{{ url_for('main.stats_page') }}"
-                           aria-current="{{ 'page' if request.endpoint == 'main.stats_page' else 'false' }}">
+                           aria-current="{{ 'page' if endpoint == 'main.stats_page' else 'false' }}">
                             <i class="bi bi-graph-up"></i>
                             <span>Statistics</span>
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.errors_list' }}"
+                        <a class="nav-link {{ 'active' if endpoint == 'main.errors_list' }}"
                            href="{{ url_for('main.errors_list') }}"
-                           aria-current="{{ 'page' if request.endpoint == 'main.errors_list' else 'false' }}">
+                           aria-current="{{ 'page' if endpoint == 'main.errors_list' else 'false' }}">
                             <i class="bi bi-exclamation-triangle"></i>
                             <span>Errors</span>
                             {% set error_count = error_count|default(0) %}
@@ -73,9 +79,9 @@
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.logs_list' }}"
+                        <a class="nav-link {{ 'active' if endpoint == 'main.logs_list' }}"
                            href="{{ url_for('main.logs_list') }}"
-                           aria-current="{{ 'page' if request.endpoint == 'main.logs_list' else 'false' }}">
+                           aria-current="{{ 'page' if endpoint == 'main.logs_list' else 'false' }}">
                             <i class="bi bi-journal-text"></i>
                             <span>Logs</span>
                         </a>
@@ -85,25 +91,25 @@
                 <div class="nav-section">
                     <div class="nav-section-title">Configuration</div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'connection' in request.endpoint|default('') }}"
+                        <a class="nav-link {{ 'active' if 'connection' in endpoint }}"
                         href="{{ url_for('main.connections_list') }}"
-                        aria-current="{{ 'page' if 'connection' in request.endpoint|default('') else 'false' }}">
+                        aria-current="{{ 'page' if 'connection' in endpoint else 'false' }}">
                             <i class="bi bi-database-gear"></i>
                             <span>DB connections</span>
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'channel' in request.endpoint|default('') }}"
+                        <a class="nav-link {{ 'active' if 'channel' in endpoint }}"
                         href="{{ url_for('main.channels_list') }}"
-                        aria-current="{{ 'page' if 'channel' in request.endpoint|default('') else 'false' }}">
+                        aria-current="{{ 'page' if 'channel' in endpoint else 'false' }}">
                             <i class="bi bi-broadcast"></i>
                             <span>Notification channels</span>
                         </a>
                     </div>
                     <div class="nav-item">
-                        <a class="nav-link {{ 'active' if request.endpoint == 'main.settings' }}"
+                        <a class="nav-link {{ 'active' if endpoint == 'main.settings' }}"
                            href="{{ url_for('main.settings') }}"
-                           aria-current="{{ 'page' if request.endpoint == 'main.settings' else 'false' }}">
+                           aria-current="{{ 'page' if endpoint == 'main.settings' else 'false' }}">
                             <i class="bi bi-gear"></i>
                             <span>Settings</span>
                         </a>
@@ -124,7 +130,8 @@
                 </form>
                 {% endif %}
                 <i class="bi bi-clock"></i>
-                <span id="currentTime"></span>
+                <span id="currentTime" data-utc-offset="{{ utc_offset }}"></span>
+                <div class="truncate" title="The time zone of ErrorEngine">{{ time_zone }}</div>
             </div>
         </nav>
 
@@ -172,11 +179,6 @@
             {% block content %}{% endblock %}
         </main>
     </div>
-
-    <!-- Mobile sidebar toggle -->
-    <button class="sidebar-toggle" aria-label="Open menu" aria-expanded="false">
-        <i class="bi bi-list"></i>
-    </button>
 
     <!-- Toast Container -->
     <div class="toast-container" role="alert" aria-live="polite" aria-atomic="true"></div>

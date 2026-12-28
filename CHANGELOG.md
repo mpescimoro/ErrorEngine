@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.6.10
+
+**Check before upgrading.** Nothing to do. If you wrote an email template of your own, the default one now fits a phone and has a link to ErrorEngine: compare the two.
+
+**Added**
+- Links to ErrorEngine in the emails, in the channels and in the alerts, once `ERRORENGINE_URL` says the address of its pages ([Links to ErrorEngine](docs/notifications.md#links-to-errorengine))
+- **Test source** in the query form reads an HTTP address before saving, as **Test query** does with SQL
+- If the session ends while you fill in a form, what you typed is back after the sign-in. Passwords and tokens are not kept
+- On a phone, the rows of the lists are cards with their values and their buttons, and the dashboard starts with the queries that have problems
+- With Docker, `host.docker.internal` is the computer that runs it, also on Linux
+- Two new guides, [Queries](docs/queries.md) and [Notifications](docs/notifications.md), and [SECURITY.md](.github/SECURITY.md) to report a vulnerability in private
+
+**Changed**
+- All the guides are written again. They explain HTTP sources, schedules, certificates of your company, databases on the computer that runs Docker, and which connections are encrypted
+- The buttons of a table stay in sight, at the right edge, also when the table is wider than the window
+- The clock in the menu and the query form show the time zone of ErrorEngine. The clock had the time of the browser
+- The default email fits a phone, with each error as the list of its fields
+- **Errors** names the queries that cannot read their source, instead of saying that there are no errors
+- The result of an action shows at the bottom of the page after it reloads, and stays longer if something went wrong
+- Teams says how many errors are not in the message
+- An address that does not exist opens a page with the menu
+
+**Fixed**
+- Some texts were too light to read easily. All of them now have the contrast that the WCAG 2.2 guidelines ask for (AA)
+- With the keyboard, the focus went out of the open windows, and through the links of the menu when it was closed. A filter opened its page at every arrow key
+- After the end of a session, a click on **Delete** and a new sign-in opened an error page
+
 ## 2.6.9
 
 **Check before upgrading.**

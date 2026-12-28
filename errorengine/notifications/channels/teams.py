@@ -32,6 +32,8 @@ class Teams(CardChannel):
                 {"name": "Time", "value": format_local_now('%d/%m/%Y %H:%M')},
             ]
             facts += [{"name": f"Error {i + 1}", "value": preview(error)} for i, error in enumerate(errors[:3])]
+            if len(errors) > 3:
+                facts.append({"name": "Others", "value": f"...and {len(errors) - 3} more"})
             summary = (f"ErrorEngine reminder: {len(errors)} errors still active" if reminder
                        else f"ErrorEngine: {len(errors)} new errors")
             section = {"activityTitle": f"{message.query.name}",
@@ -42,5 +44,9 @@ class Teams(CardChannel):
             section = {"activityTitle": message.title, "text": "\n\n".join(message.lines)}
         # The values come from the source: as text, so that [text](address) is not a link in the card
         section["markdown"] = False
+        sections = [section]
+        if message.link:
+            # In the text: a Workflows webhook does not show the buttons of a card
+            sections.append({"text": f"[Open in ErrorEngine]({message.link})"})
         return {"@type": "MessageCard", "@context": "http://schema.org/extensions", "themeColor": "d63384",
-                "summary": summary, "sections": [section]}
+                "summary": summary, "sections": sections}

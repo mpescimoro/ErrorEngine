@@ -7,6 +7,7 @@ import re
 from dataclasses import asdict
 from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -416,8 +417,7 @@ class TestChannelMessages:
         assert payload['event'] == 'monitor_failed'
         assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', payload['timestamp'])
 
-    def test_no_links_to_errorengine(self, app):
-        # With a single account, whoever receives the notifications usually cannot sign in
+    def test_no_links_to_errorengine_unless_it_knows_its_address(self, app):
         from errorengine.notifications.email_service import email_service
         query = make_query()
         assert 'url' not in received_by('webhook', query)
@@ -425,7 +425,50 @@ class TestChannelMessages:
         assert 'http' not in json.dumps(received_by('teams', query)['sections'])
         with patch.object(email_service, '_deliver') as deliver:
             email_service.send_error_notification(query, ERRORS[:1], ['ID', 'TEAM'], ['a@x.it'])
-        assert 'href=' not in deliver.call_args.args[2]
+        assert 'href=' not in deliver.call_args.args[2] and 'Open in' not in deliver.call_args.args[3]
+
+    def test_the_links_to_errorengine(self, app):
+        """With ERRORENGINE_URL: to the active errors of the query, or to the query an alert is about."""
+        from errorengine.notifications.email_service import email_service
+        from errorengine.notifications.notification_service import notification_service
+        app.config['URL'] = 'https://errors.example.com'
+        query = make_query()
+        errors, page = (f'https://errors.example.com/{path}' for path in (f'errors?query_id={query.id}',
+                                                                         f'queries/{query.id}'))
+        channels = [NotificationChannel(name=kind, channel_type=kind, config=json.dumps(config), is_active=True)
+                    for kind, config in CHANNEL_CONFIGS.items()]
+
+        def alert(about):
+            """What the four channels receive for a message of the service, by type."""
+            with edges.http_request(return_value=edges.answer()) as request, \
+                 edges.http_post(return_value=edges.answer({'ok': True})) as post:
+                post.side_effect = lambda *args, **kwargs: edges.answer({'ok': True})
+                notification_service.send_system_message(about, 'monitor_failed', 'Failing', ['x'], channels=channels)
+            telegram, teams, slack = post.call_args_list
+            return {'webhook': json.loads(request.call_args.kwargs['data']),
+                    'telegram': telegram.kwargs['json']['text'],
+                    'teams': json.loads(teams.kwargs['data']), 'slack': json.loads(slack.kwargs['data'])}
+
+        def links(received):
+            assert received['telegram'].splitlines()[-2:-1] == [''] and len(received['teams']['sections']) == 2
+            assert received['slack']['blocks'][-1]['text']['type'] == 'mrkdwn'
+            return {received['webhook']['url'], received['telegram'].splitlines()[-1].split('ErrorEngine: ')[1],
+                    re.fullmatch(r'\[Open in ErrorEngine\]\((.+)\)', received['teams']['sections'][1]['text'])[1],
+                    re.fullmatch(r'<(.+)\|Open in ErrorEngine>', received['slack']['blocks'][-1]['text']['text'])[1]}
+
+        assert links({kind: received_by(kind, query) for kind in CHANNEL_CONFIGS}) == {errors}
+        assert links(alert(query)) == {page}
+        # About ErrorEngine itself, or about a query that is not saved: the dashboard
+        assert links(alert(SimpleNamespace(id=None, name='ErrorEngine', description=''))) == {
+            'https://errors.example.com/'}
+        with patch.object(email_service, '_deliver', return_value={}) as deliver, \
+             patch.object(email_service, 'is_enabled', return_value=True):
+            email_service.send_error_notification(query, ERRORS[:1], ['ID', 'TEAM'], ['a@x.it'])
+            email_service.send_system_notification(['a@x.it'], 'S', 'T', ['line'], query, 'monitor_failed')
+        for sent, link in zip(deliver.call_args_list, (errors, page), strict=True):
+            html, text = sent.args[2:4]
+            assert re.findall(r'<a href="([^"]+)"[^>]*>Open in ErrorEngine</a>', html) == [link]
+            assert f'\nOpen in ErrorEngine: {link}' in text
 
     def test_reminders_reach_the_channels_as_reminders(self, app, channel, send_email, send_channels):
         from errorengine.monitor_service import monitor_service
@@ -628,9 +671,14 @@ class TestMessageLimits:
         query, errors = make_query(), [{'ID': i} for i in range(1, 8)]
         assert received_by('telegram', query, errors).split('\n')[-2:] == ['• ID: 5', '<i>...and 2 more</i>']
         facts = received_by('teams', query, errors)['sections'][0]['facts']
-        assert [fact['value'] for fact in facts if fact['name'] != 'Time'] == ['7', 'ID: 1', 'ID: 2', 'ID: 3']
+        assert [(fact['name'], fact['value']) for fact in facts if fact['name'] != 'Time'] == [
+            ('New errors', '7'), ('Error 1', 'ID: 1'), ('Error 2', 'ID: 2'), ('Error 3', 'ID: 3'),
+            ('Others', '...and 4 more')]
+        for sent, name, value in ((3, 'Error 3', 'ID: 3'), (4, 'Others', '...and 1 more')):
+            last = received_by('teams', query, errors[:sent])['sections'][0]['facts'][-1]
+            assert (last['name'], last['value']) == (name, value)
 
-    def test_slack_title_is_cut_at_150(self, app):
+    def test_slack_title_and_text_are_cut_where_slack_would_refuse_them(self, app):
         from errorengine.notifications.notification_service import notification_service
         query = make_query()
         query.notification_channels.append(NotificationChannel(
@@ -638,9 +686,9 @@ class TestMessageLimits:
         db.session.commit()
         title = 'T' * 149 + 'xyz'
         with edges.http_post(return_value=edges.answer()) as post:
-            notification_service.send_system_message(query, 'monitor_failed', title, ['Last error: x'])
-        header = json.loads(post.call_args.kwargs['data'])['blocks'][0]['text']['text']
-        assert header == 'T' * 149 + 'x'
+            notification_service.send_system_message(query, 'monitor_failed', title, ['L' * 2999 + 'xyz'])
+        header, text = (block['text']['text'] for block in json.loads(post.call_args.kwargs['data'])['blocks'])
+        assert header == 'T' * 149 + 'x' and text == 'L' * 2999 + 'x'
 
     def test_the_sending_counts_the_channels_reached(self, app):
         from errorengine.notifications.notification_service import notification_service

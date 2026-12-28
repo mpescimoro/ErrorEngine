@@ -21,7 +21,7 @@
     {% if queries or state_counts.assigned or state_counts.ignored or selected_state %}
     <form method="GET" class="flex flex-wrap items-center gap-sm">
         {% if state_counts.assigned or state_counts.ignored or selected_state %}
-        <select name="state" class="form-control form-select w-auto" data-change="submit-form"
+        <select name="state" class="form-control form-select w-auto" data-filter
                 aria-label="Filter by state">
             <option value="">Active ({{ state_counts[''] }})</option>
             <option value="assigned" {{ 'selected' if selected_state == 'assigned' }}>Assigned ({{ state_counts.assigned }})</option>
@@ -29,7 +29,7 @@
         </select>
         {% endif %}
         {% if queries %}
-        <select name="query_id" class="form-control form-select w-auto" data-change="submit-form"
+        <select name="query_id" class="form-control form-select w-auto" data-filter
                 aria-label="Filter by query">
             <option value="">All queries ({{ total_errors }})</option>
             {% for q in queries %}
@@ -38,7 +38,7 @@
         </select>
         {% endif %}
         {% if queries and selected_state != 'ignored' and (delivery_counts.pending or delivery_counts.failed or selected_delivery) %}
-        <select name="delivery" class="form-control form-select w-auto" data-change="submit-form"
+        <select name="delivery" class="form-control form-select w-auto" data-filter
                 aria-label="Filter by notification">
             <option value="">All notifications</option>
             <option value="pending" {{ 'selected' if selected_delivery == 'pending' }}>Delivery pending ({{ delivery_counts.pending }})</option>
@@ -49,10 +49,23 @@
     {% endif %}
 </div>
 
+{% if failing %}
+<div class="alert alert-warning">
+    <i class="alert-icon bi bi-exclamation-triangle-fill"></i>
+    <div class="alert-content">
+        {{ counted(failing|length, 'query cannot read its source', 'queries cannot read their source') }}, and the errors {{ 'it' if failing|length == 1 else 'they' }} would find are not here:
+        {% for query in failing[:5] %}
+        <a href="{{ url_for('main.query_detail', query_id=query.id) }}">{{ query.name }}</a>{{ ', ' if not loop.last }}
+        {% endfor %}
+        {{ 'and %d more'|format(failing|length - 5) if failing|length > 5 }}
+    </div>
+</div>
+{% endif %}
+
 {% if errors %}
 <div class="card">
     <div class="table-container">
-        <table class="table">
+        <table class="table table-cards">
             <thead>
                 <tr>
                     <th>Query</th>
@@ -61,7 +74,7 @@
                     <th>First seen</th>
                     <th>Occurrences</th>
                     <th>Reminder</th>
-                    <th class="text-right">Actions</th>
+                    <th class="col-actions text-right">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -75,9 +88,10 @@
                     <td>
                         <div class="max-w-400">{{ error_fields(error) }}</div>
                     </td>
-                    <td>
-                        {# Who received the notification by email: the first addresses, and a button for the others #}
-                        {% set recipients, max_show = error.get_notified_to(), 3 %}
+                    {# Who received the notification by email: the first addresses, and a button for the others #}
+                    {% set recipients, max_show = error.get_notified_to(), 3 %}
+                    {% set nobody = not (recipients or error.notify_pending or error.undeliverable) %}
+                    <td data-label="Recipients"{{ ' data-empty' if nobody }}>
                         {% if recipients %}
                         <div class="max-w-240">
                             {% for address in recipients[:max_show] %}
@@ -102,27 +116,27 @@
                             </div>
                             {% endif %}
                         </div>
-                        {% elif not error.notify_pending and not error.undeliverable %}
+                        {% elif nobody %}
                         <span class="text-muted" title="No email address recorded for this error">—</span>
                         {% endif %}
                         {{ delivery_state(error, channel_names) }}
                     </td>
-                    <td>
+                    <td data-label="First seen">
                         <span title="{{ error.first_seen_at|localtime('%d/%m/%Y %H:%M:%S') }}">
                             {{ error.first_seen_at|localtime('%d/%m/%y %H:%M') }}
                         </span>
                     </td>
-                    <td>
+                    <td data-label="Occurrences">
                         <span class="badge badge-secondary">{{ error.occurrence_count }}x</span>
                     </td>
-                    <td>
+                    <td data-label="Reminder"{{ ' data-empty' if not error.reminder_count }}>
                         {% if error.reminder_count > 0 %}
                         <span class="badge badge-warning">{{ error.reminder_count }} sent</span>
                         {% else %}
                         <span class="text-muted">—</span>
                         {% endif %}
                     </td>
-                    <td class="text-right">
+                    <td class="col-actions text-right">
                         {{ error_state(error) }}
                         {{ error_actions(error) }}
                     </td>
@@ -136,8 +150,8 @@
 {% else %}
 <div class="card">
     <div class="empty-state">
-        <div class="empty-state-icon text-success">
-            <i class="bi bi-emoji-smile"></i>
+        <div class="empty-state-icon{{ ' text-success' if not failing }}">
+            <i class="bi bi-{{ 'search' if failing else 'emoji-smile' }}"></i>
         </div>
         <h3 class="empty-state-title">No {{ view_title|lower }}</h3>
         <p class="empty-state-description">
@@ -145,6 +159,8 @@
             None of the active errors is {{ selected_state }}{{ ' for this query' if selected_query_id }}.
             {% elif selected_query_id %}
             There are no active errors for this query.
+            {% elif failing %}
+            No errors in the sources that could be read.
             {% else %}
             Great! There are no errors to resolve right now.
             {% endif %}

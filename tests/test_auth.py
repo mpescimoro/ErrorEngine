@@ -57,6 +57,14 @@ class TestProtection:
         assert location.path == '/login'
         assert parse_qs(location.query)['next'] == ['/errors?query_id=3']
 
+    @pytest.mark.parametrize('sent_from, page', [('http://localhost/errors?query_id=3', ['/errors?query_id=3']),
+                                                 ('https://example.com/x', []), ('', [])])
+    def test_a_form_goes_back_to_its_page(self, client, sent_from, page):
+        # The address it goes to opens only from the form
+        response = client.post('/queries/3/delete', headers={'Referer': sent_from})
+        location = urlsplit(response.headers['Location'])
+        assert location.path == '/login' and parse_qs(location.query).get('next', []) == page
+
     def test_api_without_login_401(self, client):
         response = client.get('/api/queries')
         assert response.status_code == 401
@@ -321,8 +329,8 @@ class TestTokenApi:
                         refused.add(rule.endpoint)
         assert refused == {'api.api_toggle_query', 'api.api_create_routing_rule', 'api.api_update_routing_rule',
                            'api.api_delete_routing_rule', 'api.api_connection_test_new',
-                           'api.api_connection_test_query', 'api.api_test_email', 'api.api_sample_email',
-                           'api.api_run_cleanup'}
+                           'api.api_connection_test_query', 'api.api_source_test', 'api.api_test_email',
+                           'api.api_sample_email', 'api.api_run_cleanup'}
         assert 'the API token only reads and runs the actions listed in docs/api-reference.md' in caplog.text
 
     def test_the_token_tests_a_connection_as_saved_and_not_fields_it_sends(self, client, auth_app, tmp_path):

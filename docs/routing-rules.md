@@ -1,8 +1,6 @@
-# Routing Rules
+# Routing rules
 
-Send each error to different recipients and channels depending on its content.
-
-## Example
+Routing rules send each error to different recipients and channels, depending on what the error contains:
 
 ```
 If WAREHOUSE contains "EU"   →  warehouse-eu@company.com
@@ -12,48 +10,48 @@ No rule matches              →  support@company.com, the Teams channel of the 
 
 ## Setup
 
-Routing is in the query form (**Edit**), in **Conditional routing**: it appears after the query has been saved once.
+The rules are in the query form, under **Conditional routing**. This part appears after you save the query for the first time.
 
-1. Turn on **Conditional routing**
-2. Set the **Default recipients** and the **Default channels**, what happens **When no rule matches** (send to them, or don't send) and the **Emails**: one per recipient, with all their errors, or one per error
-3. **Add rule**: name, recipients and channels (the channels of the query, as saved: one or both), logic (all conditions or at least one), priority
-4. Add the conditions: field (a column of the query), operator, value; **Aa** makes the comparison case-sensitive
-5. **Save rule**
+1. Turn on **Conditional routing**.
+2. Choose the **Default recipients** and the **Default channels**, and what happens **When no rule matches**: the error goes to them, or to nobody.
+3. Choose the **Emails**: one for each recipient, with all their errors, or one for each error.
+4. Click **Add rule** and give it a name, its recipients, its channels, or both.
+5. Add the conditions. Each one has a column of the query, an operator and a value. **Aa** makes the comparison case-sensitive.
+6. Choose whether all the conditions must match or just one of them, and the priority of the rule. Then click **Save rule**.
 
-A rule can be paused by unticking **Rule active**. **Stop on match** skips the rules after it.
+Untick **Rule active** to pause a rule.
 
 ## How rules are applied
 
-- Rules are checked by priority, lowest number first
-- Every rule that matches adds its recipients, until a rule with **Stop on match**
-- A rule without conditions always matches
-- With routing on, errors no longer go to the query's **Recipients**: each one goes to the recipients of the rules it matches, and one that matches no rule goes to the default recipients, or to nobody
-- Channels follow the rules in the same way: with routing on, a channel receives the errors of the rules that name it, and a default channel the errors that match no rule. A rule can send to channels only
-- A channel of the query that is in no rule and not among the default channels receives no errors, only the alerts of a query that cannot read its source: the form says so under the rules
-- Reminders follow the latest row of the error: with a rule on a field that changes, a status for example, they go to the recipients the row matches now
+- Rules are checked in order of priority, from the lowest number.
+- Every rule that matches adds its recipients and its channels. After a rule with **Stop on match**, the others are not checked.
+- A rule without conditions always matches.
+- With routing on, the **Recipients** of the query are not used any more. An error that matches no rule goes to the default recipients and channels, or to nobody.
+- A channel that is in no rule, and is not a default channel, gets no errors. The form points it out.
+- Reminders follow the latest values of the error. If a rule looks at a column that changes, such as a status, they go to the recipients that match now.
 
 ## Test the rules
 
-Under the rules, **Test the rules** shows where an error goes: the rules it matches, its recipients and its channels. Type values for the fields of the conditions, or press **Active errors** for those of the query. It uses the rules and the routing settings as saved.
+**Test the rules**, under the rules, shows where an error would go: the rules it matches, its recipients and its channels. Type some values, or click **Active errors** to use those of the query. The test uses the rules as saved.
 
 ## Operators
 
-| Operator | Matches when the field |
-|----------|------------------------|
+| Operator | Matches when the column |
+|----------|-------------------------|
 | `equals` | is equal to the value |
 | `not_equals` | is different from the value |
 | `contains` | contains the value |
 | `not_contains` | does not contain the value |
 | `startswith` | starts with the value |
 | `endswith` | ends with the value |
-| `in` | is one of the comma-separated values |
-| `not_in` | is none of the comma-separated values |
+| `in` | is one of the values, separated by commas |
+| `not_in` | is none of the values, separated by commas |
 | `gt` | is greater than the number |
-| `gte` | is greater than or equal to the number |
+| `gte` | is greater than the number, or equal |
 | `lt` | is less than the number |
-| `lte` | is less than or equal to the number |
+| `lte` | is less than the number, or equal |
 | `is_empty` | is empty or missing |
 | `is_not_empty` | has a value |
 | `regex` | matches the regular expression |
 
-The field is compared as text, as every database gives it: a number in one form (`12.000` is `12`, `1.500` is `1.5`), a date in ISO 8601 (`2026-11-27T10:00:00`). The number operators read the value as a number.
+The first eight operators and `regex` compare texts. They see a number in its shortest form (`12.000` is `12`) and a date in ISO 8601 (`2026-11-27T10:00:00`).

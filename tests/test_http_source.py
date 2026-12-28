@@ -1,6 +1,6 @@
 """
-HTTP sources: the credentials from the form, the JSON path to the rows, rows that are not objects, answers that do
-not end, are too large or are not quite JSON.
+HTTP sources: the credentials from the form and the test it offers, the JSON path to the rows, rows that are not
+objects, answers that do not end, are too large or are not quite JSON.
 """
 import base64
 import gzip
@@ -10,10 +10,10 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from errorengine.models import db, ErrorRecord
+from errorengine.models import db, ErrorRecord, MonitoredQuery
 from errorengine.sources.data_sources import HttpSource
 from tests import edges
-from tests.helpers import make_connection, make_query
+from tests.helpers import job_result, make_connection, make_query
 
 
 def read(answer, **config):
@@ -209,6 +209,55 @@ class TestTheAnswer:
         ('[{"A": "però"}]'.encode(), 'text/html'), ('[{"A": "però"}]'.encode('utf-16'), 'text/plain')])
     def test_its_encoding(self, app, body, declared):
         assert read(edges.answer(body, Content_Type=declared))[1] == [{'A': 'però'}]
+
+
+class TestTheTestOfTheForm:
+    """Test source: the fields as they are in the form, read once, without saving anything."""
+
+    FORM = {'source_url': 'https://api.x.com/items', 'source_method': 'GET', 'source_auth_type': 'bearer',
+            'source_auth_username': '', 'source_auth_token': ' T-1 ', 'source_api_key_name': '',
+            'source_api_key_in': '', 'source_headers': '{"X-Site": "north"}', 'source_response_path': 'data',
+            'query_id': None, 'key_fields': 'id'}
+    ROWS = [{'id': 1, 'state': 'late'}, {'id': 1, 'lines': [1, 2]}, {'id': 2}]
+
+    def ask(self, client, **fields):
+        with edges.http_request(return_value=edges.answer({'data': self.ROWS})) as sent:
+            return job_result(client, client.post('/api/sources/test', json={**self.FORM, **fields})), sent
+
+    def test_it_reads_the_source_as_typed(self, client):
+        result, sent = self.ask(client)
+        assert result == {'valid': True, 'columns': ['id', 'state', 'lines'], 'row_count': 3, 'errors': 2,
+                          'sample_rows': self.ROWS, 'error': None}
+        assert sent.call_args.kwargs['url'] == 'https://api.x.com/items'
+        assert sent.call_args.kwargs['headers'] == {'X-Site': 'north', 'Authorization': 'Bearer T-1'}
+        assert MonitoredQuery.query.count() == 0
+
+    def test_what_is_wrong_with_the_fields_or_the_answer(self, client):
+        for fields, said in (({'source_url': ''}, 'URL: an address that starts with http:// or https://'),
+                             ({'source_url': 'https://me:pw@api.x.com/'}, 'URL: without user name and password'),
+                             ({'source_method': 'DELETE'}, 'source_method: not one of the choices of the form'),
+                             ({'source_headers': 'X-Site: north'}, 'Headers must be a JSON object'),
+                             ({'source_response_path': 'items'}, "'items' not found in the response")):
+            result, sent = self.ask(client, **fields)
+            assert result['valid'] is False and said in result['error'], fields
+            assert sent.called is ('source_response_path' in fields)
+
+    def test_the_saved_secrets_go_only_to_the_server_they_were_saved_for(self, client):
+        query = make_query(source_type='http')
+        query.set_source_config({'url': 'https://api.x.com/old', 'auth_type': 'bearer', 'auth_token': 'saved-token',
+                                 'headers': {'X-Site': 'saved-value'}})
+        db.session.commit()
+        left_as_they_are = {'query_id': str(query.id), 'source_auth_token': '',
+                            'source_headers': '{"X-Site": "(saved)"}'}
+        result, sent = self.ask(client, **left_as_they_are)
+        assert result['valid'] is True
+        assert sent.call_args.kwargs['headers'] == {'X-Site': 'saved-value', 'Authorization': 'Bearer saved-token'}
+        result, sent = self.ask(client, **left_as_they_are, source_url='https://elsewhere.com/items')
+        assert not sent.called
+        assert 'Token, key or password: the URL is on another server, type it again' in result['error']
+        # A test does not change the query
+        db.session.expire_all()
+        assert query.get_source_config()['url'] == 'https://api.x.com/old'
 
 
 def test_a_query_without_sql_is_a_source_failure(app):

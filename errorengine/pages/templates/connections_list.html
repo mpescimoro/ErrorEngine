@@ -19,7 +19,7 @@
 {% if connections %}
 <div class="card">
     <div class="table-container">
-        <table class="table">
+        <table class="table table-cards">
             <thead>
                 <tr>
                     <th>Name</th>
@@ -28,7 +28,7 @@
                     <th>Database</th>
                     <th>Status</th>
                     <th>Queries</th>
-                    <th class="text-right">Actions</th>
+                    <th class="col-actions text-right">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -37,20 +37,20 @@
                     <td>
                         <strong>{{ conn.name }}</strong>
                     </td>
-                    <td>
+                    <td data-label="Type">
                         <span class="badge badge-primary">{{ driver_labels.get(conn.db_type, conn.db_type) }}</span>
                     </td>
-                    <td>
+                    <td data-label="Host"{{ ' data-empty' if not conn.host }}>
                         {% if conn.host %}
                         <code>{{ conn.host }}{% if conn.port %}:{{ conn.port }}{% endif %}</code>
                         {% else %}
                         <span class="text-muted">—</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Database">
                         <code>{{ conn.database or '—' }}</code>
                     </td>
-                    <td>
+                    <td data-label="Status">
                         {% if conn.is_active %}
                         <span class="status-indicator status-active">
                             <span class="status-dot"></span>
@@ -63,7 +63,7 @@
                         </span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Queries">
                         {% set query_count = conn.queries.count() %}
                         {% if query_count > 0 %}
                         <span class="badge badge-secondary">{{ query_count }}</span>
@@ -71,7 +71,7 @@
                         <span class="text-muted">0</span>
                         {% endif %}
                     </td>
-                    <td class="text-right">
+                    <td class="col-actions text-right">
                         <div class="actions justify-end">
                             <button type="button"
                                     class="btn btn-ghost btn-sm btn-icon"

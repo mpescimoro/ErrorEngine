@@ -209,6 +209,22 @@ class TestPlainText:
         assert re.findall(r'^ID: E-(\d+) \| MSG: Order stuck$', text, re.M) == ['0', '1', '2']
 
 
+def test_the_address_of_the_pages_from_the_settings(monkeypatch, caplog):
+    from errorengine.config import _pages_address
+    for value, expected in (('', ''), (' https://errors.example.com/ ', 'https://errors.example.com'),
+                            ('http://server:5000', 'http://server:5000'),
+                            ('http://[fd00::1]:5000', 'http://[fd00::1]:5000')):
+        monkeypatch.setenv('ERRORENGINE_URL', value)
+        assert _pages_address() == expected
+    # It works at the root of an address only, and the message does not repeat what could hold a password
+    for value in ('errors.example.com', 'https://', 'https://me:s3cret@example.com', 'https://example.com/errors'):
+        monkeypatch.setenv('ERRORENGINE_URL', value)
+        with pytest.raises(SystemExit):
+            _pages_address()
+        assert 'ERRORENGINE_URL in .env is not the address of a server' in caplog.text
+    assert 's3cret' not in caplog.text
+
+
 def test_csv_separator_from_the_settings(monkeypatch, caplog):
     from errorengine.config import _csv_separator
     for value, expected in (('', ','), (' ; ', ';'), (',', ',')):

@@ -68,13 +68,14 @@ def test_the_driver_table_matches_what_the_drivers_declare():
         assert port == (str(driver.default_port) if driver.network and driver.port_field else ''), driver.label
         assert ('`;`' in notes) == bool(driver.semicolon_free), driver.label
     # And what stands below the check of writes on its database, read-only mode or rollback
-    below = CONFIGURATION.split('Below the check:\n\n', 1)[1].split('\n\n', 1)[0]
+    below = CONFIGURATION.split('Below the check, each database adds what it can:\n\n', 1)[1].split('\n\n', 1)[0]
     assert [driver.label for driver in ALL_DRIVERS.values() if f'**{driver.label}**' not in below] == []
 
 
 def test_links_point_to_existing_files_and_headings():
     from errorengine.sources.db_drivers import ALL_DRIVERS
-    links = [(page, target) for page in [ROOT / 'README.md', ROOT / '.github' / 'CONTRIBUTING.md'] + DOCS
+    github = [ROOT / '.github' / name for name in ('CONTRIBUTING.md', 'SECURITY.md')]
+    links = [(page, target) for page in [ROOT / 'README.md', *github, *DOCS]
              for target in re.findall(r'\]\(([^)\s]+)\)', page.read_text(encoding='utf-8'))]
     # The pages link the one that says how to get what a driver needs
     links += [(ROOT / 'docs' / 'pages', driver.guide) for driver in ALL_DRIVERS.values()]

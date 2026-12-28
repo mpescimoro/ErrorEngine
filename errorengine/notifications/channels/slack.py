@@ -25,7 +25,7 @@ class Slack(CardChannel):
 
     def card(self, message):
         if not message.about_errors:
-            return self._plain(message.title, message.lines)
+            return self._plain(message.title, message.lines, link=message.link)
         errors, reminder, query = message.errors, message.reminder, message.query
         lines = [
             f"Query: {query.name}",
@@ -39,21 +39,21 @@ class Slack(CardChannel):
                 lines.append(f"...and {len(errors) - 5} more")
         title = "ErrorEngine: reminder" if reminder else "ErrorEngine"
         summary = f"{len(errors)} {'errors still active' if reminder else 'new errors'} in {query.name}"
-        return self._plain(title, lines, summary)
+        return self._plain(title, lines, summary, message.link)
 
     @staticmethod
-    def _plain(title: str, lines: list, summary: str = None) -> dict:
+    def _plain(title: str, lines: list, summary: str = None, link: str = '') -> dict:
         """
-        In plain text, so that a value with * or <...> in it does not format, mention or link. The notification
-        shows the title, and the summary after it.
+        In plain text, so that a value with * or <...> in it does not format, mention or link; the link to
+        ErrorEngine apart. The notification shows the title, and the summary after it.
         """
         def markup_off(text: str) -> str:
             # In the notification text Slack reads &, < and > as markup: <!channel> would call everyone
             return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-        return {
-            'text': markup_off(f"{title}: {summary}" if summary else title),
-            'blocks': [
-                {'type': 'header', 'text': {'type': 'plain_text', 'text': title[:150], 'emoji': False}},
-                {'type': 'section', 'text': {'type': 'plain_text', 'text': '\n'.join(lines)[:3000], 'emoji': False}},
-            ],
-        }
+        blocks = [
+            {'type': 'header', 'text': {'type': 'plain_text', 'text': title[:150], 'emoji': False}},
+            {'type': 'section', 'text': {'type': 'plain_text', 'text': '\n'.join(lines)[:3000], 'emoji': False}},
+        ]
+        if link:
+            blocks.append({'type': 'section', 'text': {'type': 'mrkdwn', 'text': f'<{link}|Open in ErrorEngine>'}})
+        return {'text': markup_off(f"{title}: {summary}" if summary else title), 'blocks': blocks}

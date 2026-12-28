@@ -510,7 +510,7 @@ class TestEncryptedTextTyped:
 
     @staticmethod
     def refused(response, label):
-        assert (f'{label}: that is a secret as ErrorEngine saves it, encrypted: type the secret itself'
+        assert (f'{label}: this is the encrypted form that ErrorEngine saves: type the secret itself'
                 in response.get_data(as_text=True))
 
     def test_a_connection(self, client, saved):

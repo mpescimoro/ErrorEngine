@@ -13,7 +13,8 @@
 
     <!-- Filter -->
     <form method="GET" class="flex flex-wrap items-center gap-sm">
-        <select name="query_id" class="form-control form-select w-auto" data-change="submit-form">
+        <select name="query_id" class="form-control form-select w-auto" data-filter
+                aria-label="Filter by query">
             <option value="">All queries</option>
             {% for q in queries %}
             <option value="{{ q.id }}" {{ 'selected' if selected_query_id == q.id }}>{{ q.name }}</option>
@@ -25,7 +26,7 @@
 {% if logs %}
 <div class="card">
     <div class="table-container">
-        <table class="table">
+        <table class="table table-cards">
             <thead>
                 <tr>
                     <th>Date/time</th>
@@ -47,12 +48,12 @@
                             {{ log.executed_at|localtime('%d/%m/%y %H:%M:%S') }}
                         </span>
                     </td>
-                    <td>
+                    <td data-label="Query">
                         <a href="{{ url_for('main.query_detail', query_id=log.query_id) }}" class="query-name">
                             {{ log.monitored_query.name }}
                         </a>
                     </td>
-                    <td>
+                    <td data-label="Status">
                         {% if log.status == 'success' %}
                         <span class="badge badge-success" title="Completed successfully">
                             <i class="bi bi-check"></i> OK
@@ -63,35 +64,35 @@
                         </span>
                         {% endif %}
                     </td>
-                    <td>{{ log.rows_returned }}</td>
-                    <td>
+                    <td data-label="Rows">{{ log.rows_returned }}</td>
+                    <td data-label="New"{{ ' data-empty' if not log.new_errors }}>
                         {% if log.new_errors > 0 %}
                         <span class="badge badge-danger">+{{ log.new_errors }}</span>
                         {% else %}
                         <span class="text-muted">0</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Resolved"{{ ' data-empty' if not log.resolved_errors }}>
                         {% if log.resolved_errors > 0 %}
                         <span class="badge badge-success">-{{ log.resolved_errors }}</span>
                         {% else %}
                         <span class="text-muted">0</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Reminder"{{ ' data-empty' if not log.reminders_sent }}>
                         {% if log.reminders_sent > 0 %}
                         <span class="badge badge-warning">{{ log.reminders_sent }}</span>
                         {% else %}
                         <span class="text-muted">0</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Time">
                         <span class="text-muted">{{ log.execution_time_ms }}ms</span>
                     </td>
-                    <td>
+                    <td data-label="Note"{{ ' data-empty' if not log.error_message }}>
                         {% if log.error_message %}
                         <span class="{{ 'text-danger' if log.status == 'error' else 'text-muted' }} truncate max-w-200 block" title="{{ log.error_message }}">
-                            {{ log.error_message[:50] }}{{ '...' if log.error_message|length > 50 }}
+                            {{ log.error_message }}
                         </span>
                         {% else %}
                         <span class="text-muted">—</span>

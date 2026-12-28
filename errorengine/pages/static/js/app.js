@@ -48,6 +48,24 @@ function notice(type, text, title = '', classes = '') {
 }
 
 /**
+ * Reloads the page, and shows there the messages, as [text, type]: on the page going away nobody reads them
+ */
+function reloadWith(...messages) {
+    sessionStorage.setItem('messages', JSON.stringify(messages));
+    location.reload();
+}
+
+/**
+ * The session has ended, or the page is of an earlier one: opens it again, after the sign-in if needed, with what was
+ * being typed. By its address: reload() would send once more a form that the server has just shown again
+ */
+function startAgain(...messages) {
+    draft.keep();
+    sessionStorage.setItem('messages', JSON.stringify(messages));
+    location.replace(location.pathname + location.search);
+}
+
+/**
  * Asks for confirmation before submitting forms with data-confirm (e.g. deletions).
  * The text lives in an attribute, not in inline JavaScript: a name with apostrophes
  * or with code in it stays text, and the confirmation always appears.
@@ -99,6 +117,13 @@ const api = {
             const response = await fetch(url, options);
             const result = await response.json();
 
+            const ended = response.status === 401;
+            if (ended || result.error === 'csrf') {
+                const said = ended ? [] : [['The page was out of date and has been reloaded: try again', 'warning']];
+                startAgain(...said);
+                return new Promise(() => {});   // no answer: the page is going away
+            }
+
             if (!response.ok) {
                 throw new Error(result.message || `HTTP ${response.status}`);
             }
@@ -148,7 +173,15 @@ const toast = {
             setTimeout(() => toastEl.remove(), 300);
         };
         toastEl.querySelector('.toast-close').addEventListener('click', hide);
-        setTimeout(hide, 4000);
+        // What went wrong is longer to read
+        setTimeout(hide, ['warning', 'danger'].includes(type) ? 12000 : 5000);
+    },
+
+    // The messages of the page before this one (reloadWith)
+    init() {
+        const messages = JSON.parse(sessionStorage.getItem('messages')) || [];
+        sessionStorage.removeItem('messages');
+        messages.forEach(([text, type]) => this.show(text, type));
     },
 
     success(message) { this.show(message, 'success'); },
@@ -156,6 +189,56 @@ const toast = {
     error(message) { this.show(message, 'danger'); },
     info(message) { this.show(message, 'info'); }
 };
+
+// --- What is being typed when the session ends ---
+
+/**
+ * A form with data-draft keeps in this tab what is typed in it, when it is sent and when the session is found ended:
+ * signed in again, the form is as it was. The secrets (passwords, data-no-draft) are not written anywhere
+ */
+const draft = {
+    form: document.querySelector('form[data-draft]'),
+
+    keep() {
+        if (!this.form) return;
+        const secrets = [...this.form.querySelectorAll('[type="password"], [data-no-draft]')];
+        const fields = new FormData(this.form);
+        ['csrf_token', ...secrets.map(input => input.name)].forEach(name => fields.delete(name));
+        sessionStorage.setItem('draft', JSON.stringify({
+            page: location.pathname,
+            fields: [...fields],
+            secrets: secrets.some(input => input.value !== input.defaultValue)
+        }));
+    },
+
+    // Of this page only: a form saved leads to another one, and its draft ends there
+    restore() {
+        const kept = JSON.parse(sessionStorage.getItem('draft'));
+        sessionStorage.removeItem('draft');
+        if (!this.form || kept?.page !== location.pathname) return;
+        let changed = false;
+        for (const input of this.form.elements) {
+            if (!input.name || input.matches('[type="password"], [data-no-draft], [name="csrf_token"]')) continue;
+            const typed = kept.fields.filter(([name]) => name === input.name).map(([, value]) => value);
+            if (input.type === 'checkbox') {
+                changed ||= input.checked !== typed.includes(input.value);
+                input.checked = typed.includes(input.value);
+            } else if (typed.length && input.value !== typed[0]) {
+                changed = true;
+                input.value = typed[0];
+            }
+        }
+        // Nothing to say when the server has shown the form again itself, with what is wrong with it
+        if (changed) {
+            this.form.insertAdjacentHTML('beforebegin', notice('info', 'What you typed is back, not saved yet.'
+                + (kept.secrets ? ' Type passwords, tokens and headers again: they are not kept.' : ''), '', 'mb-lg'));
+        }
+    }
+};
+
+// Before the scripts of the pages, which read the fields
+draft.restore();
+draft.form?.addEventListener('submit', () => draft.keep());
 
 // --- Form validation ---
 
@@ -268,53 +351,23 @@ const validator = {
 
 // --- Modals ---
 
+// A <dialog> of the page. An open one is above everything else: the messages go inside it, or they would be behind
+
 const modal = {
-    current: null,
-
     open(modalId) {
-        const modalEl = document.getElementById(modalId);
-        if (!modalEl) return;
-
-        let backdrop = document.querySelector('.modal-backdrop');
-        if (!backdrop) {
-            backdrop = document.createElement('div');
-            backdrop.className = 'modal-backdrop';
-            document.body.appendChild(backdrop);
-        }
-
-        modalEl.classList.add('show');
-        backdrop.classList.add('show');
-        document.body.style.overflow = 'hidden';
-
-        setTimeout(() => {
-            const firstInput = modalEl.querySelector('input, textarea, select');
-            if (firstInput) firstInput.focus();
-        }, 100);
-
-        this.current = modalEl;
-
-        backdrop.onclick = () => this.close();
-
-        document.addEventListener('keydown', this.handleEscape);
+        const dialog = document.getElementById(modalId);
+        const messages = document.querySelector('.toast-container');
+        dialog.append(messages);
+        dialog.addEventListener('close', () => document.body.append(messages), { once: true });
+        // Only the part around the box is of the dialog itself: a click there closes it
+        dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+        dialog.showModal();
+        // The first field to type in; without one, the browser has gone to the first button
+        dialog.querySelector('input:not([type="hidden"]), textarea, select')?.focus();
     },
 
     close() {
-        if (!this.current) return;
-
-        const backdrop = document.querySelector('.modal-backdrop');
-
-        this.current.classList.remove('show');
-        if (backdrop) backdrop.classList.remove('show');
-        document.body.style.overflow = '';
-
-        this.current = null;
-        document.removeEventListener('keydown', this.handleEscape);
-    },
-
-    handleEscape(e) {
-        if (e.key === 'Escape') {
-            modal.close();
-        }
+        document.querySelector('.modal[open]')?.close();
     }
 };
 
@@ -330,9 +383,40 @@ const sidebar = {
             menu.classList.toggle('open', open);
             backdrop.classList.toggle('show', open);
             toggle.setAttribute('aria-expanded', open);
+            // The page behind the open menu is out of the reach of the keyboard
+            document.querySelector('.main-content').inert = open;
         };
         toggle.addEventListener('click', () => show(!menu.classList.contains('open')));
         backdrop.addEventListener('click', () => show(false));
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && menu.classList.contains('open')) {
+                show(false);
+                toggle.focus();
+            }
+        });
+    }
+};
+
+// --- Filters of the lists ---
+
+const filters = {
+    /**
+     * A filter applies as soon as it is chosen. With the arrow keys every step would load a page: there it applies
+     * with Enter, or when it is left
+     */
+    init() {
+        document.querySelectorAll('select[data-filter]').forEach(select => {
+            const shown = select.value;
+            let withKeys = false;
+            const apply = () => { if (select.value !== shown) select.form.submit(); };
+            select.addEventListener('pointerdown', () => { withKeys = false; });
+            select.addEventListener('keydown', (event) => {
+                withKeys = event.key !== 'Enter';
+                if (!withKeys) apply();
+            });
+            select.addEventListener('change', () => { if (!withKeys) apply(); });
+            select.addEventListener('blur', apply);
+        });
     }
 };
 
@@ -349,9 +433,12 @@ const clock = {
         }
     },
 
+    // The time zone of ErrorEngine, as the dates and the schedules of the pages: the browser can be in another one
     update() {
         if (this.element) {
-            this.element.textContent = new Date().toLocaleString('en-GB', {
+            const there = new Date(Date.now() + Number(this.element.dataset.utcOffset) * 60000);
+            this.element.textContent = there.toLocaleString('en-GB', {
+                timeZone: 'UTC',
                 weekday: 'short',
                 day: '2-digit',
                 month: '2-digit',
@@ -374,19 +461,16 @@ const queryManager = {
 
         try {
             const result = await api.job(`/api/queries/${queryId}/run`);
-
-            if (result.status === 'success') {
-                toast.success(`Done: ${counted(result.rows_returned, 'row')}, ${counted(result.new_errors, 'new error')}`);
+            const done = `Done: ${counted(result.rows_returned, 'row')}, ${counted(result.new_errors, 'new error')}`;
+            if (result.status !== 'success') {
+                const type = result.status === 'skipped' ? 'warning' : 'danger';
+                reloadWith([result.error_message || 'Unknown error', type]);
+            } else if (result.error_message) {
                 // The source was read, but the notifications did not all go out
-                if (result.error_message) toast.warning(result.error_message);
-            } else if (result.status === 'skipped') {
-                toast.warning(result.error_message || 'Skipped: outside schedule');
+                reloadWith([done, 'success'], [result.error_message, 'warning']);
             } else {
-                toast.error(result.error_message || 'Unknown error');
+                reloadWith([done, 'success']);
             }
-
-            setTimeout(() => location.reload(), 1500);
-
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -398,8 +482,7 @@ const queryManager = {
     async toggle(queryId) {
         try {
             const result = await api.post(`/api/queries/${queryId}/toggle`);
-            toast.success(result.is_active ? 'Query activated' : 'Query deactivated');
-            setTimeout(() => location.reload(), 500);
+            reloadWith([result.is_active ? 'Query activated' : 'Query deactivated', 'success']);
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -418,8 +501,7 @@ const errorManager = {
 
         try {
             await api.post(`/api/errors/${errorId}/resolve`);
-            toast.success('Error marked as resolved');
-            setTimeout(() => location.reload(), 500);
+            reloadWith(['Error marked as resolved', 'success']);
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -446,9 +528,8 @@ const errorManager = {
     async setState(errorId, state, assignedTo = null) {
         try {
             await api.post(`/api/errors/${errorId}/state`, {state, assigned_to: assignedTo});
-            toast.success(state === 'ignored' ? 'Error ignored' : state === 'assigned' ? `Assigned to ${assignedTo}`
-                          : 'Error open again');
-            setTimeout(() => location.reload(), 500);
+            reloadWith([state === 'ignored' ? 'Error ignored' : state === 'assigned' ? `Assigned to ${assignedTo}`
+                        : 'Error open again', 'success']);
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -461,9 +542,7 @@ const notificationPause = {
     async start(minutes) {
         try {
             await api.post('/api/notifications/pause', {minutes});
-            modal.close();
-            toast.success('Notifications paused');
-            setTimeout(() => location.reload(), 500);
+            reloadWith(['Notifications paused', 'success']);
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -472,8 +551,7 @@ const notificationPause = {
     async resume() {
         try {
             await api.delete('/api/notifications/pause');
-            toast.success('Notifications resumed: what the pause held goes out within a minute');
-            setTimeout(() => location.reload(), 800);
+            reloadWith(['Notifications resumed: what the pause held goes out within a minute', 'success']);
         } catch (error) {
             toast.error(`Error: ${error.message}`);
         }
@@ -689,10 +767,11 @@ const routingManager = {
     // A value to type for each field of the conditions
     renderTester() {
         const fields = [...new Set(this.rules.flatMap(r => r.conditions.map(c => c.field_name)))];
-        document.getElementById('routingTestFields').innerHTML = fields.map(field => `
+        document.getElementById('routingTestFields').innerHTML = fields.map((field, i) => `
             <div class="form-group mb-0">
-                <label class="form-label font-mono">${escapeHtml(field)}</label>
-                <input type="text" class="form-control routing-test-value" data-field="${escapeHtml(field)}">
+                <label class="form-label font-mono" for="routingTest${i}">${escapeHtml(field)}</label>
+                <input type="text" class="form-control routing-test-value" id="routingTest${i}"
+                       data-field="${escapeHtml(field)}">
             </div>
         `).join('');
         document.getElementById('routingTestTyped').classList.toggle('hidden', fields.length === 0);
@@ -762,10 +841,17 @@ const dayPicker = {
         if (!input) return;
 
         const buttons = [...document.querySelectorAll('.day-picker-btn')];
-        buttons.forEach(btn => btn.addEventListener('click', () => {
-            btn.setAttribute('aria-pressed', btn.classList.toggle('active'));
-            input.value = buttons.filter(b => b.classList.contains('active')).map(b => b.dataset.day).join(',');
-        }));
+        const press = (btn, on) => {
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on);
+        };
+        buttons.forEach(btn => {
+            press(btn, input.value.split(',').includes(btn.dataset.day));
+            btn.addEventListener('click', () => {
+                press(btn, !btn.classList.contains('active'));
+                input.value = buttons.filter(b => b.classList.contains('active')).map(b => b.dataset.day).join(',');
+            });
+        });
     }
 };
 
@@ -787,7 +873,53 @@ const sourceToggle = {
     }
 };
 
-// --- Test query and sample email of the query form ---
+// --- Tests of the source and sample email of the query form ---
+
+/**
+ * What the test of a source found: how many rows, whether the key fields fit them, the first ones
+ */
+function showTested(container, result, title) {
+    if (!result.valid) {
+        container.innerHTML = notice('danger', result.error, 'Error');
+        return;
+    }
+    let html = notice('success', `${counted(result.row_count, 'row')} returned`, title);
+
+    // The routing conditions suggest these columns; the key fields must be among them
+    const { columns, sample_rows: rows } = result;
+    window.availableFields = columns;
+    window.lastTestResult = { columns, rows };  // for the sample email
+    const keyFields = document.getElementById('key_fields').value;
+    const known = columns.map(c => String(c).toUpperCase());
+    const missing = keyFields.split(',').map(f => f.trim()).filter(f => f && !known.includes(f.toUpperCase()));
+    if (columns.length && missing.length) {
+        html += notice('warning', `Key fields not among the columns: ${missing.join(', ')}. The checks fail until `
+                       + 'they match.', '', 'mt-md');
+    } else if (result.errors !== null && result.errors < result.row_count) {
+        html += notice('warning', `${result.row_count} rows are ${counted(result.errors, 'error')}: those with `
+                       + `the same ${keyFields} count as one.`, '', 'mt-md');
+    }
+
+    if (rows.length > 0) {
+        // A JSON row can lack a field that others have, or hold a list in it
+        const cell = value => (value === null || value === undefined ? '<span class="text-muted">NULL</span>'
+            : escapeHtml(typeof value === 'object' ? JSON.stringify(value) : String(value)));
+        html += `
+            <div class="table-container mt-md" tabindex="0" role="region" aria-label="First rows">
+                <table class="table">
+                    <thead><tr>${columns.map(col => `<th>${escapeHtml(col)}</th>`).join('')}</tr></thead>
+                    <tbody>${rows.map(row => `<tr>${columns.map(col => `<td>${cell(row[col])}</td>`).join('')}</tr>`)
+        .join('')}</tbody>
+                </table>
+            </div>`;
+    }
+    container.innerHTML = html;
+}
+
+function showSpinner(container) {
+    container.classList.remove('hidden');
+    container.innerHTML = '<div class="flex items-center justify-center p-lg"><div class="spinner"></div></div>';
+}
 
 async function testSqlQuery() {
     const connId = document.getElementById('db_connection_id').value;
@@ -803,13 +935,10 @@ async function testSqlQuery() {
         return;
     }
 
-    container.classList.remove('hidden');
-    container.innerHTML = '<div class="flex items-center justify-center p-lg"><div class="spinner"></div></div>';
-
+    showSpinner(container);
     try {
         const url = `/api/connections/${connId}/test-query`;
-        const keyFields = document.getElementById('key_fields').value;
-        const asked = { sql, key_fields: keyFields };
+        const asked = { sql, key_fields: document.getElementById('key_fields').value };
         let result = await api.job(url, asked);
         // The test runs the statement for real: one that can change data, the server asks to confirm first
         if (result.confirm) {
@@ -818,46 +947,24 @@ async function testSqlQuery() {
             container.classList.remove('hidden');
             result = await api.job(url, { ...asked, confirm_write: true });
         }
+        showTested(container, result, 'Valid query');
+    } catch (error) {
+        container.innerHTML = notice('danger', error.message);
+    }
+}
 
-        if (result.valid) {
-            let html = notice('success', `${counted(result.row_count, 'row')} returned`, 'Valid query');
-
-            // The routing conditions suggest these columns; the key fields must be among them
-            const columns = result.columns;
-            window.availableFields = columns;
-            window.lastTestResult = { columns, rows: result.sample_rows };  // for the sample email
-            const known = columns.map(c => String(c).toUpperCase());
-            const missing = keyFields.split(',').map(f => f.trim()).filter(f => f && !known.includes(f.toUpperCase()));
-            if (columns.length && missing.length) {
-                html += notice('warning', `Key fields not among the columns: ${missing.join(', ')}. The checks fail until `
-                               + 'they match.', '', 'mt-md');
-            } else if (result.errors !== null && result.errors < result.row_count) {
-                html += notice('warning', `${result.row_count} rows are ${counted(result.errors, 'error')}: those with `
-                               + `the same ${keyFields} count as one.`, '', 'mt-md');
-            }
-
-            if (result.sample_rows.length > 0) {
-                html += '<div class="table-container mt-md"><table class="table"><thead><tr>';
-                columns.forEach(col => {
-                    html += `<th>${escapeHtml(col)}</th>`;
-                });
-                html += '</tr></thead><tbody>';
-
-                result.sample_rows.forEach(row => {
-                    html += '<tr>';
-                    columns.forEach(col => {
-                        const val = row[col];
-                        html += `<td>${val !== null ? escapeHtml(String(val)) : '<span class="text-muted">NULL</span>'}</td>`;
-                    });
-                    html += '</tr>';
-                });
-                html += '</tbody></table></div>';
-            }
-
-            container.innerHTML = html;
-        } else {
-            container.innerHTML = notice('danger', result.error, 'Error');
-        }
+async function testHttpSource() {
+    const form = document.getElementById('queryForm');
+    const container = document.getElementById('sourceTestResults');
+    showSpinner(container);
+    try {
+        // The settings of the source as they are in the form, saved or not
+        const typed = [...new FormData(form)].filter(([name]) => name.startsWith('source_'));
+        showTested(container, await api.job('/api/sources/test', {
+            ...Object.fromEntries(typed),
+            query_id: form.dataset.queryId || null,
+            key_fields: form.elements.key_fields.value
+        }), 'Connection successful');
     } catch (error) {
         container.innerHTML = notice('danger', error.message);
     }
@@ -1076,11 +1183,12 @@ const settingsPage = {
 
             let html = '<div class="table-container"><table class="table"><tbody>';
             connections.forEach(conn => {
+                const place = conn.db_type === 'sqlite' ? conn.database : conn.host;
                 html += `
                     <tr>
                         <td><strong>${escapeHtml(conn.name)}</strong></td>
                         <td><span class="badge badge-primary">${escapeHtml(conn.db_label || conn.db_type)}</span></td>
-                        <td class="text-muted">${escapeHtml(conn.db_type === 'sqlite' ? (conn.database || '') : (conn.host || ''))}</td>
+                        <td class="text-muted wrap-any">${escapeHtml(place || '')}</td>
                     </tr>
                 `;
             });
@@ -1135,8 +1243,7 @@ const liveUpdates = {
                 cache: 'no-store'
             });
             if (response.status === 401) {
-                // Session expired: reloading goes back to the sign-in page
-                location.reload();
+                startAgain();
                 return;
             }
             if (!response.ok) return;
@@ -1208,7 +1315,6 @@ const liveUpdates = {
 const actions = {
     'modal-open': el => modal.open(el.dataset.modal),
     'modal-close': () => modal.close(),
-    'submit-form': el => el.form.submit(),
     'pause-start': () => notificationPause.start(Number(document.getElementById('pauseMinutes').value)),
     'pause-resume': () => notificationPause.resume(),
     'query-run': el => queryManager.run(Number(el.dataset.queryId)),
@@ -1246,7 +1352,9 @@ document.addEventListener('change', (event) => {
 // --- Start-up ---
 
 document.addEventListener('DOMContentLoaded', () => {
+    toast.init();
     sidebar.init();
+    filters.init();
     liveUpdates.init();
     clock.init();
     nextCheckTimer.init();

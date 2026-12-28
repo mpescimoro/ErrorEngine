@@ -6,7 +6,7 @@ import mimetypes
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from flask import Flask, request, jsonify
+from flask import Flask, jsonify, make_response, render_template, request
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
 
@@ -94,13 +94,18 @@ def create_app(config_name: str = 'development'):
 
 
 def _response_rules(app):
-    """Errors in JSON under /api/, the security headers, the file types of scripts and styles."""
+    """The answers of the errors, the security headers, the file types of scripts and styles."""
+    from errorengine.auth import is_authenticated
+
     @app.errorhandler(HTTPException)
-    def api_errors_in_json(error):
-        """Under /api/ a failure is JSON too, as the rest of the API; the pages keep Flask's."""
-        if not request.path.startswith('/api/'):
+    def http_errors(error):
+        """Under /api/ a failure is JSON too, as the rest of the API; whoever is signed in gets a page with the menu."""
+        if request.path.startswith('/api/'):
+            response = jsonify({'error': error.name.lower().replace(' ', '_'), 'message': error.description})
+        elif error.code < 500 and is_authenticated() and request.endpoint != 'static':
+            response = make_response(render_template('error.html', error=error))
+        else:
             return error
-        response = jsonify({'error': error.name.lower().replace(' ', '_'), 'message': error.description})
         response.status_code = error.code
         # The headers of the error, as Allow of a 405
         for name, value in error.get_headers():

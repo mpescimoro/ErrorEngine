@@ -13,21 +13,11 @@ if (editedQueryId) {
  * false when it is closed in any other way (Cancel, X, Escape, click outside).
  */
 function askConfirmation(modalId, confirmButtonId) {
-    return new Promise(function(resolve) {
-        var button = document.getElementById(confirmButtonId);
-        var fresh = button.cloneNode(true);   // drops the listener of the previous time
-        button.parentNode.replaceChild(fresh, button);
-
-        var originalClose = modal.close.bind(modal);
-        modal.close = function() {
-            modal.close = originalClose;
-            originalClose();
-            resolve(false);
-        };
-        fresh.addEventListener('click', function() {
-            resolve(true);   // first: closing the modal answers "cancelled" (a promise keeps the first answer)
-            modal.close();
-        });
+    const dialog = document.getElementById(modalId);
+    dialog.returnValue = '';   // some browsers keep the answer of the time before
+    document.getElementById(confirmButtonId).onclick = () => dialog.close('confirmed');
+    return new Promise(resolve => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirmed'), { once: true });
         modal.open(modalId);
     });
 }
@@ -77,6 +67,7 @@ limitIntervalValue();
 
 actions['interval-limit'] = limitIntervalValue;
 actions['sql-test'] = () => testSqlQuery();
+actions['source-test'] = () => testHttpSource();
 actions['sample-email'] = () => sendSampleEmail();
 // Enter in the address of the sample email sends it, instead of saving the form
 document.getElementById('sampleEmailRecipients')?.addEventListener('keydown', (event) => {

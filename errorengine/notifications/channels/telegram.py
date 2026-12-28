@@ -13,7 +13,7 @@ class Telegram(ChannelType):
     label = 'Telegram'
     short_name = 'Telegram'
     icon = 'bi-telegram'
-    color = '#0088cc'
+    color = '#0074ad'
     tint = '#e3f2fd'
     fields = (
         Field('bot_token', 'Bot Token', secret=True, mono=True, placeholder='123456789:ABCdefGHI...',
@@ -46,6 +46,9 @@ class Telegram(ChannelType):
             text = self._errors_text(message)
         else:
             text = "\n".join([f"<b>{escape(message.title)}</b>", ""] + [escape(line) for line in message.lines])
+        if message.link:
+            # The address itself: Telegram makes no link of one without a dot, such as http://server:5000
+            text += f"\n\nOpen in ErrorEngine: {escape(message.link)}"
         return self._send_text(bot_token, chat_id, text)
 
     @staticmethod

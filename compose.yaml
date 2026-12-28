@@ -10,6 +10,8 @@ services:
     pull_policy: build   # at every "up", so that it starts what is in this folder, as after an update
     ports:
       - "127.0.0.1:5000:5000"   # only this computer reaches it
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # the name of this computer, for a database on it
     volumes:
       - data:/data
     restart: unless-stopped

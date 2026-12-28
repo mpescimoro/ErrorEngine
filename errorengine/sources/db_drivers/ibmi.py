@@ -42,7 +42,7 @@ class IBMiDriver(DatabaseDriver):
     # JT400 connects to the host servers of IBM i on their own ports: a port typed in the form would not be used
     port_field = False
     database_label = 'Library'
-    database_help = 'Where the tables are that the query names without a library, e.g. MYLIB'
+    database_help = 'Library of the tables that the query names without one, such as MYLIB'
     library = 'jpype'
     package = 'JPype1'
     guide = 'ibmi-driver.md'

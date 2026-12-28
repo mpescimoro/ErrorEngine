@@ -288,7 +288,7 @@ class TestTestQuery:
         connection.cursor.return_value.fetchone.return_value = ('ANSI_QUOTES,NO_BACKSLASH_ESCAPES',)
         sql = "SELECT 'a\\' ; DELETE FROM t; -- '"
         assert write_keyword(sql, 'mysql') is None
-        with pytest.raises(ValueError, match='contains DELETE, which can change data as this session'):
+        with pytest.raises(ValueError, match='contains DELETE, which can change data with the settings of this'):
             MySQLDriver().run(connection, sql)
         reading = MySQLDriver().session_reading(connection)
         assert (reading.double_quotes, reading.backslash) == ('name', False)
@@ -301,7 +301,7 @@ class TestTestQuery:
         connection.info.parameter_status.return_value = 'off'
         sql = "SELECT '\\''; COMMIT; DELETE FROM t; --'"
         assert write_keyword(sql, 'postgres') is None
-        with pytest.raises(ValueError, match='contains COMMIT, which can change data as this session'):
+        with pytest.raises(ValueError, match='contains COMMIT, which can change data with the settings of this'):
             PostgresDriver().run(connection, sql)
         connection.info.parameter_status.assert_called_with('standard_conforming_strings')
         connection.info.parameter_status.return_value = 'on'

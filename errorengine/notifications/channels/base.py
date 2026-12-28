@@ -9,7 +9,7 @@ from urllib.parse import urljoin
 import requests
 import urllib3
 
-from errorengine.utils import REDIRECTS, forbidden_destination, redact_secrets
+from errorengine.utils import REDIRECTS, forbidden_destination, page_link, redact_secrets
 
 ERROR_EVENTS = ('errors_detected', 'errors_reminder')
 # Of an error in a chat: its values one after the other, as far as they fit
@@ -38,6 +38,11 @@ class Message:
     @property
     def reminder(self) -> bool:
         return self.event == 'errors_reminder'
+
+    @property
+    def link(self) -> str:
+        """The page of ErrorEngine to open; empty without ERRORENGINE_URL."""
+        return page_link(self.query, errors=self.about_errors)
 
 
 @dataclass

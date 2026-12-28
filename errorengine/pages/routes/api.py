@@ -22,8 +22,9 @@ from errorengine.notifications.notification_pause import (MAX_PAUSE_MINUTES, pau
                                                           resume_notifications)
 from errorengine.notifications.notification_service import notification_service
 from errorengine.notifications.routing_service import route_each
+from errorengine.pages.routes.web import http_source_config, source_problems, wrong_choices
 from errorengine.pages.validators import validate_email, validate_email_list, validate_routing_rule, sanitize_string
-from errorengine.sources.data_sources import test_query_source
+from errorengine.sources.data_sources import execute_query_source, test_query_source
 from errorengine.sources.db_drivers import get_driver, driver_timeouts, DRIVER_LABELS
 from errorengine.utils import (comma_list, format_local, get_local_now, get_utc_now, local_day_start_utc, local_to_utc,
                                redact_secrets)
@@ -455,15 +456,20 @@ def api_connection_test_query(conn_id):
 
 
 def test_sql(conn_id: int, sql: str, key_fields: str) -> dict:
-    """
-    The statement of the query form on its connection: the columns, the first rows, and how many errors the rows are
-    with these key fields (None when they are not among the columns).
-    """
+    """The statement of the query form on its connection."""
     conn = db.session.get(DatabaseConnection, conn_id)
     if conn is None:
         return {'valid': False, 'error': 'The connection was deleted'}
+    return rows_found(lambda: conn.execute_query(sql), key_fields)
+
+
+def rows_found(read, key_fields: str) -> dict:
+    """
+    What a source typed in the query form gives: the columns, the first rows, and how many errors the rows are with
+    these key fields (None when they are not among the columns).
+    """
     try:
-        columns, rows = conn.execute_query(sql)
+        columns, rows = read()
     except Exception as e:
         return {'valid': False, 'error': redact_secrets(str(e))}
     fields = comma_list(key_fields)
@@ -472,6 +478,30 @@ def test_sql(conn_id: int, sql: str, key_fields: str) -> dict:
               if fields and all(field.upper() in known for field in fields) else None)
     return {'valid': True, 'columns': columns, 'row_count': len(rows), 'errors': errors, 'sample_rows': rows[:5],
             'error': None}
+
+
+@api_bp.route('/sources/test', methods=['POST'])
+def api_source_test():
+    """
+    An HTTP source as typed in the query form. Of a query being edited, with the saved secrets that the form left as
+    they are: they go only to the server they were saved for, as when the form is saved.
+    """
+    form = {name: str(value) for name, value in (request.get_json() or {}).items() if value is not None}
+    query_id = form.get('query_id', '')
+    query = db.session.get(MonitoredQuery, int(query_id)) if query_id.isdigit() else None
+    typed, problems = MonitoredQuery(name=query.name if query else '', source_type='http'), wrong_choices(form)
+    typed.set_source_config(http_source_config(form, query.stored_source_config() if query else {}, problems))
+    problems += source_problems(typed)
+    if problems:
+        return jsonify({'valid': False, 'error': '. '.join(problems)})
+    return started(jobs.start(test_typed_source, typed.name, typed.source_config, form.get('key_fields', ''),
+                              key=('source', hash(frozenset(form.items())))))
+
+
+def test_typed_source(name: str, source_config: str, key_fields: str) -> dict:
+    """The HTTP source with these settings, its secrets encrypted."""
+    query = MonitoredQuery(name=name, source_type='http', source_config=source_config)
+    return rows_found(lambda: execute_query_source(query), key_fields)
 
 
 # --- Notification channels ---

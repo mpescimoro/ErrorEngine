@@ -2,17 +2,29 @@
 <html>
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {# On a phone each error is the list of its fields: the names beside the values are for there only #}
+    <style>
+        @media (max-width: 600px) {
+            .page { padding: 0 !important; }
+            .errors, .errors tbody, .errors tr, .errors td { display: block !important; }
+            .errors .names { display: none !important; }
+            .errors tr { padding: 10px 0 !important; border-bottom: 1px solid #dddddd !important; }
+            .errors td { padding: 2px 0 !important; border: 0 !important; word-break: break-word !important; }
+            .errors .name { display: inline !important; }
+        }
+    </style>
 </head>
-<body style="margin:0; padding:20px; font-family:Arial,Helvetica,sans-serif; font-size:14px; color:#333; background:#f2f2f2;">
+<body class="page" style="margin:0; padding:20px; font-family:Arial,Helvetica,sans-serif; font-size:14px; color:#333; background:#f2f2f2;">
 <table width="100%" cellpadding="0" cellspacing="0">
 <tr>
 <td align="center">
 
-<table width="700" cellpadding="0" cellspacing="0" style="background:#ffffff;">
+<table width="700" cellpadding="0" cellspacing="0" style="width:100%; max-width:700px; background:#ffffff;">
 
     <!-- HEADER -->
     <tr>
-        <td style="padding:20px 24px; background:#0d9488; color:#ffffff;">
+        <td style="padding:20px 24px; background:#0f766e; color:#ffffff;">
             <div style="font-size:12px; font-weight:bold; letter-spacing:0.5px;">
                 {% if email_type == 'reminder' %}
                     ⏰ REMINDER
@@ -59,16 +71,22 @@
                 ⚠️ <strong>Reminder:</strong> these errors have not been resolved yet.
             </div>
             {% endif %}
+
+            {% if link %}
+            <div style="margin-top:16px;">
+                <a href="{{ link }}" style="color:#0f766e; font-weight:bold;">Open in ErrorEngine</a>
+            </div>
+            {% endif %}
         </td>
     </tr>
 
     <!-- TABLE -->
     <tr>
         <td style="padding:0 24px 24px 24px;">
-            <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
-                <tr>
+            <table class="errors" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                <tr class="names">
                     {% for col in columns %}
-                    <th style="background:#0d9488; color:#ffffff; padding:8px 10px; font-size:12px; text-align:left;">
+                    <th style="background:#0f766e; color:#ffffff; padding:8px 10px; font-size:12px; text-align:left;">
                         {{ col }}
                     </th>
                     {% endfor %}
@@ -77,6 +95,7 @@
                 <tr>
                     {% for col in columns %}
                     <td style="padding:8px 10px; font-size:13px; border-bottom:1px solid #eeeeee;">
+                        <span class="name" style="display:none; mso-hide:all; color:#666666;">{{ col }}:</span>
                         {{ error[col] if error[col] is not none else '—' }}
                     </td>
                     {% endfor %}

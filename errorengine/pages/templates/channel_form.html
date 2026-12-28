@@ -11,7 +11,7 @@
     </h1>
 </div>
 
-<form method="POST">
+<form method="POST" data-draft>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="grid grid-cols-2 gap-lg">
         <div class="card">
@@ -88,11 +88,11 @@
                 </select>
                 {% elif field.input == 'headers' %}
                 <textarea class="form-control font-mono" id="{{ input }}" name="{{ input }}" rows="2"
-                          placeholder="{{ field.placeholder }}">{{ values[input] }}</textarea>
+                          placeholder="{{ field.placeholder }}" data-no-draft>{{ values[input] }}</textarea>
                 {% else %}
                 <input type="{{ 'url' if field.input == 'url' else 'text' }}" class="form-control{{ ' font-mono' if field.mono }}"
                        id="{{ input }}" name="{{ input }}"{% if field.secret and field.input == 'text' %} autocomplete="off"{% endif %}
-                       {% if not field.secret %}value="{{ values[input] }}" {% endif %}placeholder="{{ field.placeholder }}">
+                       {% if field.secret %}data-no-draft {% else %}value="{{ values[input] }}" {% endif %}placeholder="{{ field.placeholder }}">
                 {% endif %}
                 {% if field.help %}<small class="form-text text-muted">{{ field.help|safe }}</small>{% endif %}
             </div>

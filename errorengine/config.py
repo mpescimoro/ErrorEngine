@@ -4,6 +4,7 @@ ErrorEngine application configuration
 import hashlib
 import logging
 import os
+import re
 import secrets
 from datetime import timedelta
 
@@ -56,6 +57,19 @@ def _csv_separator() -> str:
     raise SystemExit(1)
 
 
+def _pages_address() -> str:
+    """
+    ERRORENGINE_URL, without a slash at the end; empty: no links. Anything that is not the address of a server stops
+    ErrorEngine, as whole_number does. Its value is not in the message: it could hold a password.
+    """
+    text = (os.environ.get('ERRORENGINE_URL') or '').strip().rstrip('/')
+    if not text or re.fullmatch(r'https?://[\w.:\[\]-]+', text):
+        return text
+    logger.critical("ERRORENGINE_URL in .env is not the address of a server, such as https://errors.example.com: "
+                    "correct it, or remove it for the default (notifications without links)")
+    raise SystemExit(1)
+
+
 def _mail_security():
     """starttls, ssl or none; without MAIL_SECURITY, ssl on port 465 and starttls on the others."""
     value = (os.environ.get('MAIL_SECURITY') or '').strip().lower()
@@ -94,6 +108,8 @@ class Config:
     # Users open ErrorEngine with https://, through a reverse proxy: the session cookie only over HTTPS
     HTTPS = flag('ERRORENGINE_HTTPS')
     SESSION_COOKIE_SECURE = HTTPS
+    # Where users open the pages, for the links of the notifications; empty: no links
+    URL = _pages_address()
 
     # Internal database (SQLite unless DATABASE_URL is set)
     SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL') or DEFAULT_DATABASE

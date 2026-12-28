@@ -211,8 +211,12 @@
                             </td>
                         </tr>
                         <tr>
+                            <td class="text-muted">Links in the notifications</td>
+                            <td class="wrap-any">{{ config.URL or 'None: ERRORENGINE_URL is not set' }}</td>
+                        </tr>
+                        <tr>
                             <td class="text-muted">Timezone</td>
-                            <td>{{ config.TIMEZONE }}</td>
+                            <td>{{ time_zone }}</td>
                         </tr>
                     </tbody>
                 </table>
@@ -271,7 +275,7 @@
             REST endpoints for integrating external systems.
         </p>
 
-        <div class="table-container">
+        <div class="table-container" tabindex="0" role="region" aria-label="Addresses of the API">
             <table class="table">
                 <thead>
                     <tr>

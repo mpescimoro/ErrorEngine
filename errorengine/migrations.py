@@ -39,7 +39,7 @@ def database_is_new() -> bool:
     if not {number for number, _ in BASELINE} <= applied:
         db.engine.dispose()
         logger.critical("The database is of an older version: update to 2.6.1 first and start it once, then to "
-                        "this version. The database was left as it was")
+                        "this version (docs/installation.md, Updating). The database was left as it was")
         raise SystemExit(1)
     return False
 

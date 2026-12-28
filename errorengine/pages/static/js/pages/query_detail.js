@@ -18,6 +18,8 @@
             + (data.active_errors
                 ? figure('Active errors', data.active_errors, 'query-stat text-danger',
                          '<span class="badge badge-danger">to resolve</span>')
+                // Nobody knows, while its source cannot be read
+                : 'failing' in container.dataset ? figure('Active errors', 0, 'query-stat', '')
                 : figure('Active errors', 0, 'query-stat text-success',
                          '<span class="badge badge-success">all clear</span>'))
             + `<a href="/stats?query_id=${queryId}" class="btn btn-ghost btn-sm w-full mt-md">

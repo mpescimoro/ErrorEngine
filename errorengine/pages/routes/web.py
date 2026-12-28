@@ -3,7 +3,7 @@ Web routes — HTML pages and form handling.
 """
 import json
 import logging
-from datetime import time
+from datetime import datetime, time
 
 from flask import Blueprint, Response, render_template, request, redirect, url_for, flash
 from sqlalchemy import inspect
@@ -18,7 +18,7 @@ from errorengine.notifications.notification_pause import paused_until
 from errorengine.notifications.routing_service import get_operators_list
 from errorengine.pages.validators import validate_email_list
 from errorengine.sources.db_drivers import ALL_DRIVERS, DRIVER_LABELS, write_keyword
-from errorengine.utils import comma_list, counted, local_day_start_utc, server_log_info
+from errorengine.utils import comma_list, counted, get_configured_timezone, local_day_start_utc, server_log_info
 from errorengine.version import __version__
 
 logger = logging.getLogger(__name__)
@@ -31,11 +31,15 @@ main_bp = Blueprint('main', __name__)
 def inject_global_data():
     from errorengine.scheduler import late_queries, live_summary, query_names
     summary, late = live_summary(), late_queries()
+    zone = get_configured_timezone()
     return {
         'error_count': summary['active'],
         'errors_signature': summary['signature'],
         'pause_until': paused_until(),
         'late_names': query_names(late) if late else [],
+        # The dates and the schedules of the pages: the clock of the menu shows the same time
+        'time_zone': zone.key,
+        'utc_offset': int(datetime.now(zone).utcoffset().total_seconds() // 60),
     }
 
 
@@ -127,6 +131,11 @@ FORM_CHOICES = {'source_type': ('database', 'http'), 'source_method': ('GET', 'P
                 'routing_no_match_action': ('send_default', 'skip')}
 
 
+def wrong_choices(form) -> list:
+    return [f'{field}: not one of the choices of the form'
+            for field, choices in FORM_CHOICES.items() if field in form and form[field] not in choices]
+
+
 def form_time(form, field: str, label: str, problems: list):
     """A time of the form; in another shape (8.30) a problem, not a time left out without a word."""
     text = (form.get(field) or '').strip()
@@ -201,14 +210,14 @@ def query_problems(query, write_confirmed: bool) -> list:
         problems.append('Resolved after: a whole number of checks, from 1 to 100')
     # One that divides the day: every day has the same times, from First run at
     if (query.check_interval_minutes or 0) < 1 or 1440 % query.check_interval_minutes:
-        problems.append('Interval: one that divides the day, as 5, 10, 15, 20, 30 or 45 minutes, '
+        problems.append('Interval: it must divide the day, such as 5, 10, 15, 20, 30 or 45 minutes, '
                         'or 1, 2, 3, 4, 6, 8, 12 or 24 hours')
     if not all(day in ('1', '2', '3', '4', '5', '6', '7') for day in comma_list(query.schedule_days)):
         problems.append('Days: numbers from 1 (Monday) to 7 (Sunday)')
     first, start, end = query.schedule_reference_time, query.schedule_start_time, query.schedule_end_time
     # After the end of a window that does not cross midnight, no day would ever reach its first check
     if first and end and not (start and start > end) and first > end:
-        problems.append('First run at: within the time window or before it, as after To the query would never run')
+        problems.append('First run at: before the end of the time window, or the query would never run')
     if (query.reminder_interval_minutes or 0) < 1 or (query.reminder_max_count or 0) < 1:
         problems.append('Reminders: whole numbers from 1')
     keyword, connection = statement_that_writes(query)
@@ -226,8 +235,7 @@ def query_from_form(query, form) -> list:
     The fields of the query form on the query, as typed; returns what is wrong with them. With anything
     wrong the caller saves nothing and shows the form again as sent, so nothing typed is lost.
     """
-    problems = [f'{field}: not one of the choices of the form'
-                for field, choices in FORM_CHOICES.items() if field in form and form[field] not in choices]
+    problems = wrong_choices(form)
     saved_config = query.stored_source_config()
     query.name = form.get('name', '').strip()
     query.description = form.get('description', '')
@@ -380,6 +388,12 @@ def query_state(query) -> tuple:
     if query.consecutive_failures:
         return 'danger', 'Failing', query.last_failure_message or ''
     return ('active', 'Active', '') if query.is_in_schedule() else ('warning', 'Outside schedule', '')
+
+
+def failing_queries() -> list:
+    """The queries that cannot read their source: the pages do not show the errors they would find."""
+    return [query for query in MonitoredQuery.query.filter(MonitoredQuery.consecutive_failures > 0)
+            .order_by(MonitoredQuery.name) if query.is_failing()]
 
 
 def problems_first(queries, error_counts: dict) -> list:
@@ -593,7 +607,8 @@ def errors_list():
         .order_by(MonitoredQuery.name).all()
     ) if filter_ids else []
 
-    return render_template('errors_list.html', errors=page.items, pagination=page, queries=queries,
+    failing = [query for query in failing_queries() if query_id in (None, query.id)]
+    return render_template('errors_list.html', errors=page.items, pagination=page, queries=queries, failing=failing,
                           selected_query_id=query_id, error_counts=error_counts,
                           total_errors=sum(error_counts.values()),
                           delivery_counts=delivery_counts, selected_delivery=delivery,
@@ -628,8 +643,6 @@ def stats_page():
 def settings():
     """Settings page."""
     from errorengine.scheduler import get_scheduler_status
-    failing_queries = [q for q in MonitoredQuery.query.filter(MonitoredQuery.consecutive_failures > 0)
-                       .order_by(MonitoredQuery.name) if q.is_failing()]
 
     # Internal database actually in use (never user names or passwords)
     url = db.engine.url
@@ -641,7 +654,7 @@ def settings():
                     else '/'.join(part for part in (url.host, url.database) if part),
     }
     return render_template('settings.html', scheduler_status=get_scheduler_status(),
-                           failing_queries=failing_queries, version=__version__,
+                           failing_queries=failing_queries(), version=__version__,
                            database=database, server_log=server_log_info(),
                            email_status=email_service.status(),
                            drivers=[(driver, driver.needs()) for driver in ALL_DRIVERS.values()])

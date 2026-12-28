@@ -24,7 +24,7 @@
 </div>
 
 <!-- Pause of the notifications, for planned work -->
-<div class="modal" id="pauseModal" role="dialog" aria-labelledby="pauseTitle" aria-modal="true">
+<dialog class="modal" id="pauseModal" aria-labelledby="pauseTitle">
     <div class="modal-dialog">
         <div class="modal-header">
             <h3 class="modal-title" id="pauseTitle">
@@ -62,9 +62,10 @@
             </button>
         </div>
     </div>
-</div>
+</dialog>
 
-<!-- Stats Grid -->
+<!-- On a phone the queries come first, those with problems on top, then the numbers -->
+<div class="dashboard">
 <div class="grid grid-cols-4 gap-lg mb-xl">
     <!-- Total Queries -->
     <div class="card stat-card">
@@ -152,7 +153,7 @@
 </div>
 
 <!-- Queries Table -->
-<div class="card">
+<div class="card dashboard-queries">
     <div class="card-header">
         <div class="flex items-center gap-sm">
             <i class="bi bi-list-ul"></i>
@@ -167,7 +168,7 @@
 
     {% if queries %}
     <div class="table-container">
-        <table class="table">
+        <table class="table table-cards">
             <thead>
                 <tr>
                     <th>Name</th>
@@ -176,7 +177,7 @@
                     <th>Errors</th>
                     <th>Last check</th>
                     <th>Routing</th>
-                    <th class="text-right">Actions</th>
+                    <th class="col-actions text-right">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -190,21 +191,21 @@
                         <div class="query-description">{{ query.description[:60] }}{{ '...' if query.description|length > 60 }}</div>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Source" class="not-on-phones">
                         {{ query_source(query) }}
                     </td>
-                    <td>
+                    <td data-label="Status">
                         {{ query_status(query) }}
                     </td>
-                    <td>
-                        {% set error_count = error_counts.get(query.id, 0) %}
+                    {% set error_count = error_counts.get(query.id, 0) %}
+                    <td data-label="Errors">
                         {% if error_count > 0 %}
                         <span class="badge badge-danger">{{ error_count }}</span>
                         {% else %}
                         <span class="text-muted">0</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Last check">
                         {% if query.is_failing() and query.failing_since %}
                         <span class="text-danger" title="{{ query.last_failure_message or '' }}">
                             Failing since {{ query.failing_since|localtime('%d/%m/%y %H:%M') }}
@@ -217,7 +218,7 @@
                         <span class="text-muted">Never</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Routing" class="not-on-phones">
                         {% if query.routing_enabled %}
                         <span class="badge badge-info" title="{{ counted(query.routing_rules|length, 'rule') }} configured">
                             <i class="bi bi-signpost-split"></i>
@@ -227,7 +228,7 @@
                         <span class="text-muted">—</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td class="col-actions">
                         <div class="actions justify-end">
                             <button type="button"
                                     class="btn btn-ghost btn-sm btn-icon"
@@ -271,5 +272,6 @@
         </a>
     </div>
     {% endif %}
+</div>
 </div>
 {% endblock %}

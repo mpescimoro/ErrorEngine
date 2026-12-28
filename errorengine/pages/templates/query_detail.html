@@ -173,14 +173,14 @@
 
             {% if active_errors %}
             <div class="table-container">
-                <table class="table">
+                <table class="table table-cards">
                     <thead>
                         <tr>
                             <th>Data</th>
                             <th>Notification</th>
                             <th>First seen</th>
                             <th>Occurrences</th>
-                            <th class="text-right">Actions</th>
+                            <th class="col-actions text-right">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -189,7 +189,7 @@
                             <td>
                                 <div class="max-w-350">{{ error_fields(error) }}</div>
                             </td>
-                            <td>
+                            <td data-label="Notification">
                                 {% if error.notify_pending or error.undeliverable %}
                                 {{ delivery_state(error, channel_names) }}
                                 {% elif error.email_sent %}
@@ -198,15 +198,15 @@
                                 <span class="text-muted">—</span>
                                 {% endif %}
                             </td>
-                            <td>
+                            <td data-label="First seen">
                                 <span title="{{ error.first_seen_at|localtime('%d/%m/%Y %H:%M') }}">
                                     {{ error.first_seen_at|localtime('%d/%m/%y %H:%M') }}
                                 </span>
                             </td>
-                            <td>
+                            <td data-label="Occurrences">
                                 <span class="badge badge-secondary">{{ error.occurrence_count }}x</span>
                             </td>
-                            <td class="text-right">
+                            <td class="col-actions text-right">
                                 {{ error_state(error) }}
                                 {{ error_actions(error, 'btn-ghost') }}
                             </td>
@@ -227,9 +227,9 @@
             <div class="card-body">
                 <div class="empty-state p-lg">
                     <div class="empty-state-icon text-3xl">
-                        <i class="bi bi-check-circle"></i>
+                        <i class="bi bi-{{ 'search' if query.is_failing() else 'check-circle' }}"></i>
                     </div>
-                    <p class="text-muted mb-0">No active errors right now</p>
+                    <p class="text-muted mb-0">{{ 'No active errors, but the source cannot be read' if query.is_failing() else 'No active errors right now' }}</p>
                 </div>
             </div>
             {% endif %}
@@ -249,7 +249,7 @@
             </div>
 
             {% if recent_logs %}
-            <div class="table-container">
+            <div class="table-container" tabindex="0" role="region" aria-label="Recent runs">
                 <table class="table">
                     <thead>
                         <tr>
@@ -453,7 +453,7 @@
                 <i class="bi bi-bar-chart"></i>
                 Statistics
             </div>
-            <div class="card-body" id="queryStatsContainer" data-query-id="{{ query.id }}">
+            <div class="card-body" id="queryStatsContainer" data-query-id="{{ query.id }}"{{ ' data-failing' if query.is_failing() }}>
                 <div class="flex items-center justify-center p-md">
                     <div class="spinner"></div>
                 </div>

@@ -30,7 +30,7 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from errorengine import EMAIL_TEMPLATES
 from errorengine.models import db, DEFAULT_SUBJECT, EmailLog
-from errorengine.utils import first_line, format_local, format_local_now, redact_secrets
+from errorengine.utils import first_line, format_local, format_local_now, page_link, redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +112,9 @@ def notification_text(query, errors: list, listed: list, columns: list, email_ty
              f"{'Errors still active (REMINDER)' if reminder else 'New errors'}: {len(errors)}", '']
     if reminder:
         lines += ['⚠️ This is a reminder - these errors have not been resolved yet.', '']
+    link = page_link(query, errors=True)
+    if link:
+        lines += [f'Open in ErrorEngine: {link}', '']
     lines += [' | '.join(f"{column}: {'—' if row.get(column) is None else row.get(column)}" for column in columns)
               for row in listed]
     not_listed = len(errors) - len(listed)
@@ -240,7 +243,7 @@ def load_email_template(template_name=None, strict=False):
         # Inline fallback if the default is missing too
     return """
 <table cellpadding="5" cellspacing="0" border="1" style="border-collapse:collapse;font-family:Arial;font-size:12px;">
-<tr style="background:#0d9488;color:#fff;">
+<tr style="background:#0f766e;color:#fff;">
     <th colspan="{{ columns|length }}" align="left">{{ query_name }}</th>
 </tr>
 <tr>
@@ -605,7 +608,8 @@ class EmailService:
             errors_not_listed=len(errors) - len(listed),
             attachment=attachment[0] if attachment else '',
             columns=columns,
-            email_type=email_type
+            email_type=email_type,
+            link=page_link(query, errors=True)
         )
         try:
             html_content = render_email_template(resolve_template(query.email_template, strict), **context)
@@ -700,15 +704,19 @@ class EmailService:
         if not self.is_enabled():
             return {'success': False, 'message': EMAIL_OFF_MESSAGE, 'recipients': recipients, 'email_off': True}
 
+        link = page_link(query)
         html_lines = ''.join(
             f'<p style="margin:0 0 10px 0;">{escape(line)}</p>' for line in lines)
+        if link:
+            html_lines += f'<p><a href="{escape(link)}" style="color:#0f766e;">Open in ErrorEngine</a></p>'
         html_content = (
             '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#333;">'
-            f'<div style="padding:14px 18px;background:#0d9488;color:#fff;font-size:16px;font-weight:bold;">'
+            f'<div style="padding:14px 18px;background:#0f766e;color:#fff;font-size:16px;font-weight:bold;">'
             f'{escape(title)}</div><div style="padding:16px 18px;">{html_lines}</div></div>'
         )
+        text = '\n\n'.join([title, *lines, *([f'Open in ErrorEngine: {link}'] if link else [])])
         try:
-            refused = self._deliver(recipients, subject, html_content, '\n\n'.join([title] + list(lines)))
+            refused = self._deliver(recipients, subject, html_content, text)
             error = refusal_text(refused)
             if error:
                 logger.warning(f"Service email '{subject}': {error}")
@@ -745,7 +753,7 @@ class EmailService:
         html = """
             <html>
             <body style="font-family: Arial, sans-serif; padding: 20px;">
-                <h2 style="color: #0d9488;">Email test successful</h2>
+                <h2 style="color: #0f766e;">Email test successful</h2>
                 <p>The email configuration of ErrorEngine works.</p>
                 <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
                 <p style="color: #666; font-size: 12px;">

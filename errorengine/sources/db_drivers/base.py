@@ -204,8 +204,8 @@ class DatabaseDriver(ABC):
             # The text again, as this session reads it: MySQL reads " and \ as its sql_mode says
             keyword = self.session_reading(connection).write_keyword(sql)
             if keyword:
-                raise ValueError(f"The query contains {keyword}, which can change data as this session of the "
-                                 "database reads it, and the connection does not allow it")
+                raise ValueError(f"The query contains {keyword}, which can change data with the settings of this "
+                                 "database, and the connection does not allow it")
             self.read_only(connection)
         columns, rows = self.execute_query(connection, sql)
         # Two columns with the same name would be one in the rows, with the value of the last: say it instead

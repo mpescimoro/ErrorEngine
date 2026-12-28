@@ -108,6 +108,19 @@ def whole_text(text: str) -> str:
     return text.encode('utf-8', 'replace').decode('utf-8')
 
 
+def page_link(query, errors: bool = False) -> str:
+    """
+    The page of ErrorEngine that a notification is about: the active errors of a query, the query, or the dashboard
+    when it is about no saved query. Empty without ERRORENGINE_URL.
+    """
+    address = current_app.config['URL']
+    if not address:
+        return ''
+    if not query.id:
+        return f'{address}/'
+    return f'{address}/errors?query_id={query.id}' if errors else f'{address}/queries/{query.id}'
+
+
 def field_value(row: dict, name: str):
     """The value of a column of a row, whatever the case of its name; None when it is not there."""
     return next((value for key, value in row.items() if key.upper() == name.upper()), None)

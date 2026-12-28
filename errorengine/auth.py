@@ -83,8 +83,8 @@ def init_auth(app):
             logger.warning(f"{problem} Until then nobody can sign in")
     token = app.config.get('API_TOKEN')
     if token and len(token) < MIN_TOKEN_LENGTH:
-        logger.warning(f"ERRORENGINE_API_TOKEN is shorter than {MIN_TOKEN_LENGTH} characters: scripts that use "
-                       "it are refused. Generate a longer one with the command in docs/configuration.md (Sign-in)")
+        logger.warning(f"ERRORENGINE_API_TOKEN is shorter than {MIN_TOKEN_LENGTH} characters: the scripts that use "
+                       "it are refused. Write a longer one in .env (docs/configuration.md, Scripts)")
 
 
 def _configuration_problem(config) -> str:
@@ -154,7 +154,17 @@ def _require_login():
                                                                'listed in docs/api-reference.md'}), 403
             return None
         return jsonify({'error': 'unauthorized', 'message': 'Login required'}), 401
-    return redirect(url_for('auth.login', next=request.full_path.rstrip('?')))
+    # A form sent after the end of the session: back to its page, as the address it goes to may not open on its own
+    page = request.full_path.rstrip('?') if request.method in ('GET', 'HEAD') else _page_of_the_form()
+    return redirect(url_for('auth.login', next=page))
+
+
+def _page_of_the_form() -> str:
+    """The page of ErrorEngine a form was sent from; empty when it is not one, or the browser does not say."""
+    back = urlsplit(request.referrer or '')
+    # Behind a proxy that changes the host, the browser itself can say the form was ours
+    ours = back.netloc == request.host or request.headers.get('Sec-Fetch-Site') == 'same-origin'
+    return back.path + (f'?{back.query}' if back.query else '') if ours else ''
 
 
 def csrf_token() -> str:
@@ -195,12 +205,8 @@ def _check_csrf():
     # (a page of another site posting to /login, open to everyone, gets this far without it)
     if session:
         flash('The page was out of date and has been reloaded: try again', 'warning')
-    # Back to the page with the form, if it is a page of ErrorEngine; otherwise the dashboard.
-    # Behind a proxy that changes the host, the browser itself can say the form was ours
-    back = urlsplit(request.referrer or '')
-    ours = back.netloc == request.host or request.headers.get('Sec-Fetch-Site') == 'same-origin'
-    page = back.path + (f'?{back.query}' if back.query else '') if ours else ''
-    return redirect(_safe_next(page))
+    # Back to the page with the form, if it is a page of ErrorEngine; otherwise the dashboard
+    return redirect(_safe_next(_page_of_the_form()))
 
 
 def _log_refusal(reason: str):

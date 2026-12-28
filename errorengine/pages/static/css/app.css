@@ -7,8 +7,8 @@
    ============================================ */
 :root {
     /* Primary Palette - Sage inspired teal */
-    --color-primary: #0d9488;
-    --color-primary-dark: #0f766e;
+    --color-primary: #0f766e;
+    --color-primary-dark: #115e59;
     --color-primary-light: #14b8a6;
     --color-primary-subtle: #ccfbf1;
 
@@ -18,20 +18,24 @@
     --color-bg-sidebar: #0f172a;
     --color-bg-sidebar-hover: #1e293b;
     --color-text: #1e293b;
-    --color-text-muted: #64748b;
-    --color-text-light: #94a3b8;
+    --color-text-muted: #586679;
+    --color-text-light: #94a3b8;   /* lines, icons, dots: a text of this color is hard to read */
     --color-border: #e2e8f0;
     --color-border-light: #f1f5f9;
 
-    /* Semantic Colors */
+    /* Semantic colors: of icons, dots and edges; of what is behind a text; of the text, on either */
     --color-success: #10b981;
     --color-success-bg: #d1fae5;
+    --color-success-text: #047857;
     --color-warning: #f59e0b;
     --color-warning-bg: #fef3c7;
-    --color-danger: #ef4444;
+    --color-warning-text: #92400e;
+    --color-danger: #dc2626;
     --color-danger-bg: #fee2e2;
+    --color-danger-text: #b91c1c;
     --color-info: #3b82f6;
     --color-info-bg: #dbeafe;
+    --color-info-text: #1d4ed8;
 
     /* Typography */
     --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -104,6 +108,17 @@ body {
     overflow-wrap: anywhere;
 }
 
+/* Where the keyboard is: one line for everything, white on the dark menu */
+:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.sidebar :focus-visible {
+    outline-color: white;
+    outline-offset: -2px;
+}
+
 /* ============================================
    Typography
    ============================================ */
@@ -123,9 +138,9 @@ h4 { font-size: 1.125rem; }
 a:not([class]) { color: var(--color-primary-dark); }
 
 .text-muted { color: var(--color-text-muted); }
-.text-success { color: var(--color-success) !important; }
-.text-warning { color: var(--color-warning) !important; }
-.text-danger { color: var(--color-danger) !important; }
+.text-success { color: var(--color-success-text) !important; }
+.text-warning { color: var(--color-warning-text) !important; }
+.text-danger { color: var(--color-danger-text) !important; }
 
 .font-mono {
     font-family: var(--font-mono);
@@ -172,7 +187,6 @@ a:not([class]) { color: var(--color-primary-dark); }
     display: flex;
     flex-direction: column;
     z-index: 1000;
-    transition: width var(--transition-base);
 }
 
 .sidebar-header {
@@ -294,12 +308,16 @@ a:not([class]) { color: var(--color-primary-dark); }
 }
 
 @media (max-width: 991.98px) {
+    /* Out of the screen, and of the reach of the keyboard */
     .sidebar {
         transform: translateX(-100%);
+        visibility: hidden;
+        transition: transform var(--transition-base), visibility var(--transition-base);
     }
 
     .sidebar.open {
         transform: translateX(0);
+        visibility: visible;
     }
 
     .sidebar-toggle {
@@ -347,6 +365,10 @@ a:not([class]) { color: var(--color-primary-dark); }
 
 .card-header i {
     color: var(--color-primary);
+}
+
+.card-header .btn {
+    white-space: nowrap;
 }
 
 .card-body {
@@ -414,12 +436,12 @@ a:not([class]) { color: var(--color-primary-dark); }
 
 .stat-card .stat-change.positive {
     background: var(--color-success-bg);
-    color: var(--color-success);
+    color: var(--color-success-text);
 }
 
 .stat-card .stat-change.negative {
     background: var(--color-danger-bg);
-    color: var(--color-danger);
+    color: var(--color-danger-text);
 }
 
 /* Stat card variants */
@@ -461,11 +483,6 @@ a:not([class]) { color: var(--color-primary-dark); }
     border-radius: var(--radius-md);
     cursor: pointer;
     transition: all var(--transition-fast);
-}
-
-.btn:focus {
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.2);
 }
 
 .btn:disabled {
@@ -559,7 +576,7 @@ a:not([class]) { color: var(--color-primary-dark); }
 }
 
 .form-label .required {
-    color: var(--color-danger);
+    color: var(--color-danger-text);
 }
 
 .form-control {
@@ -577,10 +594,9 @@ a:not([class]) { color: var(--color-primary-dark); }
     transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-.form-control:focus {
-    outline: none;
+.form-control:focus-visible {
     border-color: var(--color-primary);
-    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.1);
+    outline-offset: -1px;
 }
 
 .form-control:disabled {
@@ -590,10 +606,6 @@ a:not([class]) { color: var(--color-primary-dark); }
 
 .form-control.is-invalid {
     border-color: var(--color-danger);
-}
-
-.form-control.is-invalid:focus {
-    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.1);
 }
 
 textarea.form-control {
@@ -615,7 +627,7 @@ textarea.form-control {
 .form-error {
     margin-top: var(--space-xs);
     font-size: 0.8125rem;
-    color: var(--color-danger);
+    color: var(--color-danger-text);
 }
 
 /* Select */
@@ -740,11 +752,6 @@ textarea.form-control {
     content: none;
 }
 
-.form-switch .form-check-input:focus {
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.2);
-}
-
 .form-switch .form-check-input:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -826,6 +833,7 @@ textarea.form-control {
 }
 
 .error-more button {
+    min-height: 24px;   /* a target large enough for a finger */
     padding: 0;
     border: none;
     background: none;
@@ -848,12 +856,12 @@ textarea.form-control {
     padding: var(--space-sm) var(--space-md);
     border-radius: var(--radius-lg);
     background: var(--color-warning-bg);
-    color: #92400e;
+    color: var(--color-warning-text);
 }
 
 .notice-bar-danger {
     background: var(--color-danger-bg);
-    color: #991b1b;
+    color: var(--color-danger-text);
 }
 
 .notice-bar a {
@@ -904,6 +912,110 @@ textarea.form-control {
     background: var(--color-border-light);
 }
 
+/* The buttons of a row stay in sight, at the right edge, while the rest of a wide table goes under them */
+@media (min-width: 768px) {
+    .table .col-actions {
+        position: sticky;
+        right: 0;
+        border-left: 1px solid var(--color-border-light);
+        background: var(--color-bg-card);
+        transition: background-color var(--transition-fast);
+    }
+
+    .table th.col-actions {
+        background: var(--color-bg);
+    }
+
+    .table tbody tr:hover .col-actions {
+        background: var(--color-border-light);
+    }
+}
+
+/* On a phone each row is a card: its values one under the other with the names of their columns, then the buttons */
+@media (max-width: 767.98px) {
+    .table-cards,
+    .table-cards tbody,
+    .table-cards tr,
+    .table-cards td {
+        display: block;
+    }
+
+    .table-cards thead,
+    .table-cards td[data-empty],
+    .table-cards td.not-on-phones {
+        display: none;
+    }
+
+    .table-cards tr {
+        position: relative;
+        padding: var(--space-md);
+        border-bottom: 1px solid var(--color-border);
+    }
+
+    .table-cards tbody tr:last-child {
+        border-bottom: none;
+    }
+
+    .table-cards td {
+        padding: 0.125rem 0;
+        border-bottom: none;
+    }
+
+    .table-cards [data-label] {
+        position: relative;
+        min-height: 1.75rem;
+        padding-left: 6.5rem;
+    }
+
+    .table-cards [data-label]::before {
+        content: attr(data-label);
+        position: absolute;
+        left: 0;
+        font-size: 0.8125rem;
+        color: var(--color-text-muted);
+    }
+
+    /* The values whole, on three lines at most: the button under them opens them all */
+    .table-cards [class*="max-w-"] {
+        max-width: none;
+    }
+
+    .table-cards .truncate {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .table-cards td.col-actions {
+        margin-top: var(--space-sm);
+        text-align: left;
+    }
+
+    .table-cards .error-more {
+        justify-content: flex-start;
+    }
+
+    /* Buttons of an icon each: beside the name, which is the first value */
+    .table-cards td:first-child:not(:has(~ td .error-actions)) {
+        padding-right: 7.5rem;
+    }
+
+    .table-cards td.col-actions:has(.actions) {
+        position: absolute;
+        top: var(--space-xs);
+        right: var(--space-sm);
+        margin: 0;
+    }
+
+    .table-cards .error-actions {
+        flex-direction: row;
+        align-items: center;
+        gap: var(--space-md);
+    }
+}
+
 /* Rows that choose what another part of the page shows, e.g. the query of the statistics */
 .table tbody tr.row-selectable {
     cursor: pointer;
@@ -948,22 +1060,22 @@ textarea.form-control {
 
 .badge-success {
     background: var(--color-success-bg);
-    color: #059669;
+    color: var(--color-success-text);
 }
 
 .badge-warning {
     background: var(--color-warning-bg);
-    color: #d97706;
+    color: var(--color-warning-text);
 }
 
 .badge-danger {
     background: var(--color-danger-bg);
-    color: #dc2626;
+    color: var(--color-danger-text);
 }
 
 .badge-info {
     background: var(--color-info-bg);
-    color: #2563eb;
+    color: var(--color-info-text);
 }
 
 .badge-secondary {
@@ -1016,7 +1128,7 @@ a.badge:hover {
 
 .alert-warning {
     background: var(--color-warning-bg);
-    color: #92400e;
+    color: var(--color-warning-text);
 }
 
 .alert-danger {
@@ -1038,30 +1150,34 @@ a.badge:hover {
     position: absolute;
     top: var(--space-md);
     right: var(--space-md);
+    min-width: 24px;
     background: none;
     border: none;
+    color: inherit;
     font-size: 1.25rem;
+    line-height: 1.2;
     cursor: pointer;
-    opacity: 0.5;
-    transition: opacity var(--transition-fast);
-}
-
-.alert-close:hover {
-    opacity: 1;
 }
 
 /* ============================================
    Toast Notifications
    ============================================ */
+/* At the bottom, as the buttons of a page are at its top, and above the menu button of a narrow window */
 .toast-container {
     position: fixed;
-    top: var(--space-lg);
+    bottom: var(--space-lg);
     right: var(--space-lg);
     z-index: 9999;
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
-    max-width: 400px;
+    max-width: min(400px, calc(100vw - 2 * var(--space-lg)));
+}
+
+@media (max-width: 991.98px) {
+    .toast-container {
+        bottom: calc(50px + 2 * var(--space-lg));
+    }
 }
 
 .toast {
@@ -1095,6 +1211,7 @@ a.badge:hover {
     border: none;
     color: var(--color-text-muted);
     cursor: pointer;
+    min-width: 24px;
     padding: 0;
     font-size: 1.25rem;
 }
@@ -1128,55 +1245,34 @@ a.badge:hover {
 /* ============================================
    Modal
    ============================================ */
-.modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.5);
-    z-index: 1050;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--transition-base);
-}
-
-.modal-backdrop.show {
-    opacity: 1;
-    pointer-events: auto;
-}
-
+/* A <dialog>: the browser keeps the keyboard inside it, closes it with Esc and goes back to the button it came from */
 .modal {
-    position: fixed;
-    inset: 0;
-    z-index: 1055;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    padding: var(--space-lg);
+    width: calc(100% - 2 * var(--space-lg));
+    max-width: 600px;
+    max-height: 90vh;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xl);
+    background: var(--color-bg-card);
+    color: var(--color-text);
+    box-shadow: var(--shadow-xl);
 }
 
-.modal.show {
-    display: flex;
+.modal::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+}
+
+html:has(.modal[open]) {
+    overflow: hidden;
 }
 
 .modal-dialog {
-    background: var(--color-bg-card);
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-xl);
-    width: 100%;
-    max-width: 600px;
     max-height: 90vh;
     display: flex;
     flex-direction: column;
-    transform: scale(0.95);
-    opacity: 0;
-    transition: transform var(--transition-base), opacity var(--transition-base);
 }
 
-.modal.show .modal-dialog {
-    transform: scale(1);
-    opacity: 1;
-}
-
-.modal-dialog-lg {
+.modal-lg {
     max-width: 800px;
 }
 
@@ -1361,8 +1457,10 @@ a.badge:hover {
    Expandable / Accordion
    ============================================ */
 .expandable-trigger {
+    min-height: 24px;
     cursor: pointer;
     color: var(--color-primary);
+    font: inherit;
     font-size: 0.8125rem;
     display: inline-flex;
     align-items: center;
@@ -1450,6 +1548,32 @@ a.badge:hover {
 
 .page-title i {
     color: var(--color-primary);
+}
+
+@media (max-width: 767.98px) {
+    .dashboard {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-lg);
+    }
+
+    .dashboard-queries {
+        order: -1;
+    }
+
+    /* The numbers of a page: two in a row, without their icons */
+    .grid:has(> .stat-card) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-md);
+    }
+
+    .stat-card .card-body {
+        padding: var(--space-md);
+    }
+
+    .stat-card .stat-icon {
+        display: none;
+    }
 }
 
 /* Query row in table */
@@ -1629,16 +1753,6 @@ a.badge:hover {
     background: white;
 }
 
-/* Form focus glow */
-.form-control:focus {
-    animation: focusGlow 0.3s ease;
-}
-
-@keyframes focusGlow {
-    0% { box-shadow: 0 0 0 0 rgba(13, 148, 136, 0.4); }
-    100% { box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.1); }
-}
-
 /* Number of a figure card larger on hover */
 .stat-value {
     transition: transform var(--transition-fast);
@@ -1788,7 +1902,7 @@ a.badge:hover {
 .max-w-240 { max-width: 240px; }
 .max-w-350 { max-width: 350px; }
 .max-w-400 { max-width: 400px; }
-.max-w-440 { max-width: 440px; }
+.modal.max-w-440 { max-width: 440px; }     /* over .modal */
 .mr-xs { margin-right: var(--space-xs); }
 .pt-md { padding-top: var(--space-md); }
 .border-top { border-top: 1px solid var(--color-border); }
@@ -1821,7 +1935,7 @@ a.badge:hover {
     justify-content: center;
 }
 .channel-guide-about { font-size: 0.8125rem; margin-bottom: var(--space-md); line-height: 1.5; }
-.channel-guide-points { font-size: 0.75rem; color: var(--color-text-light); }
+.channel-guide-points { font-size: 0.75rem; color: var(--color-text-muted); }
 .channel-guide-points.numbered { line-height: 1.7; }
 .channel-guide-point { margin-bottom: 0.375rem; }
 .channel-guide-points a { color: var(--kind-color); }
@@ -1896,7 +2010,7 @@ a.badge:hover {
 }
 .timeline-date {
     font-size: 0.65rem;
-    color: var(--color-text-light);
+    color: var(--color-text-muted);
     margin-top: 6px;
     height: 16px;
     white-space: nowrap;
@@ -1908,4 +2022,4 @@ a.badge:hover {
     border-top: 1px dashed var(--color-border);
     pointer-events: none;
 }
-.timeline-grid-value { position: absolute; left: 0; top: -10px; font-size: 0.65rem; color: var(--color-text-light); }
+.timeline-grid-value { position: absolute; left: 0; top: -10px; font-size: 0.65rem; color: var(--color-text-muted); }

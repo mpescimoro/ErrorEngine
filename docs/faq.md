@@ -2,140 +2,128 @@
 
 ## How it works
 
-### How are errors detected?
+### Is it real-time?
 
-ErrorEngine runs your query on a schedule. Each row it returns is an active error, identified by the key fields. A new row is notified once (then with reminders, if you turn them on); when the row no longer comes back, the error is resolved by itself. An active error shows its row as the latest check returned it: the other fields can change, a status for example, and it stays the same error.
+No. Each query runs on a schedule, from once a minute to once a day. A problem that comes and goes between two checks is not seen. See [Schedule](queries.md#schedule).
+
+### How does it know that an error is new?
+
+You choose the key fields of each query, such as the order number. A row with values that are not among the open errors is a new error, and it is notified. A row with the same values is the same error, and it is not. See [Key fields](queries.md#key-fields).
 
 ### What about rows that come and go?
 
-By default an error is resolved at the first check that does not return its row, and if the row comes back it is a new error, notified again. For data that comes and goes, set **Resolved after** in the query to more checks: the error is resolved only after that many checks in a row without it, and a row back before then is the same error, not notified again. Meanwhile it gets no reminders. A check that fails does not count.
-
-### Is it real-time?
-
-No, it checks on a schedule: from every minute to every 24 hours, with an interval that divides the day, so that every day has the same times, from **First run at**, the first check of the day: without a time window the checks run from it to midnight. One before the start of the window sets only the minutes; one after its end is refused, as the query would never run. The schedule follows `TIMEZONE`: when the clock changes, a query checked every hour or more often keeps its rhythm, and longer intervals keep their times of day, so a daily query at 08:00 stays at 08:00.
+Set **Resolved after** in the query, so that an error stays open until its row has been missing for some checks. See [When an error is resolved](queries.md#when-an-error-is-resolved).
 
 ### Can I monitor several databases?
 
-Yes: create one connection per database and choose it in each query.
+Yes. Create one connection for each database, and choose it in the query.
 
 ### Do I need an email server?
 
-No. Leave `MAIL_SERVER` empty in `.env` and choose notification channels (Teams, Slack, Telegram, webhook) in the queries. Email also works with any SMTP server, an internal relay or Microsoft 365, see [Email](configuration.md#email).
-
-### What if a query cannot read its data?
-
-The query shows **Failing** in the lists and the scheduler tries again at the next round, then after 1, 2, 4, 8 minutes and so on: never less often than the query's interval, and at least once an hour. A query saved again from its form, or run with **Run now**, does not wait. After `MONITOR_FAILURE_THRESHOLD` failed runs in a row (3 by default) an alert goes to `ERRORENGINE_ADMIN_EMAILS` (or to the query's recipients) and to the query's channels; a second message says when it works again.
+No. You can use only the [channels](notifications.md#channels), such as Teams, Slack or Telegram, or only the pages of ErrorEngine.
 
 ### What if a notification cannot be delivered?
 
-It depends on why. Only the recipients and channels that did not get it are tried again, after 1, 5, 15 and 60 minutes, then every hour.
+ErrorEngine tries again, and the error says to whom it did not arrive and why. See [When a notification cannot be delivered](notifications.md#when-a-notification-cannot-be-delivered).
 
-A mail server or a channel that is down is waited for, and so is a mail server that asks to try later. The error shows **Delivery pending**, and the notification goes out at the first attempt that works. If the error closes before then, it is not sent: there is nothing left to look at. The same goes for email settings that do not work, such as a wrong password: **Send test email** in **Settings** shows why.
+### What happens if a query cannot read its data?
 
-An address that the mail server refuses, because it does not exist for example, is given up after 5 attempts (`NOTIFY_ATTEMPTS`). A channel whose address no longer exists is given up at once. The error stays among the active ones and shows **Not delivered**, to whom and why, and an alert goes to `ERRORENGINE_ADMIN_EMAILS` and to the channels of the query that work. The errors page lists these errors with its filter, and the dashboard counts them.
+The query shows **Failing**, and its open errors stay as they are. After 3 failed checks in a row you get an alert. See [When a source cannot be read](queries.md#when-a-source-cannot-be-read).
 
-ErrorEngine sees only the refusals given while it sends. Microsoft 365, and the mail servers that check the addresses later, send them back as emails: look in the mailbox of the sender.
+### What do Resolve, Assign and Ignore do?
 
-### What does Resolve do?
-
-It closes the error by hand. If the query still returns that row, at the next check it comes back as a new error and is notified again: resolve an error when its cause is fixed. Errors the query no longer returns are resolved by themselves.
-
-### What do Assign and Ignore do?
-
-**Assign** records who is on an error: the name shows in the errors list and on the page of the query, and the reminders stop. **Ignore** takes an error out of the list and of the counts, and nothing is sent for it: the errors page shows the ignored ones in a view of their own, where **Stop ignoring** brings one back. Both last as long as the error: if it resolves and comes back, it is a new error, and is notified. Scripts set them through the [API](api-reference.md).
+**Resolve** closes an error, **Assign** records who is working on it, and **Ignore** takes it out of the list. See [When an error is resolved](queries.md#when-an-error-is-resolved).
 
 ### How do I stop the notifications during planned work?
 
-With **Pause notifications** on the Dashboard, for up to 3 days, or through the [API](api-reference.md), which a script can call around the work. The checks go on, and nothing is sent: neither the notifications of the errors found, which show **Not sent: notifications paused**, nor the reminders, nor the alerts about the sources. A bar on every page says until when, with **Resume now**. At the end the errors still open go out, within a minute; those notified before the pause are not sent again, and those resolved during it are not sent. A source that still fails after the pause gets its alert at the next failure; one alerted as failing that works again during the pause gets its recovery alert at the first check after it.
-
----
+Use **Pause notifications** on the Dashboard. See [Planned work](notifications.md#planned-work).
 
 ## Troubleshooting
 
 ### ErrorEngine does not start
 
-Look at the console or at `logs/errorengine.log`: it stops right away and says why.
+The console, or `logs/errorengine.log`, says why.
 
-- "The dependencies are not all installed": the reason is in the lines above it. A database driver that your system does not support can be left out, see [Database drivers](configuration.md#database-drivers).
-- "ERRORENGINE_ENCRYPTION_KEY is missing": the key is no longer in `.env`. Put it back from its copy, see [Saved passwords and tokens](configuration.md#saved-passwords-and-tokens).
-- "Cannot listen": the port is taken, often by ErrorEngine itself, already running as a service or a scheduled task. Otherwise `ERRORENGINE_PORT` chooses another port.
+- "The dependencies are not all installed": the lines above it say which one, and why. You can leave out a database driver that your system does not support, see [Choosing the drivers](configuration.md#choosing-the-drivers).
+- "ERRORENGINE_ENCRYPTION_KEY is missing": the key is no longer in `.env`. Put it back from your copy, see [If the key is lost](configuration.md#if-the-key-is-lost).
+- "Cannot listen": another program uses the port. Often it is ErrorEngine itself, already running as a service or a scheduled task. If it is not, choose another port with `ERRORENGINE_PORT`.
+- "The database is of an older version": see [From a version before 2.6.1](installation.md#from-a-version-before-261).
 
 ### Other computers cannot open it
 
-Only the computer ErrorEngine runs on reaches it, unless you say otherwise: see [From other computers](installation.md#from-other-computers).
+By default only the computer that runs ErrorEngine can open it. See [From other computers](installation.md#from-other-computers).
 
 ### Nobody can sign in
 
-The sign-in page says what is wrong:
+The sign-in page says what is wrong.
 
-- There is no password yet, or nobody remembers it: one command chooses a new one, see [Sign-in](configuration.md#sign-in). Without a password scripts with the API token are refused too.
-- After 5 wrong passwords in a row from the same address, that address waits a minute. Behind a reverse proxy without `ERRORENGINE_TRUSTED_PROXY`, the wait applies to everyone.
+- If there is no password, or nobody remembers it, [choose a new one](configuration.md#sign-in).
+- After 5 wrong passwords in a row, the address they came from waits a minute. If everybody has to wait, ErrorEngine is behind a reverse proxy and needs `ERRORENGINE_TRUSTED_PROXY`, see [With HTTPS](installation.md#with-https).
 - With `ERRORENGINE_HTTPS=true`, open ErrorEngine with `https://`.
 
-### A database is missing from the connection form, or IBM i does not connect
+### A database does not connect
 
-**Settings** shows the drivers that are ready, under **Database connections**, and what the others need: see [Database drivers](configuration.md#database-drivers), and for IBM i its [own page](ibmi-driver.md).
+**Settings** shows, under **Database connections**, whether its driver is ready and what it still needs. For IBM i see [its own page](ibmi-driver.md).
 
-### Emails are not sent
+- If ErrorEngine is in Docker and the database is on the same computer, see [A database on the same computer](installation.md#a-database-on-the-same-computer).
+- "attempt to write a readonly database" is about a SQLite file in WAL mode. ErrorEngine can read it while its own program has it open. At other times, the user of ErrorEngine must be able to write both the file and its folder.
 
-1. **Settings** shows how emails go out; **Send test email** tries it and shows the error
-2. Check the email settings in `.env`, see [Email](configuration.md#email)
-3. "certificate verify failed": the SMTP server certificate is checked. Put in `MAIL_SERVER` the name the certificate is issued to, not an IP address; for an internal server with its own certificate, set `MAIL_CA_FILE` to its CA (PEM file)
-4. Microsoft 365: SMTP with a password is turned off by default from the end of December 2026. Send through Microsoft Graph instead, see [Microsoft 365](configuration.md#microsoft-365)
-5. Gmail: use an app password, which needs 2-Step Verification
-6. Look at the errors page and at `logs/errorengine.log`, which has one line per delivery attempt: see [What if a notification cannot be delivered?](#what-if-a-notification-cannot-be-delivered)
+### Emails do not arrive
 
-### A red bar says that ErrorEngine is not checking some queries
+1. Click **Send test email** in **Settings**: it shows the error.
+2. If the test arrives and the notifications do not, look at the errors list. An error that was not delivered says why.
+3. If nothing is wrong there either, look in the mailbox of the sender for a refusal that came back, and in the spam of the recipient.
 
-They have been due for more than 5 minutes, and their checks do not start or do not end. The reason is in `logs/errorengine.log`: the disk may be full, or another program, such as an antivirus or a backup, may hold the database of ErrorEngine. The bar goes away when the checks come again, without a restart. `/api/health` answers 503 meanwhile, and an alert goes to `ERRORENGINE_ADMIN_EMAILS` and to the channels of those queries.
+"certificate verify failed" means that ErrorEngine does not trust the certificate of the mail server. Write in `MAIL_SERVER` the name the certificate is issued to, not an IP address. If the certificate comes from your company, see [Internal certificates](configuration.md#internal-certificates).
+
+For Gmail and Microsoft 365, see [Email](notifications.md#email).
 
 ### Teams messages stopped arriving
 
-Office 365 connectors stopped working in May 2026. In Teams open Workflows, create a flow from the template "Send webhook alerts to a channel" and put its URL in the channel, see [Notification channels](configuration.md#notification-channels).
+The Office 365 connectors of Teams stopped working in May 2026. Create a Workflows webhook and write its URL in the channel, see [Channels](notifications.md#channels).
+
+### "certificate verify failed" with an HTTP source or a webhook
+
+The address has a certificate that ErrorEngine does not trust, usually one of your company. See [Internal certificates](configuration.md#internal-certificates).
+
+### A red bar says that ErrorEngine is not checking some queries
+
+Those queries have been due for more than 5 minutes, and their checks do not start or do not end. `logs/errorengine.log` says why. The disk may be full, or another program, such as an antivirus or a backup, may be holding the database of ErrorEngine. The bar goes away by itself when the checks start again.
 
 ### Dates or times are wrong
 
-Set `TIMEZONE` (e.g. `Europe/Rome`) in `.env` and restart.
+Set `TIMEZONE` in `.env`, for example to `Europe/Rome`, and restart ErrorEngine. The clock in the menu shows the time and the zone it uses.
 
 ### The query runs but finds no errors
 
-1. **Test query** in the query form shows what the query returns
-2. Check the **key fields**: they must be columns of the query, and rows with the same values in them are one error. **Test query** says when that happens
-3. Check that the query is active and inside its time window and days
-
----
+1. **Test query** in the query form shows what the query returns now.
+2. The query must be active, and inside its time window and its days.
+3. If it returns several rows and only one error, the key fields have the same value in all of them. Choose other [key fields](queries.md#key-fields).
 
 ## Data
 
 ### How do I back up, or move to another computer?
 
-`.\start.bat --backup`, or `bash start.sh --backup`, copies the database while ErrorEngine runs; keep `.env` too, in another place. `--restore` puts the copy back, there or on another computer: see [Backup and restore](installation.md#backup-and-restore).
+One command copies the database while ErrorEngine runs, and another puts it back. See [Backup and restore](installation.md#backup-and-restore).
 
 ### How do I update?
 
-Replace the files, make a backup, start: see [Updating](installation.md#updating).
-
-### Where are the logs?
-
-- **Logs** in the menu: every run of every query
-- `logs/errorengine.log`: the server log, a new file every 10 MB with the last 5 kept; **Settings** shows where it is and how much space it takes
+Replace the files, make a backup and start ErrorEngine again. See [Updating](installation.md#updating).
 
 ### Can I export the errors?
 
-The active ones, through the API: `GET /api/errors`, see [API](api-reference.md). A notification email with more errors than `EMAIL_MAX_ROWS` attaches them all in a CSV file. Exporting the resolved ones is planned, see the [roadmap](ROADMAP.md).
-
----
+The open ones, through the API: `GET /api/errors` returns them in JSON, see [API](api-reference.md). A notification email with many errors also attaches them in a CSV file. A history with export is [planned](ROADMAP.md).
 
 ## Security
 
-### Can I expose it to the Internet?
+### Can I open it to the Internet?
 
-Better not. It has a single-user login, but keep it on the internal network or behind a VPN, with HTTPS.
+It is better not to. ErrorEngine has a single user and is made for the internal network. Use a VPN to reach it from outside.
 
-### Are database passwords encrypted?
+### Are the database passwords encrypted?
 
-Yes, with `ERRORENGINE_ENCRYPTION_KEY`, which is in `.env`: the passwords of the connections and the secrets of the HTTP sources and of the channels. The database can then be kept apart from the instance, see [Saved passwords and tokens](configuration.md#saved-passwords-and-tokens).
+Yes. The passwords and the tokens are encrypted, with a key that is kept outside the database. The rows that your queries return are not. See [Saved passwords and tokens](configuration.md#saved-passwords-and-tokens).
 
 ### What permissions does the database user need?
 
-Read-only is enough, and recommended: ErrorEngine runs the query you write.
+Only to read the tables of your queries. See [Statements that change data](configuration.md#statements-that-change-data).

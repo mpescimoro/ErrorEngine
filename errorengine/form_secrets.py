@@ -27,7 +27,7 @@ def json_object(text: str):
 SAVED = '(saved)'
 # A secret typed as ErrorEngine saves it, encrypted (from a backup or the database), would be decrypted and sent
 # to the server of the form: a saved secret is kept with an empty field or (saved), never its encrypted text
-ENCRYPTED_TYPED = 'that is a secret as ErrorEngine saves it, encrypted: type the secret itself'
+ENCRYPTED_TYPED = 'this is the encrypted form that ErrorEngine saves: type the secret itself'
 
 
 def encrypted_text(value) -> bool:

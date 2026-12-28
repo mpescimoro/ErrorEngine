@@ -1,23 +1,23 @@
 # Installation
 
-ErrorEngine is one process in one folder: no database server, no agents on the machines it reads. It runs on [Windows](#windows), on [Linux and macOS](#linux) with Python 3.11 to 3.15, or in [Docker](#docker).
+ErrorEngine is one process in one folder. It needs no database server, and nothing on the computers it reads. It runs on [Windows](#windows), on [Linux and macOS](#linux) with Python 3.11 to 3.15, or in [Docker](#docker).
 
-Then: [open it from other computers](#from-other-computers), [update it](#updating), [back it up](#backup-and-restore).
+Once it runs, you can [open it from other computers](#from-other-computers), [update it](#updating) and [back it up](#backup-and-restore).
 
 ## Windows
 
 1. Install [Python](https://www.python.org/downloads/).
-2. Download ErrorEngine from [GitHub](https://github.com/mpescimoro/ErrorEngine): *Code* → *Download ZIP*. Unpack it, and move its folder to `C:\ErrorEngine`.
+2. Download ErrorEngine from [GitHub](https://github.com/mpescimoro/ErrorEngine), with *Code* → *Download ZIP*. Unpack it and move its folder to `C:\ErrorEngine`.
 3. Open the folder and double-click `start.bat`. If Windows warns that the file comes from the Internet, choose to run it. The first time it installs what ErrorEngine needs, which takes a few minutes, and asks you to choose the password of the user `admin`.
-4. Open http://127.0.0.1:5000 and sign in. Next, [your first monitor](getting-started.md).
+4. Open http://127.0.0.1:5000 and sign in. Next, create [your first monitor](getting-started.md).
 
-ErrorEngine works as long as its window is open; Ctrl+C in it stops ErrorEngine.
+ErrorEngine runs for as long as its window is open. Press Ctrl+C in the window to stop it.
 
-The commands in these pages go in a terminal opened in that folder: right-click in it, then *Open in Terminal*.
+These guides give commands to run in the folder of ErrorEngine. To open a terminal there, right-click inside the folder and choose *Open in Terminal*.
 
 ### Start it with the computer
 
-A task of Windows starts ErrorEngine with the computer, without a window and with nobody signed in. Close the window of ErrorEngine, open PowerShell as administrator and paste:
+A scheduled task can start ErrorEngine with the computer, without a window and before anybody signs in. Close the window of ErrorEngine, open PowerShell as administrator and paste:
 
 ```powershell
 $folder = 'C:\ErrorEngine'
@@ -30,20 +30,20 @@ icacls $folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)
 Start-ScheduledTask -TaskName ErrorEngine
 ```
 
-The task runs as SYSTEM, which can do anything on the computer: `icacls` leaves the folder to SYSTEM and to the administrators, so that nobody else changes what it runs. From then on, open as administrator the PowerShell for the commands of these pages (`cd C:\ErrorEngine` first), and Notepad to change `.env`.
+The task runs as SYSTEM, which can do anything on the computer. For this reason `icacls` leaves the folder to SYSTEM and to the administrators, so that nobody else can change what the task runs. From now on, open PowerShell as administrator to run the commands of these guides, and open Notepad as administrator to change `.env`.
 
-To stop it and start it again, as after a change in `.env`:
+After a change in `.env`, stop the task and start it again:
 
 ```powershell
 Stop-ScheduledTask -TaskName ErrorEngine
 Start-ScheduledTask -TaskName ErrorEngine
 ```
 
-`Unregister-ScheduledTask -TaskName ErrorEngine` removes the task.
+To remove the task, run `Unregister-ScheduledTask -TaskName ErrorEngine`.
 
 ## Linux
 
-The commands are for Debian and Ubuntu. To try ErrorEngine, from a folder of yours:
+These commands are for Debian and Ubuntu. To try ErrorEngine, run them in a folder of yours:
 
 ```bash
 sudo apt install python3 python3-venv git
@@ -51,13 +51,15 @@ git clone https://github.com/mpescimoro/ErrorEngine.git
 bash ErrorEngine/start.sh
 ```
 
-The first time it installs what ErrorEngine needs, which takes a few minutes, and asks you to choose the password of the user `admin`. Open http://127.0.0.1:5000 and sign in; Ctrl+C stops it. Next, [your first monitor](getting-started.md).
+The first time it installs what ErrorEngine needs, which takes a few minutes, and asks you to choose the password of the user `admin`. Then open http://127.0.0.1:5000, sign in, and create [your first monitor](getting-started.md). Press Ctrl+C to stop it.
 
-macOS is the same, with Python from [python.org](https://www.python.org/downloads/). Where `python3` is older than 3.11, install a newer one beside it: `sudo apt install python3.11 python3.11-venv` on Ubuntu 22.04, `sudo dnf install python3.12` on Red Hat 9. Then, before `start.sh`, make the environment with that one: `python3.11 -m venv ErrorEngine/venv`.
+On macOS the steps are the same, with Python from [python.org](https://www.python.org/downloads/).
+
+If your `python3` is older than 3.11, install a newer one beside it: `sudo apt install python3.11 python3.11-venv` on Ubuntu 22.04, or `sudo dnf install python3.12` on Red Hat 9. Then create the environment with it before you run `start.sh`, for example with `python3.11 -m venv ErrorEngine/venv`.
 
 ### Start it with the computer
 
-As a service of systemd, in `/opt/errorengine`, with an account of its own:
+These commands install ErrorEngine in `/opt/errorengine`, with an account of its own:
 
 ```bash
 sudo apt install python3 python3-venv git
@@ -67,7 +69,7 @@ sudo chown -R errorengine: /opt/errorengine
 sudo -H -u errorengine bash /opt/errorengine/start.sh --set-password
 ```
 
-The last line installs what ErrorEngine needs, asks for the password and stops. Then the service:
+The last one installs what ErrorEngine needs, asks for the password and stops. Then create a systemd service:
 
 ```bash
 sudo tee /etc/systemd/system/errorengine.service <<'END'
@@ -92,9 +94,9 @@ END
 sudo systemctl enable --now errorengine
 ```
 
-`sudo systemctl restart errorengine` restarts it, as after a change in `.env`; `systemctl status errorengine` says how it is.
+After a change in `.env`, run `sudo systemctl restart errorengine`. To see how the service is, run `systemctl status errorengine`.
 
-On a server without a screen, open it from your computer through SSH: `ssh -L 5000:127.0.0.1:5000 name-of-the-server`, then http://127.0.0.1:5000 in your browser.
+If the server has no screen, reach it through SSH from your computer: run `ssh -L 5000:127.0.0.1:5000 name-of-the-server`, then open http://127.0.0.1:5000 in your browser.
 
 ## Docker
 
@@ -105,9 +107,9 @@ docker compose run --rm errorengine --set-password
 docker compose up -d
 ```
 
-The third line builds the image, which takes a few minutes, and asks you to choose the password of the user `admin`. Then open http://127.0.0.1:5000 and sign in. ErrorEngine starts again with Docker.
+The third command builds the image, which takes a few minutes, and asks you to choose the password of the user `admin`. Then open http://127.0.0.1:5000 and sign in. From now on ErrorEngine starts together with Docker.
 
-Your settings go in a file that you create beside `compose.yaml`, `compose.override.yaml`: the time zone, then any other of [Configuration](configuration.md#settings). In a value, write `$` twice.
+Your settings go in a file that you create next to `compose.yaml`, called `compose.override.yaml`. Start with your time zone, because the dates and the schedules are in UTC until you set it. You can add any other of the [settings](configuration.md#settings). If a value contains `$`, write it twice.
 
 ```yaml
 services:
@@ -117,15 +119,36 @@ services:
       MAIL_SERVER: smtp.example.com
 ```
 
-`docker compose up -d` applies a change, `docker compose logs -f` follows the log, `docker compose stop` stops ErrorEngine. What it keeps is in the volume `data`: the database, its backups, the log, and `.env` with the password and the key of the first start.
+`docker compose up -d` applies the changes, `docker compose logs -f` follows the log and `docker compose stop` stops ErrorEngine. The volume `data` keeps the database, its backups, the log, and `.env` with the password and the key.
+
+### A database on the same computer
+
+Inside a container, `localhost` is the container itself. In the connection, write `host.docker.internal` as the host: it is the computer that runs Docker.
+
+On Linux, PostgreSQL and MySQL usually listen only on `127.0.0.1`, where a container cannot reach them. The simplest way is to install ErrorEngine [without Docker](#linux). To keep Docker, change the settings of the database:
+
+1. Write `listen_addresses = '*'` in the settings of PostgreSQL, or `bind-address = *` in those of MySQL. Do not write the address of Docker instead: it may not exist yet when the computer starts, and MySQL would not start.
+2. Let the networks of Docker sign in. PostgreSQL needs a line for `172.16.0.0/12` in `pg_hba.conf`, and MySQL a user such as `'reader'@'172.%'`.
+3. Keep the other computers out: in the firewall, open the port of the database only to `172.16.0.0/12`.
+
+To read a SQLite file, add its folder to `compose.override.yaml`:
+
+```yaml
+services:
+  errorengine:
+    volumes:
+      - /srv/orders:/orders
+```
+
+The path to write in the connection is then `/orders/orders.db`. The container runs as the user 1000, which must be able to read the file.
 
 ## From other computers
 
-Only the computer it runs on reaches ErrorEngine, unless you say otherwise. In what follows the settings go in `.env`, or in `compose.override.yaml` with Docker; restart ErrorEngine after.
+By default only the computer that runs ErrorEngine can open it. The settings below go in `.env`, or in `compose.override.yaml` with Docker. Restart ErrorEngine after a change.
 
 ### With HTTPS
 
-The way to prefer: a reverse proxy on the same computer answers the browsers with HTTPS, and passes the requests on to ErrorEngine. The simplest one is [Caddy](https://caddyserver.com/docs/install), which also gets and renews the certificate. In its `Caddyfile`, with the name you want to open:
+This is the recommended way. A reverse proxy on the same computer receives the browsers over HTTPS, and passes the requests to ErrorEngine. The simplest is [Caddy](https://caddyserver.com/docs/install), which also gets and renews the certificate. Write in its `Caddyfile`, with the name your users will open:
 
 ```
 errors.example.com {
@@ -133,20 +156,20 @@ errors.example.com {
 }
 ```
 
-A name that only your network knows cannot have a public certificate: add the line `tls internal`, and Caddy signs one itself, which the browsers accept once its root certificate is installed on them; or `tls certificate.pem key.pem`, with one of your company.
+A name that exists only on your network cannot have a public certificate. In this case add `tls certificate.pem key.pem` inside the braces, with a certificate of your company. You can also add `tls internal`: Caddy signs the certificate itself, and the browsers accept it once you install its root certificate on them.
 
-In the settings of ErrorEngine:
+Then tell ErrorEngine:
 
 ```
 ERRORENGINE_HTTPS=true
 ERRORENGINE_TRUSTED_PROXY=127.0.0.1
 ```
 
-With Docker `ERRORENGINE_TRUSTED_PROXY` is `"*"`: the proxy arrives from an address of Docker, and only this computer reaches the port.
+With `ERRORENGINE_HTTPS=true` users can sign in only from an `https://` address, or from the computer of ErrorEngine. `ERRORENGINE_TRUSTED_PROXY` is the address of the proxy, the only one that can say who the users are. With Docker write `"*"` instead: the proxy arrives from an address of Docker, and nothing else reaches the port.
 
-Then sign in: in the log, `Login: admin from …` must show the address of your computer, not the one of the proxy.
+To check, sign in from another computer. The log must show `Login: admin from …` with the address of that computer, not of the proxy.
 
-**nginx** needs three headers, that Caddy sends by itself:
+**nginx** needs three headers, which Caddy sends by itself:
 
 ```nginx
 server {
@@ -164,27 +187,29 @@ server {
 }
 ```
 
-**IIS** and any other proxy work too, if they send the same three.
+**IIS** and any other proxy work too, if they send the same three headers.
 
-- With the proxy on another computer, set also `ERRORENGINE_HOST=0.0.0.0`, put the address of the proxy in `ERRORENGINE_TRUSTED_PROXY`, and let only the proxy through the firewall.
-- To have the browsers use HTTPS only (HSTS), the proxy adds the header: with nginx `add_header Strict-Transport-Security "max-age=31536000" always;`. It covers the name on every port: add it only if nothing else on that name is opened with `http://`, or the browsers refuse it until `max-age` runs out. To go back, the proxy sends `max-age=0` for a while.
-- ErrorEngine sends its own Content-Security-Policy, and its pages load only its files: a proxy that adds scripts or styles to the pages, or a stricter policy, breaks them.
+- If the proxy is on another computer, also set `ERRORENGINE_HOST=0.0.0.0`, write the address of the proxy in `ERRORENGINE_TRUSTED_PROXY`, and let only the proxy through the firewall.
+- To make the browsers always use HTTPS (HSTS), add the header in the proxy. With nginx it is `add_header Strict-Transport-Security "max-age=31536000" always;`. It applies to every port of that name for a year, so use it only if nothing else on the name needs `http://`.
+- The pages load only the files of ErrorEngine. A proxy that adds scripts, styles or a stricter Content-Security-Policy breaks them.
 
 ### Without HTTPS
 
-Only in a network you trust: the password and the session cross it in clear, and the log says so at every start.
+Do this only on a network you trust. The password travels in clear, and the log says so at every start.
 
 ```
 ERRORENGINE_HOST=0.0.0.0
 ```
 
-Then let the port through the firewall and open `http://name-of-the-computer:5000` from the others. On Windows, in PowerShell as administrator:
+Open the port in the firewall, then open `http://name-of-the-computer:5000` from the other computers. On Windows, in PowerShell as administrator:
 
 ```powershell
 New-NetFirewallRule -DisplayName ErrorEngine -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow
 ```
 
-On Ubuntu `sudo ufw allow 5000/tcp`, on Red Hat `sudo firewall-cmd --permanent --add-port=5000/tcp` and `sudo firewall-cmd --reload`. With Docker, in the place of `ERRORENGINE_HOST`:
+On Ubuntu run `sudo ufw allow 5000/tcp`. On Red Hat run `sudo firewall-cmd --permanent --add-port=5000/tcp` and `sudo firewall-cmd --reload`.
+
+With Docker, publish the port instead of setting `ERRORENGINE_HOST`:
 
 ```yaml
 services:
@@ -195,7 +220,7 @@ services:
 
 ## Updating
 
-First read the entries of the [CHANGELOG](../CHANGELOG.md) after your version: *Check before upgrading* says what to do before. The steps are the same everywhere: stop ErrorEngine, replace its files, make a backup, which also installs what the new version needs, start it again.
+First read the entries of the [CHANGELOG](../CHANGELOG.md) that are newer than your version. Those with *Check before upgrading* say what to prepare. The update always has the same steps: stop ErrorEngine, replace its files, make a backup, which also installs what the new version needs, and start it again.
 
 **Windows**, in PowerShell as administrator:
 
@@ -210,7 +235,7 @@ Copy-Item $env:TEMP\ErrorEngine-main\* . -Recurse -Force
 Start-ScheduledTask -TaskName ErrorEngine
 ```
 
-If you start ErrorEngine by hand, close its window in place of the first line, and double-click `start.bat` in place of the last one. If you got it with git, `git pull` does the four lines from `$zip` on.
+If you start ErrorEngine by hand, close its window instead of running the first line, and double-click `start.bat` instead of running the last one. If you got it with git, `git pull` replaces the four lines that start from `$zip`.
 
 **Linux**:
 
@@ -229,9 +254,15 @@ git pull
 docker compose up -d
 ```
 
-`.env`, the database, `lib/jt400.jar`, the email templates you added, `requirements-override.txt` and `compose.override.yaml` stay as they are.
+An update does not touch `.env`, the database, `lib/jt400.jar`, your email templates, `requirements-override.txt` and `compose.override.yaml`.
 
-The first start of the new version brings the database up to date, and the log names each change (`Database updated: …`). If one fails, the database stays as it was, ErrorEngine does not start and the log says which. To go back to the version you had, restore the backup first and then put its files back: that version does not know what the new one changed.
+The new version updates the database at its first start, and the log names each change (`Database updated: …`). If a change fails, the database stays as it was and ErrorEngine does not start.
+
+To go back to your old version, restore the backup first and then put the old files back. The old version cannot read a database that the new one has changed.
+
+### From a version before 2.6.1
+
+If ErrorEngine stops and says that the database is of an older version, replace its files with those of [2.6.1](https://github.com/mpescimoro/ErrorEngine/archive/ef69ba3071044763977ed09e70d0613c0446c499.zip), start it once, and stop it. Then update as above.
 
 ## Backup and restore
 
@@ -241,20 +272,15 @@ The first start of the new version brings the database up to date, and the log n
 | **Linux** | `bash start.sh --backup` | `bash start.sh --restore FILE` |
 | **Docker** | `docker compose exec errorengine python serve.py --backup` | `docker compose run --rm errorengine --restore FILE` |
 
-The backup copies the database while ErrorEngine runs, checks the copy and puts it in `instance/backups`, with the date in its name. `--backup FOLDER` puts it there instead; `--backup FILE`, with a name that ends in `.db`, replaces that file each time, which is right where another program already keeps the history of the folder. Where ErrorEngine is a service of Linux, the commands run with its account: `sudo -H -u errorengine bash /opt/errorengine/start.sh --backup`.
+If ErrorEngine is a service of Linux, run the commands with its account: `sudo -H -u errorengine bash /opt/errorengine/start.sh --backup`.
 
-**Keep `.env` too, in another place**, readable only by who manages ErrorEngine: the passwords in the backup are encrypted, and its `ERRORENGINE_ENCRYPTION_KEY` is what reads them. With Docker, both come out of the volume with:
+The backup copies the database while ErrorEngine runs, checks the copy, and puts it in `instance/backups` with the date in its name. You can also give it a place: `--backup FOLDER` uses another folder, and `--backup FILE`, with a name that ends in `.db`, replaces the same file every time.
 
-```bash
-docker compose cp errorengine:/data/instance/backups ~/errorengine-backups
-docker compose cp errorengine:/data/.env ~/errorengine-settings.env
-```
+**Keep a copy of `.env` too, in another place.** The passwords in the backup are encrypted, and only the key in `.env` can read them. The rest of the backup is in clear, so protect it like the databases you read.
 
-The restore checks the file, puts it in place of the database and keeps the database of before among the backups. With Docker FILE is inside the container, as `/data/instance/backups/errorengine-2026-12-28-023000.db`.
+The restore checks the file, puts it in place of the database, and keeps the replaced database among the backups.
 
 ### Every night
-
-The copies do not delete each other: remove the old ones now and then, or give a file name.
 
 On Windows, in PowerShell as administrator:
 
@@ -263,7 +289,7 @@ $run = New-ScheduledTaskAction -Execute C:\ErrorEngine\venv\Scripts\python.exe -
 Register-ScheduledTask -TaskName 'ErrorEngine backup' -Action $run -Trigger (New-ScheduledTaskTrigger -Daily -At 02:30) -User SYSTEM
 ```
 
-`D:\Backup` is a folder of the computer itself: SYSTEM does not see the network drives of the users.
+`D:\Backup` must be a folder of the computer, because SYSTEM does not see the network drives of the users.
 
 On Linux:
 
@@ -271,13 +297,36 @@ On Linux:
 echo '30 2 * * * errorengine /opt/errorengine/venv/bin/python /opt/errorengine/serve.py --backup' | sudo tee /etc/cron.d/errorengine
 ```
 
-With Docker the command for cron is `docker compose -f /path/of/ErrorEngine/compose.yaml exec -T errorengine python serve.py --backup`.
+With Docker, the command for cron is `docker compose -f /path/of/ErrorEngine/compose.yaml exec -T errorengine python serve.py --backup`.
+
+Old backups stay until you delete them. This line, added to the same file of cron, deletes those older than 30 days:
+
+```bash
+echo '0 3 * * * errorengine find /opt/errorengine/instance/backups -name "*.db" -mtime +30 -delete' | sudo tee -a /etc/cron.d/errorengine
+```
+
+On Windows, run this now and then:
+
+```powershell
+Get-ChildItem D:\Backup\*.db | Where-Object LastWriteTime -lt (Get-Date).AddDays(-30) | Remove-Item
+```
+
+### With Docker
+
+The backups and `.env` are in the volume `data`. These commands copy them out of it:
+
+```bash
+docker compose cp errorengine:/data/instance/backups ~/errorengine-backups
+docker compose cp errorengine:/data/.env ~/errorengine-settings.env
+```
+
+For a restore, `FILE` is the path inside the container, such as `/data/instance/backups/errorengine-2026-12-28-023000.db`.
 
 ### On another computer
 
-Install ErrorEngine there without starting it. Copy `.env` into its folder, and `lib/jt400.jar`, your email templates and `requirements-override.txt` if you have them; restore the backup, then start it. It finds everything: the queries, the open errors, the passwords.
+Install ErrorEngine there without starting it. Copy `.env` into its folder, together with `lib/jt400.jar`, your email templates and `requirements-override.txt` if you have them. Restore the backup, then start ErrorEngine. The queries, the open errors and the passwords are all there.
 
-With Docker, from the new folder of ErrorEngine, with the two files taken out of the old volume as above:
+With Docker, take the two files out of the old volume as above, then run these commands in the new folder of ErrorEngine:
 
 ```bash
 docker compose create

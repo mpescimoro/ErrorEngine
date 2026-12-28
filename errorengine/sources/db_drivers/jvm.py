@@ -122,7 +122,7 @@ def needs() -> list:
     if _started:
         return []
     if _failure:
-        return ['a restart, as Java did not start']
+        return ['a restart, because Java did not start']
     missing = []
     try:
         find_java()

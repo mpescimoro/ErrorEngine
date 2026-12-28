@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}{{ error.name }} - ErrorEngine{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="empty-state">
+        <div class="empty-state-icon">
+            <i class="bi bi-question-circle"></i>
+        </div>
+        <h1 class="empty-state-title">{{ error.name }}</h1>
+        <p class="empty-state-description">
+            {% if error.code == 404 %}
+            This page does not exist. If it was the page of a query, a connection or a channel, it may have been deleted.
+            {% else %}
+            {{ error.description }}
+            {% endif %}
+        </p>
+        <a href="{{ url_for('main.dashboard') }}" class="btn btn-primary">
+            <i class="bi bi-speedometer2"></i>
+            Dashboard
+        </a>
+    </div>
+</div>
+{% endblock %}

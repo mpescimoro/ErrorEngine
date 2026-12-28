@@ -1,19 +1,20 @@
 {# What the lists of errors show of each #}
 
-{# Its first fields, and a button that opens them all #}
+{# Its first fields, and a button that opens them all: also when a long value is cut #}
 {% macro error_fields(error, shown=3) %}
 {% set fields = error.get_error_data().items()|list %}
+{% set more, long = fields|length - shown, fields[:shown]|map('join')|map('length')|select('gt', 45)|list %}
 {% for name, value in fields[:shown] %}
 <div class="truncate" title="{{ name }}: {{ value }}">
     <span class="text-muted">{{ name }}:</span>
     <strong>{{ value }}</strong>
 </div>
 {% endfor %}
-{% if fields|length > shown %}
+{% if more > 0 or long %}
 <button type="button" class="expandable-trigger" data-action="error-expand" data-error-id="{{ error.id }}"
         aria-expanded="false" aria-controls="error-details-{{ error.id }}">
     <i class="bi bi-chevron-down"></i>
-    +{{ counted(fields|length - shown, 'more field') }}
+    {{ '+' ~ counted(more, 'more field') if more > 0 else 'Whole text' }}
 </button>
 <div id="error-details-{{ error.id }}" class="expandable-content">
     {% for name, value in fields %}

@@ -20,7 +20,7 @@
 {% if channels %}
 <div class="card">
     <div class="table-container">
-        <table class="table">
+        <table class="table table-cards">
             <thead>
                 <tr>
                     <th>Name</th>
@@ -29,7 +29,7 @@
                     <th>Sent</th>
                     <th>Last sent</th>
                     <th>Queries</th>
-                    <th class="text-right">Actions</th>
+                    <th class="col-actions text-right">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -41,10 +41,10 @@
                         <br><small class="text-danger" title="{{ channel.last_error }}">{{ channel.last_error[:50] }}{{ '...' if channel.last_error|length > 50 }}</small>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Type">
                         {{ channel_badge(channel.channel_type) }}
                     </td>
-                    <td>
+                    <td data-label="Status">
                         {% if channel.is_active %}
                         <span class="status-indicator status-active">
                             <span class="status-dot"></span>
@@ -57,10 +57,10 @@
                         </span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Sent">
                         <span class="badge badge-secondary">{{ channel.total_sent }}</span>
                     </td>
-                    <td>
+                    <td data-label="Last sent">
                         {% if channel.last_sent_at %}
                         <span title="{{ channel.last_sent_at|localtime('%d/%m/%Y %H:%M:%S') }}">
                             {{ channel.last_sent_at|localtime('%d/%m/%y %H:%M') }}
@@ -69,14 +69,14 @@
                         <span class="text-muted">Never</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-label="Queries">
                         {% if channel.queries|length > 0 %}
                         <span class="badge badge-secondary">{{ channel.queries|length }}</span>
                         {% else %}
                         <span class="text-muted">0</span>
                         {% endif %}
                     </td>
-                    <td class="text-right">
+                    <td class="col-actions text-right">
                         <div class="actions justify-end">
                             <button type="button"
                                     class="btn btn-ghost btn-sm btn-icon"
