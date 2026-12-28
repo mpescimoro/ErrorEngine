@@ -445,11 +445,15 @@ class TestEmptyValues:
 
 # --- Settings ---
 
-def test_settings_show_version_and_internal_database(app, client):
+def test_settings_show_version_and_internal_database(app, client, monkeypatch):
     html = client.get('/settings').get_data(as_text=True)
     assert f'v{__version__}' in html
     assert re.search(r'Internal database</td>\s*<td>\s*SQLite', html)
     assert 'Every day at 03:00 (server time)' in html   # the clock of the server, not TIMEZONE
+    # Optional: only when it is set
+    assert 'Links in the notifications' not in html
+    monkeypatch.setitem(app.config, 'URL', 'https://errors.example.com')
+    assert 'https://errors.example.com' in client.get('/settings').get_data(as_text=True)
 
 
 def test_the_pages_say_what_a_driver_needs(app, client, monkeypatch):

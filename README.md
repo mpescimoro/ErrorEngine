@@ -30,8 +30,6 @@ You write a query that returns the problems. ErrorEngine runs it on a schedule a
 
 ErrorEngine fits when your problems are already rows in a database or in an API, such as blocked orders, failed jobs or messages that nobody processed. Somebody has to be able to write a `SELECT`. In return, every row becomes a problem with its own story: notified once, assigned, and closed when it goes away.
 
-It is not the right tool if you need several users, on-call shifts or two servers in parallel. To watch servers and metrics, such as CPU or response times, tools like Zabbix, Grafana and Prometheus do it better.
-
 ---
 
 ## How it works
@@ -72,7 +70,7 @@ docker compose up -d
 
 The first time, ErrorEngine installs what it needs, which takes a few minutes, and asks you to choose the password of the user `admin`. Then open **http://127.0.0.1:5000** and create [your first monitor](docs/getting-started.md).
 
-Three things to do soon:
+Recommended next steps:
 
 - Save a copy of `ERRORENGINE_ENCRYPTION_KEY`, which is in `.env`, in a password manager. Without it, nobody can read [the saved passwords](docs/configuration.md#saved-passwords-and-tokens) any more.
 - To notify by email, write your [SMTP server or Microsoft 365](docs/notifications.md#email) in `.env`. Teams, Slack, Telegram and webhooks are set up in the pages.

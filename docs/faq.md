@@ -118,7 +118,7 @@ The open ones, through the API: `GET /api/errors` returns them in JSON, see [API
 
 ### Can I open it to the Internet?
 
-It is better not to. ErrorEngine has a single user and is made for the internal network. Use a VPN to reach it from outside.
+It is better not to. ErrorEngine is intended for internal network use. Use a VPN to reach it from outside.
 
 ### Are the database passwords encrypted?
 

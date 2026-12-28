@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.11
+
+**Check before upgrading.** Nothing to do. An empty `ERRORENGINE_URL=` in your `.env` can stay.
+
+**Changed**
+- `ERRORENGINE_URL` is optional, so a new installation no longer writes it in `.env`. To have links in the notifications, add it by hand ([Links to ErrorEngine](docs/notifications.md#links-to-errorengine)). **Settings** shows it only when it is set
+- The README and [SECURITY.md](.github/SECURITY.md) no longer rule out more than one user, which is in the [roadmap](docs/ROADMAP.md)
+
 ## 2.6.10
 
 **Check before upgrading.** Nothing to do. If you wrote an email template of your own, the default one now fits a phone and has a link to ErrorEngine: compare the two.

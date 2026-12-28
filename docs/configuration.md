@@ -6,7 +6,7 @@ A setting that is not valid, such as a number out of its range, stops ErrorEngin
 
 ## Settings
 
-Only the first two settings are required, and the first start writes both.
+Only the first two settings are required, and the first start writes both. The others are optional: to use one, add its line to `.env`.
 
 ### Access
 
@@ -21,7 +21,6 @@ Only the first two settings are required, and the first start writes both.
 | `ERRORENGINE_PORT` | `5000` | Port the server listens on |
 | `ERRORENGINE_HTTPS` | `false` | `true` when users open ErrorEngine with `https://`, see [With HTTPS](installation.md#with-https) |
 | `ERRORENGINE_TRUSTED_PROXY` | — | Address of the reverse proxy, see [With HTTPS](installation.md#with-https) |
-| `ERRORENGINE_URL` | — | Address of the pages, such as `https://errors.example.com`. The notifications [link to it](notifications.md#links-to-errorengine) |
 | `ERRORENGINE_THREADS` | `4` | Requests handled at the same time. Raise it if the pages wait while somebody tests slow queries |
 
 ### Time and data
@@ -74,6 +73,7 @@ A check that goes past one of these limits fails, and the run log says which one
 | `NOTIFY_ATTEMPTS` | `5` | Attempts for an address or a channel that [refuses a notification](notifications.md#when-a-notification-cannot-be-delivered) |
 | `MONITOR_FAILURE_THRESHOLD` | `3` | Failed checks in a row before [the alert](notifications.md#alerts-about-errorengine-itself) that a query cannot read its source. `0` means no alert |
 | `ERRORENGINE_ADMIN_EMAILS` | — | Addresses that get the alerts about ErrorEngine itself, separated by commas |
+| `ERRORENGINE_URL` | — | Address where users open ErrorEngine, for the [links in the notifications](notifications.md#links-to-errorengine) |
 
 ## Sign-in
 

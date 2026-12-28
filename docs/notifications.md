@@ -105,7 +105,13 @@ Values have the same form from every database. Numbers are JSON numbers, or text
 
 ## Links to ErrorEngine
 
-Set `ERRORENGINE_URL` to the address where users open ErrorEngine, such as `https://errors.example.com` or `http://server:5000`. Notifications then link to the active errors of the query, and alerts to the page of the query. Whoever follows the link has to sign in.
+A notification can link to the active errors of its query, and an alert to the page of the query. To have the links, add to `.env` the address where users open ErrorEngine:
+
+```
+ERRORENGINE_URL=https://errors.example.com
+```
+
+Whoever follows a link has to sign in.
 
 ## When a notification cannot be delivered
 

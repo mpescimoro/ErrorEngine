@@ -14,7 +14,7 @@ Only the latest version gets security fixes. See [Updating](../docs/installation
 
 ## What is expected
 
-ErrorEngine is made for the internal network, and its single user can do everything. These are choices, not vulnerabilities:
+ErrorEngine is intended for internal network use, and its single user can (as of today) do everything. This is known and expected:
 
 - Whoever signs in can run any query that the database user allows, and can make ErrorEngine call addresses of the internal network.
 - The check that refuses the statements that change data stops mistakes. [Its limits](../docs/configuration.md#statements-that-change-data) are in the guide, and a way past it that is not listed there is worth a report.

@@ -210,10 +210,12 @@
                                 {% endif %}
                             </td>
                         </tr>
+                        {% if config.URL %}
                         <tr>
                             <td class="text-muted">Links in the notifications</td>
-                            <td class="wrap-any">{{ config.URL or 'None: ERRORENGINE_URL is not set' }}</td>
+                            <td class="wrap-any">{{ config.URL }}</td>
                         </tr>
+                        {% endif %}
                         <tr>
                             <td class="text-muted">Timezone</td>
                             <td>{{ time_zone }}</td>
