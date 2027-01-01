@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_driver.html" import driver_needs %}
+{% from "_parts.html" import guide_link %}
 
 {% block title %}Settings - ErrorEngine{% endblock %}
 
@@ -68,17 +69,17 @@
                         <tr>
                             <td class="text-muted">Server</td>
                             <td>
-                                <span class="font-mono text-sm break-all">{{ email_status.server }}</span>
+                                <span class="font-mono text-sm wrap-any">{{ email_status.server }}</span>
                                 <span class="text-muted">· {{ email_status.security }}</span>
                             </td>
                         </tr>
                         <tr>
                             <td class="text-muted">Sign-in</td>
-                            <td class="break-all">{{ email_status.login }}</td>
+                            <td class="wrap-any">{{ email_status.login }}</td>
                         </tr>
                         <tr>
                             <td class="text-muted">From</td>
-                            <td class="break-all">
+                            <td class="wrap-any">
                                 {% if email_status.sender %}{{ email_status.sender }}
                                 {% else %}<span class="badge badge-danger">Missing: set MAIL_DEFAULT_SENDER</span>{% endif %}
                             </td>
@@ -133,7 +134,7 @@
                 </div>
             </div>
 
-            <!-- Drivers of this computer: the ready ones, and what the others need -->
+            <!-- The drivers: those ready on this computer, and what the others need -->
             <div class="mt-md pt-md border-top" id="drivers">
                 <div class="text-muted mb-sm">Drivers</div>
                 <div class="flex flex-wrap gap-xs">
@@ -204,10 +205,8 @@
                         <tr>
                             <td class="text-muted">Internal database</td>
                             <td>
-                                {{ database.engine }}
-                                {% if database.location %}
-                                <div class="text-muted font-mono text-xs break-all">{{ database.location }}</div>
-                                {% endif %}
+                                SQLite
+                                <div class="text-muted font-mono text-xs wrap-any">{{ database_file }}</div>
                             </td>
                         </tr>
                         {% if config.URL %}
@@ -217,7 +216,7 @@
                         </tr>
                         {% endif %}
                         <tr>
-                            <td class="text-muted">Timezone</td>
+                            <td class="text-muted">Time zone</td>
                             <td>{{ time_zone }}</td>
                         </tr>
                     </tbody>
@@ -241,14 +240,14 @@
             </div>
 
             <!-- Server log file: rotated by serve.py, the cleanup does not touch it -->
-            <div class="mb-lg pt-md border-top" id="serverLog">
+            <div class="mb-lg pt-md border-top">
                 <div class="text-muted mb-xs">Server log</div>
                 {% if server_log %}
                 <div class="stat-value text-2xl">{{ server_log.size }}</div>
                 <div class="text-muted text-xs">
                     {{ counted(server_log.files, 'file') }} · {{ server_log.rotation }}
                 </div>
-                <div class="text-muted font-mono text-xs break-all">{{ server_log.path }}</div>
+                <div class="text-muted font-mono text-xs wrap-any">{{ server_log.path }}</div>
                 {% else %}
                 <div class="text-muted text-sm">
                     Console only: the log file is written when ErrorEngine runs with serve.py (start.bat, start.sh)
@@ -266,18 +265,18 @@
     </div>
 </div>
 
-<!-- API Documentation -->
+<!-- API -->
 <div class="card mt-lg">
     <div class="card-header">
         <i class="bi bi-code-slash"></i>
-        API Endpoints
+        API
     </div>
     <div class="card-body">
         <p class="text-muted mb-lg">
-            REST endpoints for integrating external systems.
+            For scripts and other systems. These are some of its endpoints: {{ guide_link('api-reference.md', 'the API reference') }} has them all.
         </p>
 
-        <div class="table-container" tabindex="0" role="region" aria-label="Addresses of the API">
+        <div class="table-container" tabindex="0" role="region" aria-label="Endpoints of the API">
             <table class="table">
                 <thead>
                     <tr>
@@ -287,61 +286,24 @@
                     </tr>
                 </thead>
                 <tbody>
+                    {% for method, endpoint, what in [
+                        ('GET', '/api/health', 'Health check'),
+                        ('GET', '/api/queries', 'List queries'),
+                        ('POST', '/api/queries/{id}/run', 'Run a query'),
+                        ('GET', '/api/queries/{id}/status', 'Query status'),
+                        ('GET', '/api/errors', 'List active errors'),
+                        ('POST', '/api/errors/{id}/resolve', 'Resolve an error manually'),
+                        ('GET', '/api/stats/overview?days=7', 'General statistics'),
+                        ('GET', '/api/stats/timeline?days=14', 'Errors per day'),
+                        ('GET', '/api/scheduler/next', 'Next scheduled check'),
+                        ('GET', '/api/connections', 'List DB connections'),
+                        ('GET', '/api/channels', 'List notification channels')] %}
                     <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/health</code></td>
-                        <td>Health check</td>
+                        <td><span class="badge badge-{{ 'success' if method == 'GET' else 'info' }}">{{ method }}</span></td>
+                        <td><code>{{ endpoint }}</code></td>
+                        <td>{{ what }}</td>
                     </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/queries</code></td>
-                        <td>List queries</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-info">POST</span></td>
-                        <td><code>/api/queries/{id}/run</code></td>
-                        <td>Run a query</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/queries/{id}/status</code></td>
-                        <td>Query status</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/errors</code></td>
-                        <td>List active errors</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-info">POST</span></td>
-                        <td><code>/api/errors/{id}/resolve</code></td>
-                        <td>Resolve an error manually</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/stats/overview</code></td>
-                        <td>General statistics (param: <code>days</code>)</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/stats/timeline</code></td>
-                        <td>Errors per day (param: <code>days</code>)</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/scheduler/next</code></td>
-                        <td>Next scheduled check</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/connections</code></td>
-                        <td>List DB connections</td>
-                    </tr>
-                    <tr>
-                        <td><span class="badge badge-success">GET</span></td>
-                        <td><code>/api/channels</code></td>
-                        <td>List notification channels</td>
-                    </tr>
+                    {% endfor %}
                 </tbody>
             </table>
         </div>

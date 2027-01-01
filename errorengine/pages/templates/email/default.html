@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    {# On a phone each error is the list of its fields: the names beside the values are for there only #}
+    {# On a phone each error is a list of its fields: the names next to the values are only for that #}
     <style>
         @media (max-width: 600px) {
             .page { padding: 0 !important; }
@@ -105,9 +105,9 @@
             {% if errors_not_listed %}
             <div style="margin-top:12px; font-size:13px; color:#666;">
                 {% if attachment %}
-                + {{ errors_not_listed }} more not listed here: all {{ error_count }} are in the attached file {{ attachment }}, and on the dashboard.
+                + {{ errors_not_listed }} more not listed here: all {{ error_count }} are in the attached file {{ attachment }}, and in the pages of ErrorEngine.
                 {% else %}
-                + {{ errors_not_listed }} more not listed here, too many for an attachment: the dashboard shows them all.
+                + {{ errors_not_listed }} more not listed here, too many for an attachment: the pages of ErrorEngine show them all.
                 {% endif %}
             </div>
             {% endif %}

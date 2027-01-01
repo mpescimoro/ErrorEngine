@@ -17,7 +17,7 @@ SQLAlchemy==2.0.55
 # Encryption of the passwords saved in the database (ERRORENGINE_ENCRYPTION_KEY)
 cryptography==50.0.2
 
-# HTTP/API
+# HTTP sources, channels and Microsoft 365
 requests==2.34.2
 urllib3==2.8.0
 
@@ -25,7 +25,7 @@ urllib3==2.8.0
 # scheduler. Not gunicorn: each of its workers would start its own scheduler.
 waitress==3.0.2
 
-# Utilities
+# The settings in .env, and the time zone of the computer
 python-dotenv==1.2.4
 tzlocal==5.4.5
 

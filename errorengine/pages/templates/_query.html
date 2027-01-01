@@ -1,4 +1,5 @@
-{# What the lists and the page of a query show of it #}
+{# What the lists, and its own page, show of a query #}
+{% from "_parts.html" import status %}
 
 {# Where its rows come from #}
 {% macro query_source(query) %}
@@ -15,11 +16,7 @@
 
 {# Whether it runs, in a list #}
 {% macro query_status(query) %}
-{% set state, label, why = query_state(query) %}
-<span class="status-indicator status-{{ state }}"{% if why %} title="{{ why }}"{% endif %}>
-    <span class="status-dot"></span>
-    {{ label }}
-</span>
+{{ status(*query_state(query)) }}
 {% endmacro %}
 
 {# The same as a badge, on its page #}

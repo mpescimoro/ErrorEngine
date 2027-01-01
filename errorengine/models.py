@@ -1,14 +1,12 @@
 """
-Models of the internal database (SQLite by default).
+The records of the internal database: queries, connections, channels, routing rules, errors and logs.
 """
-import difflib
 import hashlib
 import json
 import logging
 from datetime import datetime, time, timedelta
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import false, inspect, text
 
 from errorengine.encryption import encrypt, decrypt, encrypt_fields, decrypt_fields, unreadable, UnreadableSecret
 from errorengine.notifications.channels import CLEAR_SETTINGS
@@ -20,26 +18,23 @@ logger = logging.getLogger(__name__)
 
 db = SQLAlchemy()
 
-# A time saved further ahead than this comes from a clock that was ahead, and has been put right since
+# A saved time further ahead than this comes from a clock that was wrong, and has been corrected since
 CLOCK_SLACK = timedelta(minutes=5)
-# The longest wait before a retry, of a source as of a notification (monitor_service.py)
+# The longest wait before trying again, for a source and for a notification (monitor_service.py)
 LONGEST_WAIT = timedelta(minutes=60)
 
 # The subject of the notification emails, unless the query has its own
 DEFAULT_SUBJECT = '[ErrorEngine] New errors: {query_name}'
 
-# The settings the forms show, saved in clear: every other text of the settings is encrypted (encryption.py),
-# so that a field nobody listed is not left in clear. Those of an HTTP source:
+# The settings that the forms show, saved as they are. Every other text of the settings is encrypted (encryption.py), so
+# a field that nobody listed is encrypted too. Those of an HTTP source:
 SOURCE_CLEAR = ('url', 'method', 'auth_type', 'auth_username', 'api_key_name', 'api_key_in', 'response_path')
-# Those of a channel, as its type declares them
+# Those of a channel, as its type declares them:
 CHANNEL_CLEAR = CLEAR_SETTINGS
 
 
 class MonitoredQuery(db.Model):
-    """
-    Definition of the queries to monitor.
-    Supports multiple sources and conditional routing.
-    """
+    """A query to monitor: its source, its schedule, who gets its errors, and how its last checks went."""
     __tablename__ = 'monitored_queries'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -59,8 +54,8 @@ class MonitoredQuery(db.Model):
 
     # Fields that uniquely identify an error (comma-separated)
     key_fields = db.Column(db.String(500), nullable=False)
-    # Checks in a row without an error before it is resolved: more than 1 for data that comes and goes
-    # (0, as an upgraded database gets it, is the same as 1)
+    # Checks in a row without an error before it is resolved: more than 1 for data that comes and goes (0, which an
+    # upgraded database gets, counts as 1)
     resolve_after_checks = db.Column(db.Integer, default=1)
 
     # === EMAIL ===
@@ -87,16 +82,13 @@ class MonitoredQuery(db.Model):
     routing_enabled = db.Column(db.Boolean, default=False)
     routing_default_recipients = db.Column(db.Text)  # Fallback when no rule matches
     routing_default_channel_ids = db.Column(db.Text, default='')  # and its channels of the query, by id
+    # per_recipient, one email to each with all of their errors, or per_error, one email for each error
     routing_aggregation = db.Column(db.String(20), default='per_recipient')
-    # 'per_recipient' = one email per recipient with all of their errors
-    # 'per_error' = one email per error
+    # When no rule matches: send_default, to the default recipients and channels, or skip, to nobody
     routing_no_match_action = db.Column(db.String(20), default='send_default')
-    # 'send_default' = send to the default recipients and channels
-    # 'skip' = do not send
 
     # === TIMESTAMPS ===
     created_at = db.Column(db.DateTime, default=get_utc_now)
-    updated_at = db.Column(db.DateTime, default=get_utc_now, onupdate=get_utc_now)
     last_check_at = db.Column(db.DateTime)
     locked_at = db.Column(db.DateTime, nullable=True)
     last_error_at = db.Column(db.DateTime)
@@ -111,7 +103,7 @@ class MonitoredQuery(db.Model):
     failing_since = db.Column(db.DateTime)        # first failure of the streak
     failure_alerted_at = db.Column(db.DateTime)   # "query failing" alert sent
     last_failure_message = db.Column(db.Text)
-    # After failed runs, the next one not before this time: the waits grow while the source keeps failing
+    # After failed runs, no run before this time: the waits grow while the source keeps failing
     failure_retry_at = db.Column(db.DateTime)
 
     # === RELATIONSHIPS ===
@@ -144,17 +136,17 @@ class MonitoredQuery(db.Model):
         return comma_list(self.key_fields)
 
     def get_schedule_days_list(self) -> list:
-        """Returns the list of active days (ISO weekday: 1=Mon, 7=Sun)"""
+        """The active days as ISO weekdays (1 = Monday, 7 = Sunday); every day when none is chosen."""
         if not self.schedule_days:
-            return [1, 2, 3, 4, 5, 6, 7]  # Every day if not specified
+            return [1, 2, 3, 4, 5, 6, 7]
         return [int(d) for d in comma_list(self.schedule_days) if d in ('1', '2', '3', '4', '5', '6', '7')]
 
     def stored_source_config(self) -> dict:
-        """The source settings as saved, secrets encrypted: what the form shows, without decrypting them."""
+        """The source settings as saved, with the secrets encrypted: the form shows them without decrypting anything."""
         return json.loads(self.source_config) if self.source_config else {}
 
     def get_source_config(self):
-        """The source settings, secrets in clear."""
+        """The source settings, with the secrets decrypted."""
         try:
             return decrypt_fields(self.stored_source_config(), SOURCE_CLEAR)
         except UnreadableSecret:
@@ -164,32 +156,29 @@ class MonitoredQuery(db.Model):
         return comma_list(self.tags)
 
     def set_source_config(self, config):
-        """Sets the source settings, secrets encrypted (one already encrypted stays as it is)."""
+        """Saves the source settings, with the secrets encrypted (one that is already encrypted stays as it is)."""
         self.source_config = json.dumps(encrypt_fields(config, SOURCE_CLEAR), ensure_ascii=False)
 
     def connection_disabled(self) -> bool:
-        """A database query whose connection is disabled: it does not run until the connection is enabled."""
+        """
+        Whether it reads a database through a connection that is disabled: then it does not run until that is enabled.
+        """
         return (self.source_type != 'http' and self.db_connection is not None
                 and not self.db_connection.is_active)
 
     def is_failing(self) -> bool:
-        """It cannot read its source. Not while its connection is disabled: then it does not run."""
+        """Whether it cannot read its source. Never while its connection is disabled, because then it does not run."""
         return bool(self.is_active and self.consecutive_failures and not self.connection_disabled())
 
-    def is_in_schedule(self, now=None):
-        """Checks whether the query can run right now (local time)."""
-        if now is None:
-            now = get_local_now()
-        return self._window_contains(now)
-
-    def _window_contains(self, moment) -> bool:
+    def is_in_schedule(self, moment=None) -> bool:
         """
-        Whether a local time falls inside the active days and the time window.
+        Whether a local time (now, if not given) is in the active days and in the time window.
 
-        - Times are compared to the minute: the check of 18:00:20 is still the 18:00 slot.
-        - A window that ends before it starts (e.g. 22:00-06:00) crosses midnight; the hours
-          after midnight belong to the day the window opened, so a Friday night ends on Saturday.
+        - Seconds do not count: a check at 18:00:20 is still in a window that ends at 18:00.
+        - A window that ends before it starts (e.g. 22:00-06:00) crosses midnight. The hours after midnight belong to
+          the day when the window opened, so a Friday night ends on Saturday.
         """
+        moment = moment or get_local_now()
         current = moment.time().replace(second=0, microsecond=0)
         start, end = self.schedule_start_time, self.schedule_end_time
         day = moment.date()
@@ -210,43 +199,37 @@ class MonitoredQuery(db.Model):
 
         return window_day.isoweekday() in self.get_schedule_days_list()
 
-    def _in_window(self, moment: time) -> bool:
-        """Whether a time of the day falls inside the time window, the days aside."""
-        start, end = self.schedule_start_time, self.schedule_end_time
-        if start and end and start > end:
-            return moment >= start or moment <= end
-        return (not start or moment >= start) and (not end or moment <= end)
-
     def _before_first_run(self, moment) -> bool:
         """
-        Whether a local time comes before First run at in its day, from the opening of the window (or midnight):
-        nothing runs then, so every day starts there. A First run at outside the window sets only the rhythm, and
-        so does one after midnight in a window past it: 00:00, the default, does not cut 22:00-06:00 at midnight.
+        Whether a local time comes before First run at, counting from the opening of the window (or from midnight).
+        Nothing runs then, so every day starts at First run at. A First run at outside the window sets only the rhythm,
+        and so does one after midnight in a window that crosses it: 00:00, the default, does not cut 22:00-06:00 at
+        midnight.
         """
         first = self.schedule_reference_time or time(0, 0)
-        opening = self.schedule_start_time or time(0, 0)
-        if not self._in_window(first) or first < opening:
+        opening, end = self.schedule_start_time or time(0, 0), self.schedule_end_time
+        if end and opening <= end < first:
             return False
         if not opening <= moment.time().replace(second=0, microsecond=0) < first:
             return False
-        # In real time: the second round of the hour that comes twice is after a First run at in the first one
+        # Compared in UTC: when the clock goes back an hour comes twice, and its second round is after a First run at in
+        # the first
         return local_to_utc(moment) < local_to_utc(datetime.combine(moment.date(), first))
 
     def get_next_scheduled_time(self, now=None):
         """
-        The current slot and the next one, from reference_time + interval, as local times.
+        The current slot and the next one, as local times: one slot at the reference time of each day, and one after
+        every interval. In the two nights of the year when the clock changes:
 
-        - Up to an hour the slots are counted in real time from the reference time of the day: the night the
-          clock goes back keeps the rhythm through the hour that comes twice, instead of stopping for an hour,
-          and the night it goes forward has no slot in the hour that does not exist.
-        - Longer intervals keep the local times of the day (a daily query at 08:00 stays at 08:00): in the hour
-          that comes twice they run the first time round, and a time the clock skips (02:30, when it jumps from
-          02:00 to 03:00) comes an hour later.
-        - The next slot is the first one after now, also when the next day begins before the last slot plus the
-          interval (a day of 23 or 25 hours).
+        - With an interval of up to an hour, the slots follow real time. When the clock goes back they keep their
+          rhythm through the hour that comes twice, and when it goes forward there is none in the hour it skips.
+        - With a longer interval, they follow the clock (a daily query at 08:00 stays at 08:00). In the hour that comes
+          twice they run the first time, and a time that the clock skips, such as 02:30, comes an hour later.
+        - The next slot is always the first one after now: a day of 23 or 25 hours can start before the last slot plus
+          the interval.
 
-        In the hour that comes twice the local times carry fold, Python's mark for the second time round, which
-        local_to_utc reads: compare them in UTC.
+        In the hour that comes twice, the local times carry fold, Python's mark for the second time. local_to_utc reads
+        it, so compare them in UTC.
         """
         if now is None:
             now = get_local_now()
@@ -277,82 +260,67 @@ class MonitoredQuery(db.Model):
         return utc_to_local(current_slot), utc_to_local(next_slot)
 
     def _last_check(self, now_utc):
-        """When it last ran, None if never: a time ahead of now does not count, or no check would come until then."""
+        """When it last ran, None if never. A time in the future does not count, or nothing would run until then."""
         ahead = self.last_check_at is not None and self.last_check_at > now_utc + CLOCK_SLACK
         return None if ahead else self.last_check_at
 
     def _retry_at(self, now_utc):
-        """Until when a source that keeps failing is left alone, None when it is not: no longer than a wait can be."""
+        """
+        Until when a source that keeps failing is left alone; None when it is not failing, or when the time is beyond
+        any possible wait.
+        """
         ahead = self.failure_retry_at is not None and self.failure_retry_at > now_utc + LONGEST_WAIT + CLOCK_SLACK
         return None if ahead else self.failure_retry_at
 
     def get_next_run_time(self, now=None):
-        """Computes when the query will run next (taking the time window into account)."""
+        """When the query will run next, given its days, its time window and its failures."""
         if now is None:
             now = get_local_now()
 
         current_slot, next_slot = self.get_next_scheduled_time(now)
         last_check, retry_at = self._last_check(local_to_utc(now)), self._retry_at(local_to_utc(now))
 
-        # Which slot is the next one to run: compared in UTC, as in the hour that comes twice the local times
-        # do not tell which came first
-        if last_check is not None:
-            if last_check >= local_to_utc(current_slot):
-                target_slot = next_slot
-            else:
-                target_slot = current_slot
-        elif self.should_run_now(now)[0]:
-            # Never run, and within its days and hours: the scheduler runs it at its next round
-            return now
-        else:
-            target_slot = current_slot if local_to_utc(current_slot) >= local_to_utc(now) else next_slot
+        # The next slot, or now when the current one has not run yet: it runs as soon as the days and hours allow it.
+        # Compared in UTC: in the hour that comes twice, local times do not say which came first
+        done = last_check is not None and last_check >= local_to_utc(current_slot)
+        target_slot = next_slot if done else now
 
         # A source that keeps failing is tried again when its wait is over (should_run_now)
         if retry_at is not None and retry_at > local_to_utc(target_slot):
             target_slot = utc_to_local(retry_at)
 
-        # Move forward until the slot falls inside the active days and the time window, from First run at. A
-        # query that can run finds it within 8 days: a week of days off, and the day it starts from
+        # Move forward until the slot is in the active days and in the time window, and not before First run at. A query
+        # that can run finds one within 8 days: a week of days off, and the day it starts from
         searched_from, last = target_slot, target_slot + timedelta(days=8)
         while target_slot <= last:
-            if self._window_contains(target_slot):
+            if self.is_in_schedule(target_slot):
                 if not self._before_first_run(target_slot):
                     return target_slot
                 target_slot = datetime.combine(target_slot.date(), self.schedule_reference_time)
                 continue
-            start = self.schedule_start_time
-            if start and target_slot.time() < start:
-                # The window opens later today (overnight windows too: e.g. at 12:00 for 22:00-06:00)
-                target_slot = datetime.combine(target_slot.date(), start)
-            elif start:
-                target_slot = datetime.combine(target_slot.date() + timedelta(days=1), start)
-            else:
-                target_slot = self._next_day_start(target_slot)
+            # The window opens later today (for example 22:00-06:00, seen at 12:00), or another day
+            opening = self.schedule_start_time or time(0, 0)
+            later_today = target_slot.time() < opening
+            target_slot = datetime.combine(target_slot.date() + timedelta(days=0 if later_today else 1), opening)
         logger.error(f"Query {self.name}: no time to run it in the 8 days after {searched_from:%d/%m/%Y %H:%M}, "
                      "with its days and time window")
         return None
 
-    def _next_day_start(self, dt):
-        """Returns the start of the next day at reference_time."""
-        ref_time = self.schedule_reference_time or time(0, 0)
-        next_day = dt.date() + timedelta(days=1)
-        return datetime.combine(next_day, ref_time)
-
     def should_run_now(self, now=None):
-        """Checks whether the query must run now."""
+        """Whether the query must run now, and why."""
         if now is None:
             now = get_local_now()
 
         if not self.is_in_schedule(now):
             return False, "Outside schedule window"
 
-        # Every day the first run is at First run at: a slot left over from the day before does not run earlier
+        # Every day starts at First run at: a slot left over from the day before does not run earlier
         if self._before_first_run(now):
             first = self.schedule_reference_time or time(0, 0)
             return False, f"Waiting for first run at {first.strftime('%H:%M')}"
 
-        # After failed runs the next one waits (MonitorService._mark_failure): no thread for a failing source
-        # at every round. Compared in UTC, as in the hour that comes twice local times do not tell which came first
+        # After failed runs the next one waits (MonitorService._mark_failure), so that a failing source does not take a
+        # thread at every round. Compared in UTC: in the hour that comes twice, local times do not say which came first
         now_utc = local_to_utc(now)
         retry_at = self._retry_at(now_utc)
         if retry_at is not None and now_utc < retry_at:
@@ -360,7 +328,7 @@ class MonitoredQuery(db.Model):
 
         current_slot, next_slot = self.get_next_scheduled_time(now)
 
-        # Never run yet: run if we are in the current slot
+        # Never run yet: run now
         last_check = self._last_check(now_utc)
         if last_check is None:
             return True, "First run"
@@ -370,9 +338,6 @@ class MonitoredQuery(db.Model):
             return True, "Current slot not run yet"
 
         return False, f"Next run: {next_slot.strftime('%H:%M')}"
-
-    def __repr__(self):
-        return f'<MonitoredQuery {self.name}>'
 
 
 class DatabaseConnection(db.Model):
@@ -386,10 +351,10 @@ class DatabaseConnection(db.Model):
     port = db.Column(db.Integer)
     database = db.Column(db.String(255))  # database name, or service_name for Oracle
     username = db.Column(db.String(100))
-    # Encrypted (the password property): the column keeps its name
+    # Encrypted: read and written through the property password
     _password = db.Column('password', db.Text)
     is_active = db.Column(db.Boolean, default=True)
-    # Statements that change data (INSERT, UPDATE, DELETE, procedures): only where allowed
+    # Whether it can run statements that change data (INSERT, UPDATE, DELETE, procedures)
     allow_writes = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=get_utc_now)
 
@@ -397,7 +362,7 @@ class DatabaseConnection(db.Model):
 
     @property
     def password(self):
-        """The password in clear."""
+        """The password, decrypted."""
         try:
             return decrypt(self._password)
         except UnreadableSecret:
@@ -408,7 +373,9 @@ class DatabaseConnection(db.Model):
         self._password = encrypt(value)
 
     def get_driver(self):
-        """The driver for this DB type, with the configured timeouts and row limit, and whether it may write."""
+        """
+        The driver for this type of database, with the configured timeouts and row limit, and whether it may write.
+        """
         return db_drivers.get_driver(self.db_type, max_rows=db_drivers.row_limit(), writes=bool(self.allow_writes),
                                      **db_drivers.driver_timeouts())
 
@@ -420,19 +387,18 @@ class DatabaseConnection(db.Model):
         return self.get_driver().test_connection(self.host, self.port, self.database, self.username, password)
 
     def write_keyword(self, sql: str):
-        """The word that lets the statement change data, as the database of the connection reads it; None for a read."""
-        return db_drivers.write_keyword(sql, self.db_type)
+        """
+        The word that lets the statement change data, as the database of this connection reads it; None if it only
+        reads.
+        """
+        return db_drivers.ALL_DRIVERS[self.db_type].reading.write_keyword(sql)
 
     def write_refusal(self, sql: str) -> str:
-        """Why this connection does not run the statement, one that can change data; empty when it does."""
+        """Why this connection does not run a statement that can change data; empty when it does."""
         keyword = self.write_keyword(sql)
         if keyword and not self.allow_writes:
-            driver = db_drivers.ALL_DRIVERS.get(self.db_type)
-            meant = difflib.get_close_matches(keyword, driver.reading.reads if driver else (), 1, 0.8)
-            if meant:
-                return f"The query contains {keyword}: did you mean {meant[0]}?"
-            return (f"The query contains {keyword}, which can change data, and the connection {self.name} does not "
-                    "allow it: change the query, or allow statements that change data in the connection")
+            return (f"The query contains {keyword}, and the connection {self.name} only allows queries that read: "
+                    "correct the query, or allow statements that change data in the connection")
         return ''
 
     def execute_query(self, sql: str) -> tuple:
@@ -440,9 +406,6 @@ class DatabaseConnection(db.Model):
         if refusal:
             raise ValueError(refusal)
         return self.get_driver().read(self.host, self.port, self.database, self.username, self.password, sql)
-
-    def __repr__(self):
-        return f'<DatabaseConnection {self.name} ({self.db_type})>'
 
 
 # Association table for query-notification channels (many-to-many)
@@ -453,9 +416,7 @@ query_notification_channels = db.Table('query_notification_channels',
 
 
 class NotificationChannel(db.Model):
-    """
-    A notification channel: its type, one of channels/, and the settings of that type.
-    """
+    """A notification channel: its type, one of channels/, and the settings of that type."""
     __tablename__ = 'notification_channels'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -474,29 +435,23 @@ class NotificationChannel(db.Model):
     last_error = db.Column(db.Text)
 
     def stored_config(self) -> dict:
-        """The settings as saved, secrets encrypted: what the form shows, without decrypting them."""
+        """The settings as saved, with the secrets encrypted: the form shows them without decrypting anything."""
         return json.loads(self.config) if self.config else {}
 
     def get_config(self):
-        """The settings, secrets in clear."""
+        """The settings, with the secrets decrypted."""
         try:
             return decrypt_fields(self.stored_config(), CHANNEL_CLEAR)
         except UnreadableSecret:
             raise unreadable('An address, token or header', f'the channel {self.name}') from None
 
     def set_config(self, config_dict):
-        """Sets the settings, secrets encrypted (one already encrypted stays as it is)."""
+        """Saves the settings, with the secrets encrypted (one that is already encrypted stays as it is)."""
         self.config = json.dumps(encrypt_fields(config_dict, CHANNEL_CLEAR), ensure_ascii=False)
-
-    def __repr__(self):
-        return f'<NotificationChannel {self.name} ({self.channel_type})>'
 
 
 class RoutingRule(db.Model):
-    """
-    Routing rule with multiple conditions on arbitrary fields.
-    Sends errors to different recipients depending on the data.
-    """
+    """A routing rule of a query: the errors that meet its conditions go to its recipients and channels."""
     __tablename__ = 'routing_rules'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -530,15 +485,9 @@ class RoutingRule(db.Model):
     def get_channel_ids(self) -> list:
         return [int(i) for i in comma_list(self.channel_ids) if i.isdigit()]
 
-    def __repr__(self):
-        return f'<RoutingRule {self.id} "{self.name or "unnamed"}">'
-
 
 class RoutingCondition(db.Model):
-    """
-    A single condition of a routing rule.
-    The field is fully dynamic (any column of the query).
-    """
+    """A condition of a routing rule, on any column of the query."""
     __tablename__ = 'routing_conditions'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -551,41 +500,35 @@ class RoutingCondition(db.Model):
     # Case sensitivity for text comparisons
     case_sensitive = db.Column(db.Boolean, default=False)
 
-    def __repr__(self):
-        return f'<RoutingCondition {self.field_name} {self.operator} {self.value}>'
-
 
 class ErrorRecord(db.Model):
-    """
-    Record of the errors detected by the queries.
-    Each error is identified by a unique hash based on the key fields.
-    """
+    """An error that a query found: a row it returned, known by the hash of its key fields."""
     __tablename__ = 'error_records'
 
     id = db.Column(db.Integer, primary_key=True)
     query_id = db.Column(db.Integer, db.ForeignKey('monitored_queries.id'), nullable=False)
 
-    # Unique error hash (computed from the key fields)
-    error_hash = db.Column(db.String(64), nullable=False, index=True)
+    # Its identity (calculate_hash)
+    error_hash = db.Column(db.String(64), nullable=False)
 
     # Error data in JSON format
     error_data = db.Column(db.Text, nullable=False)
 
-    # Initial notification state
+    # Whether the notification has reached someone, and when
     email_sent = db.Column(db.Boolean, default=False)
     email_sent_at = db.Column(db.DateTime)
 
     # Recipients who received the notification by email (JSON list)
     notified_to = db.Column(db.Text)
 
-    # Not yet delivered to every recipient and channel: retried later, only towards those missing
+    # Not yet delivered to every recipient and channel: tried again later, only for those still missing
     notify_pending = db.Column(db.Boolean, default=False)
     notified_channels = db.Column(db.Text)  # ids of the channels reached (JSON list)
     notify_attempts = db.Column(db.Integer, default=0)  # failed attempts
     last_notify_error = db.Column(db.Text)
-    notify_retry_at = db.Column(db.DateTime)  # next attempt not before (waits that grow)
-    # Given up: channels that refused it (4xx) and whatever was still missing after
-    # the last attempt (JSON: {"channels": [ids], "recipients": [addresses]})
+    notify_retry_at = db.Column(db.DateTime)  # no attempt before this time: the waits grow
+    # Given up: the destinations that refused it for good, and those still missing after the last attempt (JSON,
+    # get_undeliverable)
     undeliverable = db.Column(db.Text)
 
     # Reminder
@@ -602,17 +545,15 @@ class ErrorRecord(db.Model):
     # Checks in a row that did not return it, while it waits to be resolved (see resolve_after_checks)
     missing_checks = db.Column(db.Integer, default=0)
 
-    # What the person who handles the errors made of it: 'ignored' (out of the lists and counts, nothing sent) or
-    # 'assigned' (assigned_to is on it); empty, an open error. Both stop the reminders
+    # Set by a person: 'ignored' (out of the lists and counts, and nothing is sent) or 'assigned' (assigned_to is
+    # working on it); empty for an open error. Both stop the reminders
     state = db.Column(db.String(20))
     assigned_to = db.Column(db.String(100))
     state_changed_at = db.Column(db.DateTime)
-    # Held by a pause of the notifications, ending then: it goes out at the end, if still open
+    # Held by a pause of the notifications that ends at this time: it is sent then, if the error is still open
     held_until = db.Column(db.DateTime)
 
-    # Composite index for efficient lookups
     __table_args__ = (
-        db.Index('ix_error_query_hash', 'query_id', 'error_hash'),
         # The active errors of a query, at every check
         db.Index('ix_error_records_query_active', 'query_id', 'resolved_at'),
         # The active errors of every query (scheduler, dashboard) and the resolved ones to delete
@@ -631,82 +572,65 @@ class ErrorRecord(db.Model):
         self.error_data = whole_text(json.dumps(data, default=str, ensure_ascii=False))
 
     def get_notified_to(self) -> list:
-        """Recipients who received the notification by email."""
+        """The recipients who received the notification by email."""
         return json.loads(self.notified_to) if self.notified_to else []
 
-    def add_notified_to(self, recipients, sort_key=None):
-        """Adds recipients (without duplicates) to those who received the notification."""
-        merged = list(dict.fromkeys(self.get_notified_to() + list(recipients)))
-        if sort_key:
-            merged.sort(key=sort_key)
-        self.notified_to = json.dumps(merged)
-
-    def get_notified_channels(self) -> list:
-        """Ids of the notification channels the notification reached."""
-        return json.loads(self.notified_channels) if self.notified_channels else []
-
-    def add_notified_channels(self, channel_ids):
-        """Adds channels (without duplicates) to those reached by the notification."""
-        merged = list(dict.fromkeys(self.get_notified_channels() + list(channel_ids)))
-        self.notified_channels = json.dumps(merged)
-
     def get_undeliverable(self) -> dict:
-        """Channels and recipients the notification was given up for, and why."""
-        data = json.loads(self.undeliverable) if self.undeliverable else {}
-        return {'channels': data.get('channels', []), 'recipients': data.get('recipients', []),
-                # Given up by an older version, the reasons of the last attempt
-                'why': data.get('why') or self.last_notify_error or ''}
+        """The channels and recipients for which the notification was given up, and why."""
+        return {'channels': [], 'recipients': [], 'why': '', **json.loads(self.undeliverable or '{}')}
 
     def undelivered_to(self, channel_names: dict) -> list:
-        """Who the notification was given up for: the addresses, then the channels ({id: name})."""
+        """The destinations for which the notification was given up: the addresses, then the channels ({id: name})."""
         given = self.get_undeliverable()
         return given['recipients'] + [channel_names.get(c, f'deleted channel {c}') for c in given['channels']]
 
-    def missing_recipients(self, intended: list) -> list:
-        """The intended recipients who have neither received the notification nor been given up."""
-        done = {r.lower() for r in self.get_notified_to() + self.get_undeliverable()['recipients']}
-        return [r for r in intended if r.lower() not in done]
+    # The destinations of a notification, in one list: an address is a text, a channel is its id
 
-    def missing_channels(self, routed: list) -> list:
-        """The ids of the routed channels the notification has neither reached nor been given up for."""
-        done = set(self.get_notified_channels()) | set(self.get_undeliverable()['channels'])
-        return [channel_id for channel_id in routed if channel_id not in done]
+    def missing(self, destinations: list) -> list:
+        """The destinations still to reach: not those for which the notification was given up."""
+        given = self.get_undeliverable()
+        channels = {*json.loads(self.notified_channels or '[]'), *given['channels']}
+        addresses = {address.lower() for address in self.get_notified_to() + given['recipients']}
+        return [d for d in destinations if d not in channels and str(d).lower() not in addresses]
 
-    def add_undeliverable(self, channels: list, recipients: list, why: str):
-        """Gives up the notification towards these channels and recipients."""
-        data = self.get_undeliverable() if self.undeliverable else {'channels': [], 'recipients': [], 'why': ''}
-        data['channels'] = list(dict.fromkeys(data['channels'] + channels))
-        data['recipients'] = list(dict.fromkeys(data['recipients'] + recipients))
-        data['why'] = '. '.join(filter(None, (data['why'], why)))[:2000]
-        self.undeliverable = json.dumps(data)
+    def add_notified(self, destinations: list, order=None):
+        """Adds destinations to those the notification has reached; order: the key that sorts the addresses."""
+        addresses = dict.fromkeys(self.get_notified_to() + [d for d in destinations if isinstance(d, str)])
+        channels = dict.fromkeys(json.loads(self.notified_channels or '[]')
+                                 + [d for d in destinations if not isinstance(d, str)])
+        self.notified_to = json.dumps(sorted(addresses, key=order) if order else list(addresses))
+        self.notified_channels = json.dumps(list(channels))
 
-    def needs_reminder(self, query):
-        if not query.reminder_enabled or not self.email_sent or self.resolved_at:
-            return False
-        # Not returned by the last check: waiting to be resolved, not still active
-        if self.missing_checks:
-            return False
-        # Someone is on it, or it was ignored: nobody needs reminding
-        if self.state:
-            return False
-        if self.reminder_count >= query.reminder_max_count:
-            return False
+    def add_undeliverable(self, destinations: list, why: str):
+        """Gives up the notification for these destinations."""
+        given = self.get_undeliverable()
+        for destination in destinations:
+            given['recipients' if isinstance(destination, str) else 'channels'].append(destination)
+        given['why'] = '. '.join(filter(None, (given['why'], why)))[:2000]
+        self.undeliverable = json.dumps(given)
+
+    def needs_reminder(self, query) -> bool:
+        """
+        Whether a reminder is due for this error, which must be open and already notified. Never while it waits to be
+        resolved, nor when it is assigned or ignored.
+        """
         last_notification = self.last_reminder_at or self.email_sent_at
-        if not last_notification:
+        if (not query.reminder_enabled or not last_notification or self.missing_checks or self.state
+                or self.reminder_count >= query.reminder_max_count):
             return False
-
         elapsed_minutes = (get_utc_now() - last_notification).total_seconds() / 60
-        # Counted from the end of a check to the start of another, the wait comes out a little shorter than the
-        # interval: without a margin the reminder of every other check would be a moment too early, and not go out
+        # The wait is measured from the end of one check to the start of another, so it is a little shorter than the
+        # interval. Without a margin every other reminder would be a moment too early, and would not go out
         margin = min((query.check_interval_minutes or 0) / 2, 5)
         return elapsed_minutes >= query.reminder_interval_minutes - margin
 
     @staticmethod
     def calculate_hash(data: dict, key_fields: list) -> str:
         """
-        The identity of an error: the hash of the values of the key fields as a JSON list, so a value with |
-        in it stays apart and NULL (or a missing field) is not an empty value. It changes only together with a
-        migration of the saved hashes, as number 2 was (migrations.py): otherwise every open error would look new.
+        The identity of an error: the hash of the values of its key fields, as a JSON list. In a list, a comma inside a
+        value does not join it to the next one, and NULL (or a missing field) is not an empty value. It can change only
+        together with a migration of the saved hashes, as number 2 was (migrations.py): otherwise every open error would
+        look new.
         """
         values = [field_value(data, field) for field in key_fields]
         key_values = [str(value) if value is not None else None for value in values]
@@ -716,15 +640,15 @@ class ErrorRecord(db.Model):
     @classmethod
     def carry_open_errors(cls, query) -> int:
         """
-        The open errors of a query whose key fields changed take the identity of the new ones, from their
-        saved data, which is their row as the last check read it: nothing is notified again. Errors that
-        become one keep the oldest, the others are resolved; returns how many. An error whose row lacks a new
-        key field, as when the SQL changed too, keeps its identity: the next check decides, as for a new query.
+        When the key fields of a query change, its open errors take the identity of the new ones, so that nothing is
+        notified again. Their saved data is their row, as the last check read it. When several errors become the same
+        one, the oldest stays and the others are resolved; returns how many. An error whose row lacks a new key field,
+        for example because the SQL changed too, keeps its identity: the next check decides, as for a new query.
         """
         key_fields = query.get_key_fields_list()
         fields = {field.upper() for field in key_fields}
         errors = cls.query.filter_by(query_id=query.id, resolved_at=None).order_by(cls.id).all()
-        # Those that keep their identity first: one of the others that takes it is a copy of them
+        # Those that keep their identity come first: another error that takes the same one is a copy
         kept = {e.error_hash: e for e in errors if not fields <= {name.upper() for name in e.get_error_data()}}
         staying, merged = {e.id for e in kept.values()}, 0
         for error in errors:
@@ -736,7 +660,8 @@ class ErrorRecord(db.Model):
                 merged += 1
             else:
                 kept[identity] = error
-        # In two steps, as an error may take the identity another one has yet: one active error per identity
+        # In two steps, because an error may take the identity that another one still has: each identity has one active
+        # error
         for error in kept.values():
             error.error_hash = f'~{error.id}'
         db.session.flush()
@@ -746,7 +671,7 @@ class ErrorRecord(db.Model):
 
     @classmethod
     def listed(cls):
-        """The errors of the lists and counts: all but the ignored ones, which have a view of their own."""
+        """The errors of the lists and counts: all but the ignored ones, which have a list of their own."""
         return db.func.coalesce(cls.state, '') != 'ignored'
 
     @classmethod
@@ -756,9 +681,9 @@ class ErrorRecord(db.Model):
 
     @classmethod
     def delivery_due(cls):
-        """The active errors with a notification still to deliver, once their wait is over."""
+        """The active errors with a notification still to deliver, whose wait is over."""
         now = get_utc_now()
-        # A wait longer than there can be, but for a pause: the clock was ahead when it was set
+        # Longer than any possible wait, apart from a pause: the clock was ahead when it was set
         too_long = db.and_(cls.held_until.is_(None), cls.notify_retry_at > now + LONGEST_WAIT + CLOCK_SLACK)
         return db.and_(cls.active(), cls.notify_pending.is_(True),
                        db.or_(cls.notify_retry_at.is_(None), cls.notify_retry_at <= now, too_long))
@@ -766,9 +691,9 @@ class ErrorRecord(db.Model):
     @classmethod
     def active_summary(cls) -> dict:
         """
-        Summary for the automatic page refresh: number of active errors, the ignored ones apart,
-        and a signature that changes when an error appears, is resolved or ignored
-        (not when a known error is just seen again).
+        For the pages that update themselves: how many active errors there are, without the ignored ones, and a
+        signature. It changes when an error appears, is resolved or is ignored, and not when a known one is only seen
+        again.
         """
         active, last_id, last_resolved = db.session.query(
             db.func.coalesce(db.func.sum(db.case((cls.active(), 1), else_=0)), 0),
@@ -780,12 +705,9 @@ class ErrorRecord(db.Model):
             'signature': f"{int(active)}-{last_id or 0}-{last_resolved or ''}",
         }
 
-    def __repr__(self):
-        return f'<ErrorRecord {self.error_hash[:8]}... query={self.query_id}>'
-
 
 class QueryLog(db.Model):
-    """Run log of the queries, for debugging and monitoring."""
+    """A run of a query: how it went, and what it found."""
     __tablename__ = 'query_logs'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -813,12 +735,9 @@ class QueryLog(db.Model):
         db.Index('ix_query_logs_executed_at', 'executed_at'),
     )
 
-    def __repr__(self):
-        return f'<QueryLog {self.id} status={self.status}>'
-
 
 class EmailLog(db.Model):
-    """Log of the emails sent, for traceability."""
+    """An email that was sent, or that could not be."""
     __tablename__ = 'email_logs'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -828,7 +747,7 @@ class EmailLog(db.Model):
     recipients = db.Column(db.Text)
     subject = db.Column(db.String(200))
 
-    # new_errors, reminder, monitor_failed or monitor_recovered
+    # new_errors, reminder, or the kind of an alert, such as monitor_failed
     email_type = db.Column(db.String(20), default='new_errors')
 
     # Number of errors in the email
@@ -842,68 +761,19 @@ class EmailLog(db.Model):
         db.Index('ix_email_logs_sent_at', 'sent_at'),
     )
 
-    def __repr__(self):
-        return f'<EmailLog {self.id} status={self.status}>'
-
 
 class NotificationPause(db.Model):
-    """The pause of the notifications for planned work, in one row: paused while until is ahead."""
+    """The pause of the notifications for planned work, in one row: they are paused while until is in the future."""
     __tablename__ = 'notification_pause'
 
     id = db.Column(db.Integer, primary_key=True)
-    started_at = db.Column(db.DateTime)
     until = db.Column(db.DateTime, nullable=False)
 
 
 class SchemaMigration(db.Model):
-    """A numbered migration of the database that has run (migrations.py): each runs once."""
+    """A change that has been made to the data of this database, by number (migrations.py)."""
     __tablename__ = 'schema_migrations'
 
     number = db.Column(db.Integer, primary_key=True, autoincrement=False)
     name = db.Column(db.String(100), nullable=False)
     applied_at = db.Column(db.DateTime, default=get_utc_now)
-
-
-def ensure_schema() -> list:
-    """
-    Adds the columns of the models that the existing tables lack, all or none, and returns them: the rows already
-    there get 0, false or nothing, and a column that cannot be empty and would get nothing stops ErrorEngine.
-    """
-    inspector = inspect(db.engine)
-    dialect = db.engine.dialect
-    statements = {}
-    for table in db.metadata.sorted_tables:
-        existing = {c['name'] for c in inspector.get_columns(table.name)}
-        for column in table.columns:
-            if column.name in existing:
-                continue
-            ddl = f'ALTER TABLE {table.name} ADD COLUMN {column.name} {column.type.compile(dialect=dialect)}'
-            if isinstance(column.type, db.Boolean):
-                ddl += f' DEFAULT {false().compile(dialect=dialect)}'
-            elif isinstance(column.type, db.Integer):
-                ddl += ' DEFAULT 0'
-            elif not column.nullable:
-                raise RuntimeError(f"The new column {table.name}.{column.name} cannot be empty and has no value for "
-                                   "the rows already there: make it a number or true/false, or let it be empty")
-            statements[f'{table.name}.{column.name}'] = ddl
-    if statements:
-        with db.engine.begin() as connection:
-            for ddl in statements.values():
-                connection.execute(text(ddl))
-    return list(statements)
-
-
-def ensure_indexes() -> list:
-    """
-    Creates the indexes of the models that an existing database lacks (db.create_all() creates them only with
-    new tables) and returns their names. On a large database the first start after the update takes longer, once.
-    """
-    added = []
-    inspector = inspect(db.engine)
-    for table in db.metadata.sorted_tables:
-        existing = {index['name'] for index in inspector.get_indexes(table.name)}
-        for index in sorted(table.indexes, key=lambda index: index.name):
-            if index.name not in existing:
-                index.create(bind=db.engine)
-                added.append(index.name)
-    return added

@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]   # not again for the tag and the branch of a release, which are the same commit
   pull_request:
 
 permissions:
@@ -22,7 +23,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
-      # Syntax errors, undefined names, unused imports and variables, tabs and blanks left at the end of a line
+      # Syntax errors, undefined names, unused imports and variables, tabs, spaces at the end of a line
       - run: flake8 --select=E9,F,W1,W2,W3,W6 --exclude=venv,.venv,static .
       # Syntax errors in the scripts of the pages
       - run: for f in $(find errorengine/pages/static/js -name '*.js'); do node --check "$f"; done
@@ -70,8 +71,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
-      # PgBouncer in transaction mode in front of PostgreSQL, where each transaction may get another session; in
-      # the background (-d) only with a pidfile
+      # PgBouncer in transaction mode in front of PostgreSQL, where each transaction may get another session. To run in
+      # the background (-d) it needs a pidfile
       - run: |
           sudo apt-get update -q && sudo apt-get install -y -q pgbouncer
           printf '[databases]\n* = host=127.0.0.1 port=5432\n[pgbouncer]\nlisten_addr = 127.0.0.1\nlisten_port = 6433\nunix_socket_dir =\nauth_type = trust\nauth_file = %s/userlist.txt\npool_mode = transaction\npidfile = %s/pgbouncer.pid\n' "$RUNNER_TEMP" "$RUNNER_TEMP" > "$RUNNER_TEMP/pgbouncer.ini"
@@ -80,9 +81,9 @@ jobs:
       - run: pytest tests/test_real_databases.py
 
   browser:
-    # Every page in Chromium, signed in and under the Content-Security-Policy of the app: no error in the console,
-    # no breach of the policy, the buttons and fields work (tests/test_browser.py). Skipped elsewhere without
-    # Playwright; here a missing Chromium fails the job
+    # Every page in Chromium, signed in and under the Content-Security-Policy of the app: no error in the console, no
+    # breach of the policy, the buttons and fields work (tests/test_browser.py). Without Playwright these tests are
+    # skipped, but here a missing Chromium fails the job
     runs-on: ubuntu-latest
     env:
       TEST_BROWSER: required
@@ -98,8 +99,8 @@ jobs:
       - run: pytest tests/test_browser.py
 
   docker:
-    # The image as docs/installation.md builds it, with Java as for IBM i and the driver that is not installed by
-    # default: it starts healthy, every driver has what it needs from the system, a backup made in it can be restored
+    # The image as docs/installation.md builds it, with Java for IBM i and the driver that is not installed by default.
+    # It must start healthy, each driver must find what it needs from the system, and a backup must be restored
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -133,6 +134,6 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install pip-audit==2.10.1
-      # Fails when a pinned dependency has a known vulnerability, the driver not installed by default included
+      # Fails when a pinned dependency has a known vulnerability, even the driver that is not installed by default
       - run: sed 's/^# ibm_db==/ibm_db==/' requirements-drivers.txt > every-driver.txt
       - run: pip-audit -r requirements.txt -r every-driver.txt

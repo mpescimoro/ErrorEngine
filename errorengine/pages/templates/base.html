@@ -6,7 +6,7 @@
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo.svg') }}">
     <meta name="description" content="ErrorEngine - Error monitoring system">
     <meta name="theme-color" content="#0f766e">
-    <!-- Read by app.js: the requests of the page that change something carry it (CSRF) -->
+    <!-- app.js sends it with the requests of the page that change something (CSRF) -->
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
     <title>{% block title %}ErrorEngine{% endblock %}</title>
@@ -19,7 +19,7 @@
     <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
     <link href="{{ url_for('main.channel_types_css') }}" rel="stylesheet">
 </head>
-<body data-errors-signature="{{ errors_signature|default('') }}"{% if live_reload|default(false) %} data-live-reload="true"{% endif %}>
+<body data-errors-signature="{{ errors_signature }}"{% if live_reload %} data-live-reload="true"{% endif %}>
     <!-- On narrow screens the menu is closed: its button comes first, for the keyboard too -->
     <button type="button" class="sidebar-toggle" aria-label="Menu" aria-expanded="false" aria-controls="sidebar">
         <i class="bi bi-list"></i>
@@ -27,7 +27,7 @@
 
     <div class="app-container">
         <!-- Sidebar -->
-        <nav class="sidebar" id="sidebar" role="navigation" aria-label="Main menu">
+        <nav class="sidebar" id="sidebar" aria-label="Main menu">
             <div class="sidebar-header">
                 <a href="{{ url_for('main.dashboard') }}" class="sidebar-logo">
                     <div class="sidebar-logo-icon">
@@ -40,90 +40,45 @@
                 </a>
             </div>
 
-            {% set endpoint = request.endpoint or '' %}  {# None on the page of an address that does not exist #}
+            {# word: what the endpoints of its pages have in their names, such as channel in channels_list and
+               channel_edit #}
+            {% macro menu_item(page, word, icon, label, count=none) %}
+            {% set active = word in (request.endpoint or '') %}
+            <div class="nav-item">
+                <a class="nav-link {{ 'active' if active }}" href="{{ url_for(page) }}"
+                   aria-current="{{ 'page' if active else 'false' }}">
+                    <i class="bi bi-{{ icon }}"></i>
+                    <span>{{ label }}</span>
+                    {% if count is not none %}
+                    <span class="badge badge-danger{{ ' hidden' if not count }}" id="navErrorCount">{{ count }}</span>
+                    {% endif %}
+                </a>
+            </div>
+            {% endmacro %}
             <div class="sidebar-nav">
                 <div class="nav-section">
                     <div class="nav-section-title">Monitoring</div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if endpoint == 'main.dashboard' }}"
-                           href="{{ url_for('main.dashboard') }}"
-                           aria-current="{{ 'page' if endpoint == 'main.dashboard' else 'false' }}">
-                            <i class="bi bi-speedometer2"></i>
-                            <span>Dashboard</span>
-                        </a>
-                    </div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'queries' in endpoint }}"
-                           href="{{ url_for('main.queries_list') }}"
-                           aria-current="{{ 'page' if 'queries' in endpoint else 'false' }}">
-                            <i class="bi bi-search"></i>
-                            <span>Queries</span>
-                        </a>
-                    </div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if endpoint == 'main.stats_page' }}"
-                           href="{{ url_for('main.stats_page') }}"
-                           aria-current="{{ 'page' if endpoint == 'main.stats_page' else 'false' }}">
-                            <i class="bi bi-graph-up"></i>
-                            <span>Statistics</span>
-                        </a>
-                    </div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if endpoint == 'main.errors_list' }}"
-                           href="{{ url_for('main.errors_list') }}"
-                           aria-current="{{ 'page' if endpoint == 'main.errors_list' else 'false' }}">
-                            <i class="bi bi-exclamation-triangle"></i>
-                            <span>Errors</span>
-                            {% set error_count = error_count|default(0) %}
-                            <span class="badge badge-danger{% if error_count == 0 %} hidden{% endif %}" id="navErrorCount">{{ error_count }}</span>
-                        </a>
-                    </div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if endpoint == 'main.logs_list' }}"
-                           href="{{ url_for('main.logs_list') }}"
-                           aria-current="{{ 'page' if endpoint == 'main.logs_list' else 'false' }}">
-                            <i class="bi bi-journal-text"></i>
-                            <span>Logs</span>
-                        </a>
-                    </div>
+                    {{ menu_item('main.dashboard', 'dashboard', 'speedometer2', 'Dashboard') }}
+                    {{ menu_item('main.queries_list', 'quer', 'search', 'Queries') }}
+                    {{ menu_item('main.stats_page', 'stats', 'graph-up', 'Statistics') }}
+                    {{ menu_item('main.errors_list', 'errors', 'exclamation-triangle', 'Errors', error_count) }}
+                    {{ menu_item('main.logs_list', 'logs', 'journal-text', 'Logs') }}
                 </div>
 
                 <div class="nav-section">
                     <div class="nav-section-title">Configuration</div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'connection' in endpoint }}"
-                        href="{{ url_for('main.connections_list') }}"
-                        aria-current="{{ 'page' if 'connection' in endpoint else 'false' }}">
-                            <i class="bi bi-database-gear"></i>
-                            <span>DB connections</span>
-                        </a>
-                    </div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if 'channel' in endpoint }}"
-                        href="{{ url_for('main.channels_list') }}"
-                        aria-current="{{ 'page' if 'channel' in endpoint else 'false' }}">
-                            <i class="bi bi-broadcast"></i>
-                            <span>Notification channels</span>
-                        </a>
-                    </div>
-                    <div class="nav-item">
-                        <a class="nav-link {{ 'active' if endpoint == 'main.settings' }}"
-                           href="{{ url_for('main.settings') }}"
-                           aria-current="{{ 'page' if endpoint == 'main.settings' else 'false' }}">
-                            <i class="bi bi-gear"></i>
-                            <span>Settings</span>
-                        </a>
-                    </div>
+                    {{ menu_item('main.connections_list', 'connection', 'database-gear', 'DB connections') }}
+                    {{ menu_item('main.channels_list', 'channel', 'broadcast', 'Notification channels') }}
+                    {{ menu_item('main.settings', 'settings', 'gear', 'Settings') }}
                 </div>
-
             </div>
 
             <div class="sidebar-footer">
-                {% if current_user %}
+                {% if session.user %}
                 <form method="POST" action="{{ url_for('auth.logout') }}" class="sidebar-user">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <i class="bi bi-person-circle"></i>
-                    <span class="sidebar-user-name" title="{{ current_user }}">{{ current_user }}</span>
+                    <span class="sidebar-user-name" title="{{ session.user }}">{{ session.user }}</span>
                     <button type="submit" class="sidebar-logout" title="Sign out" aria-label="Sign out">
                         <i class="bi bi-box-arrow-right"></i>
                     </button>
@@ -139,19 +94,16 @@
         <div class="sidebar-backdrop" aria-hidden="true"></div>
 
         <!-- Main Content -->
-        <main class="main-content" role="main">
-            <!-- Flash Messages -->
-            {% with messages = get_flashed_messages(with_categories=true) %}
-                {% if messages %}
-                    {% for category, message in messages %}
-                    <div class="alert alert-{{ category }} alert-dismissible" role="alert">
-                        <i class="alert-icon bi bi-{{ 'check-circle-fill' if category == 'success' else 'exclamation-triangle-fill' if category == 'warning' else 'x-circle-fill' if category == 'danger' else 'info-circle-fill' }}"></i>
-                        <div class="alert-content">{{ message }}</div>
-                        <button type="button" class="alert-close" aria-label="Close">&times;</button>
-                    </div>
-                    {% endfor %}
-                {% endif %}
-            {% endwith %}
+        <main class="main-content">
+            <!-- The messages of the last action -->
+            {% set icons = {'success': 'check-circle-fill', 'warning': 'exclamation-triangle-fill', 'danger': 'x-circle-fill'} %}
+            {% for category, message in get_flashed_messages(with_categories=true) %}
+            <div class="alert alert-{{ category }} alert-dismissible" role="alert">
+                <i class="alert-icon bi bi-{{ icons.get(category, 'info-circle-fill') }}"></i>
+                <div class="alert-content">{{ message }}</div>
+                <button type="button" class="alert-close" data-action="alert-close" aria-label="Close">&times;</button>
+            </div>
+            {% endfor %}
 
             {% if late_names %}
             <div class="notice-bar notice-bar-danger" role="alert">
@@ -168,7 +120,7 @@
                 <div class="notice-bar-text">
                     <i class="bi bi-pause-circle-fill"></i>
                     Notifications paused until <strong>{{ pause_until|localtime('%d/%m %H:%M') }}</strong>:
-                    the checks go on, and what they find is sent at the end, if still open.
+                    the checks go on, and the errors still open at the end are sent then.
                 </div>
                 <button type="button" class="btn btn-sm btn-secondary" data-action="pause-resume">
                     <i class="bi bi-play-fill"></i> Resume now

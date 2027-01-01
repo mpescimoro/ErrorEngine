@@ -1,4 +1,4 @@
-// The figures of the query, in its side card
+// The figures of the query, in the card at the side
 (async function() {
     const container = document.getElementById('queryStatsContainer');
     const queryId = container.dataset.queryId;
@@ -18,7 +18,7 @@
             + (data.active_errors
                 ? figure('Active errors', data.active_errors, 'query-stat text-danger',
                          '<span class="badge badge-danger">to resolve</span>')
-                // Nobody knows, while its source cannot be read
+                // While its source cannot be read nobody knows: no "all clear"
                 : 'failing' in container.dataset ? figure('Active errors', 0, 'query-stat', '')
                 : figure('Active errors', 0, 'query-stat text-success',
                          '<span class="badge badge-success">all clear</span>'))

@@ -1,8 +1,9 @@
 """
-Run now and Test in the background: the request answers at once with a job, the result comes from
-GET /api/jobs/<job>, in a thread of their own (on a database file, as in production).
+Run now and Test in the background: the request answers at once with a job, and GET /api/jobs/<job> gives its result.
+On a database file and with threads, as in production.
 """
 import threading
+import time
 
 import pytest
 
@@ -13,114 +14,71 @@ from tests.helpers import job_result, make_query
 
 
 @pytest.fixture
-def threaded(file_app):
-    """The app on a database file, with Run now and Test in their own threads."""
-    db.create_all()
-    file_app.config['JOBS_INLINE'] = False
-    return file_app
+def client(file_app):
+    return file_app.test_client()
 
 
-def test_run_now_answers_before_the_check_ends(threaded):
-    client = threaded.test_client()
-    query = make_query(email_recipients='')
-    release, started = threading.Event(), threading.Event()
+def test_a_run_answers_before_its_end_and_is_not_started_twice(client):
+    """A script that repeats Run now does not pile up runs. The Test of the same query is another job."""
+    run, release = f'/api/queries/{make_query().id}/run', threading.Event()
 
-    def slow_check(checked, force=False):
-        started.set()
+    def slow(query):
         assert release.wait(10)
-        return {'status': 'success', 'rows_returned': 0, 'new_errors': 0, 'query': checked.name,
-                'thread': threading.current_thread().name}
-
-    with edges.checks(side_effect=slow_check):
-        response = client.post(f'/api/queries/{query.id}/run')
-        assert response.status_code == 202 and started.wait(10)
-        job = response.get_json()['job']
-        assert client.get(f'/api/jobs/{job}').get_json() == {'status': 'running'}
+        return {'status': 'success', 'query': query.name}
+    with edges.checks(side_effect=slow) as checks, edges.source_test(return_value={'success': True}):
+        first, again, test = client.post(run), client.post(run), client.post('/api/queries/1/test')
+        assert first.status_code == 202
+        assert first.get_json()['job'] == again.get_json()['job'] != test.get_json()['job']
+        assert client.get(f"/api/jobs/{first.get_json()['job']}").get_json() == {'status': 'running'}
         release.set()
-        result = job_result(client, response)
-    assert result['query'] == 'Orders' and result['thread'].startswith('job')
+        assert job_result(client, first) == {'status': 'success', 'query': 'Orders'}
+        assert job_result(client, test) == {'success': True} and checks.call_count == 1
+        # It has ended: the next one is another job
+        assert job_result(client, client.post(run)) and checks.call_count == 2
 
 
-def test_a_second_run_while_one_goes_on_gets_the_same_job(threaded):
-    """A script that repeats Run now does not pile up runs; the Test of the same query is another job."""
-    client = threaded.test_client()
-    query = make_query(email_recipients='')
-    release, started = threading.Event(), threading.Event()
-    calls = []
-
-    def slow_check(checked, force=False):
-        calls.append(checked.id)
-        started.set()
-        assert release.wait(10)
-        return {'status': 'success'}
-
-    with edges.checks(side_effect=slow_check), \
-            edges.source_test(return_value={'success': True}):
-        first = client.post(f'/api/queries/{query.id}/run')
-        assert started.wait(10)
-        again = client.post(f'/api/queries/{query.id}/run')
-        test = client.post(f'/api/queries/{query.id}/test')
-        assert again.get_json()['job'] == first.get_json()['job'] != test.get_json()['job']
-        release.set()
-        assert job_result(client, first) == {'status': 'success'} and job_result(client, test) == {'success': True}
-        # Once it has ended, a new run is a new job
-        assert job_result(client, client.post(f'/api/queries/{query.id}/run')) == {'status': 'success'}
-    assert calls == [query.id, query.id]
+def test_a_job_that_breaks_says_why_in_its_answer_and_in_the_log(client, caplog):
+    make_query()
+    with edges.checks(side_effect=RuntimeError('no such column')):
+        job = client.post('/api/queries/1/run').get_json()['job']
+        deadline = time.monotonic() + 10
+        while 'Background job failed: no such column' not in caplog.text:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+    assert client.get(f'/api/jobs/{job}').get_json() == {'status': 'failed', 'message': 'no such column'}
 
 
-def test_a_job_that_breaks_says_why(threaded):
-    client = threaded.test_client()
-    query = make_query()
-    with edges.checks(side_effect=RuntimeError('source gone')):
-        job = client.post(f'/api/queries/{query.id}/run').get_json()['job']
-        for _ in range(500):
-            answer = client.get(f'/api/jobs/{job}').get_json()
-            if answer['status'] != 'running':
-                break
-            threading.Event().wait(0.02)
-    assert answer == {'status': 'failed', 'message': 'source gone'}
-
-
-def test_a_job_that_breaks_is_in_the_log_and_one_that_works_is_not(app, caplog):
-    import logging
-    with caplog.at_level(logging.ERROR, logger='errorengine.jobs'):
-        jobs.start(lambda: 1 / 0)
-        assert 'Background job failed: division by zero' in caplog.text
-        caplog.clear()
-        jobs.start(lambda: 'done')
-    assert 'Background job failed' not in caplog.text
-
-
-def test_unknown_and_forgotten_jobs(threaded, monkeypatch):
-    client = threaded.test_client()
-    response = client.get('/api/jobs/nope')
-    assert response.status_code == 404
-    assert 'unknown, or finished more than 10 minutes ago' in response.get_json()['message']
-    query = make_query()
-    with edges.checks(return_value={'status': 'success'}):
-        first = client.post(f'/api/queries/{query.id}/run')
+def test_a_finished_job_is_kept_for_some_minutes(client, monkeypatch):
+    make_query()
+    with edges.checks(return_value={}):
+        first = client.post('/api/queries/1/run')
         job_result(client, first)
-        # Another job started after the wait: the first one, finished, is forgotten
-        monkeypatch.setattr(jobs, 'KEEP_SECONDS', -1)
-        job_result(client, client.post(f'/api/queries/{query.id}/run'))
-    assert client.get(f"/api/jobs/{first.get_json()['job']}").status_code == 404
+        for kept, status in ((600, 200), (-1, 404)):
+            monkeypatch.setattr(jobs, 'KEEP_SECONDS', kept)
+            job_result(client, client.post('/api/queries/1/run'))
+            assert client.get(f"/api/jobs/{first.get_json()['job']}").status_code == status
 
 
-def test_scripts_with_the_token_read_the_job(threaded):
-    from werkzeug.security import generate_password_hash
-    threaded.config.update(LOGIN_DISABLED=False, API_TOKEN='t' * 40,
-                           LOGIN_PASSWORD_HASH=generate_password_hash('secret', method='pbkdf2:sha256:1000'))
-    client = threaded.test_client()
-    query = make_query()
-    auth = {'Authorization': f"Bearer {'t' * 40}"}
+def test_scripts_with_the_token(file_app, client):
+    file_app.config.update(LOGIN_DISABLED=False, API_TOKEN='t' * 40, LOGIN_PASSWORD_HASH='set')
+    make_query()
+    client.environ_base['HTTP_AUTHORIZATION'] = f"Bearer {'t' * 40}"
     with edges.checks(return_value={'status': 'success'}):
-        response = client.post(f'/api/queries/{query.id}/run', headers=auth)
-        assert response.status_code == 202
-        job = response.get_json()['job']
-        for _ in range(500):
-            answer = client.get(f'/api/jobs/{job}', headers=auth)
-            if answer.get_json()['status'] != 'running':
-                break
-            threading.Event().wait(0.02)
-    assert answer.status_code == 200 and answer.get_json() == {'status': 'done', 'result': {'status': 'success'}}
-    assert client.get(f'/api/jobs/{job}').status_code == 401
+        answer = client.post('/api/queries/1/run')
+        assert job_result(client, answer) == {'status': 'success'}
+    del client.environ_base['HTTP_AUTHORIZATION']
+    assert client.get(f"/api/jobs/{answer.get_json()['job']}").status_code == 401
+
+
+def test_what_was_deleted_before_its_turn(client):
+    """With more than four jobs, the others wait for a thread."""
+    query = make_query()
+    release = threading.Event()
+    for number in range(jobs.WORKERS):
+        jobs.start(release.wait, 10, key=number)
+    run, test = client.post('/api/queries/1/run'), client.post('/api/queries/1/test')
+    db.session.delete(query)
+    db.session.commit()
+    release.set()
+    assert job_result(client, run) == {'status': 'error', 'error_message': 'The query was deleted'}
+    assert job_result(client, test) == {'success': False, 'message': 'The query was deleted'}

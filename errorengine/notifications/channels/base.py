@@ -1,6 +1,6 @@
 """
-What the types of channel share: the message, how a send went, the fields of the form and the card of the guide,
-and the answers of a server that every type reads the same way.
+What the types of channel share: the message, how a send went, the fields of the form, the card of the setup guide, and
+the way to read the answer of a server.
 """
 import json
 from dataclasses import dataclass, field
@@ -9,20 +9,20 @@ from urllib.parse import urljoin
 import requests
 import urllib3
 
-from errorengine.utils import REDIRECTS, forbidden_destination, page_link, redact_secrets
+from errorengine.utils import REDIRECTS, counted, forbidden_destination, page_link, redact_secrets
 
 ERROR_EVENTS = ('errors_detected', 'errors_reminder')
-# Of an error in a chat: its values one after the other, as far as they fit
+# In a chat an error is its values, one after the other, cut to this many characters
 PREVIEW_CHARS = 300
 
 
 @dataclass
 class Message:
     """
-    What goes to a channel, which each type writes its own way: the errors of a query, new or still active (a
-    reminder), with their ids in ErrorEngine in the same order; or a message of the service, a title and its
-    lines, as for a query that cannot read its source. event names it: errors_detected, errors_reminder, or the
-    event of the service.
+    What goes to a channel, which each type writes in its own way. Either the errors of a query, new or still active (a
+    reminder), with their ids in ErrorEngine in the same order; or a message about ErrorEngine itself, a title and its
+    lines, for example when a query cannot read its source. event says which: errors_detected, errors_reminder, or the
+    name of the alert.
     """
     query: object
     event: str
@@ -40,6 +40,13 @@ class Message:
         return self.event == 'errors_reminder'
 
     @property
+    def how_many(self) -> str:
+        """How many errors, for the line that Slack and Teams show in their notification."""
+        if self.reminder:
+            return f"{counted(len(self.errors), 'error')} still active"
+        return counted(len(self.errors), 'new error')
+
+    @property
     def link(self) -> str:
         """The page of ErrorEngine to open; empty without ERRORENGINE_URL."""
         return page_link(self.query, errors=self.about_errors)
@@ -48,8 +55,9 @@ class Message:
 @dataclass
 class Sent:
     """
-    How a send went. permanent: the server refused it for good, as a wrong address, so it is not tried again.
-    no_answer: the server got it and did not say how it went, so each attempt may be one more message.
+    How a send went. permanent: the server refused it for good, for example because the address is wrong, and it is not
+    tried again. no_answer: the server got the message but did not say how it went, so each new attempt may deliver it
+    once more.
     """
     success: bool
     message: str
@@ -59,18 +67,18 @@ class Sent:
 
 @dataclass(frozen=True)
 class Field:
-    """A setting of a type of channel, as its form asks for it: in the form <type>_<name>."""
+    """A setting of a type of channel, as its form asks for it. The field of the form is <type>_<name>."""
     name: str
     label: str
     # text, url, select, or headers: a JSON object whose saved values the form shows as (saved)
     input: str = 'text'
-    # Saved encrypted and never shown: left empty, the saved value stays
+    # Saved encrypted and never shown. If the form leaves it empty, the saved value stays
     secret: bool = False
     required: bool = True
     placeholder: str = ''
-    # HTML: it can link to where the value is found
+    # HTML: it can link to the place where the value is found
     help: str = ''
-    # Of a select, the first one the default
+    # For a select; the first one is the default
     options: tuple = ()
     mono: bool = False
 
@@ -81,12 +89,12 @@ class Field:
 
 @dataclass(frozen=True)
 class Guide:
-    """The card of the type in the setup guide of the channel list."""
+    """The card of the type in the setup guide, on the page of the channels."""
     title: str
     subtitle: str
     about: str
-    # HTML: the steps, numbered, or with a tick what the type offers; no style attribute (the CSP refuses it),
-    # its links take the color of the type
+    # HTML: the steps, numbered, or what the type offers, with a tick. Without style attributes, which the CSP refuses;
+    # the links take the color of the type
     points: tuple
     numbered: bool = True
     # (text, address) of the guide of the service
@@ -95,14 +103,14 @@ class Guide:
 
 class ChannelType:
     """
-    A type of channel. It declares what the pages show of it and the fields of its form, reads its form and sends
-    a message: new errors, reminders, the messages of the service and the test all go through send.
+    A type of channel. It declares what the pages show of it and the fields of its form, and reads that form. New
+    errors, reminders, alerts about ErrorEngine itself and the test all go out through send.
     """
     name = ''          # saved as the type of the channel
     label = ''         # in the list of types of the form
     short_name = ''    # on the badge, and in the title of its settings
     icon = ''          # a Bootstrap icon
-    color = ''         # a CSS color, as tint: the pages have them from the sheet /channel-types.css
+    color = ''         # a CSS color, like tint: the pages take both from the sheet /channel-types.css
     tint = ''          # behind its icon in the guide
     fields = ()
     guide = None
@@ -112,43 +120,80 @@ class ChannelType:
 
     @classmethod
     def typed(cls, form, name: str) -> str:
-        """What the form holds for a field of the type."""
+        """What the form holds for a field of this type."""
         return form.get(f'{cls.name}_{name}', '').strip()
 
     @classmethod
     def read_form(cls, form, kept: dict, problems: list) -> dict:
-        """The settings typed in the form, what is wrong with them in problems. kept: the saved ones, encrypted."""
+        """
+        Reads the settings typed in the form, and adds what is wrong with them to problems. kept: the saved ones,
+        encrypted.
+        """
         raise NotImplementedError
 
     def send(self, config: dict, message: Message) -> Sent:
-        """The message to the channel with these settings, secrets in clear."""
+        """Sends the message with these settings of the channel, secrets decrypted."""
         raise NotImplementedError
 
     @staticmethod
     def failed(error: requests.RequestException, secrets: list) -> Sent:
-        """A send that got no HTTP answer, or not a whole one: secrets, those of the channel, stay out of the reason."""
+        """
+        A send that got no HTTP answer, or only part of one. secrets: those of the channel, kept out of the reason.
+        """
         return Sent(False, redact_secrets(str(error), secrets), no_answer=isinstance(error, requests.ReadTimeout))
 
     @staticmethod
     def http_failure(status: int, reason: str = '') -> Sent:
         """
-        A failed HTTP answer. 4xx, but 408 and 429, is a refusal for good (a wrong address, credentials...):
-        trying again does not help.
+        A failed HTTP answer. 4xx is a refusal for good (a wrong address, wrong credentials...), and trying again does
+        not help. 408 and 429 are not: they ask to try later.
         """
         permanent = 400 <= status < 500 and status not in (408, 429)
-        reason = reason if isinstance(reason, str) else ''
         return Sent(False, f"HTTP {status}{' ' + reason if reason else ''}", permanent)
 
+    def send_json(self, url: str, payload: dict, headers: dict = None, method: str = 'POST') -> Sent:
+        """
+        Sends the payload to the address. The address and the headers are secret: no reason of a failure shows them.
+        """
+        refusal = forbidden_destination(url)
+        if refusal:
+            return Sent(False, refusal, permanent=True)
+        headers = headers or {}
+        secrets = [url, *headers.values()]
+        try:
+            # A redirect is not followed: it would take the errors, and the headers, to a server that the check above
+            # has not seen. stream: the first lines of the answer say how it went, and the rest may never end
+            with requests.request(method, url, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                                  headers={'Content-Type': 'application/json', **headers}, timeout=self.timeout,
+                                  stream=True, allow_redirects=False) as response:
+                if 200 <= response.status_code < 300:   # Workflows webhooks answer 202 Accepted
+                    return Sent(True, 'Sent')
+                if response.status_code in REDIRECTS:
+                    target = redact_secrets(urljoin(url, response.headers.get('Location', '')), secrets)
+                    return Sent(False, f"HTTP {response.status_code}: the webhook redirects to {target}. Put that "
+                                       "address in the channel: redirects are not followed", permanent=True)
+                failure = self.http_failure(response.status_code, response.reason)
+                said = self._said(response)
+                if said:
+                    failure.message += f': {redact_secrets(said, secrets)}'
+                return failure
+        except requests.RequestException as e:
+            return self.failed(e, secrets)
+
     @staticmethod
-    def redirect_refusal(response, url: str, secrets: list) -> Sent:
-        """A redirect is not followed: it would take the message, and the secrets sent with it, to another server."""
-        target = redact_secrets(urljoin(url, response.headers.get('Location', '')), secrets)
-        return Sent(False, f"HTTP {response.status_code}: the webhook redirects to {target}. Put that address in the "
-                           "channel: redirects are not followed", permanent=True)
+    def _said(response) -> str:
+        """
+        What a refusal says, when it is a word or two, such as no_service from Slack for a webhook that was removed.
+        """
+        try:
+            text = response.raw.read1(200, decode_content=True).decode('utf-8', 'replace').strip()
+        except urllib3.exceptions.HTTPError:
+            return ''
+        return text if len(text) <= 100 and '\n' not in text else ''
 
 
 class CardChannel(ChannelType):
-    """A service that takes a JSON message at the webhook address of the channel, as Teams and Slack."""
+    """A service that takes a JSON message at the webhook address of the channel, such as Teams and Slack."""
 
     @classmethod
     def read_form(cls, form, kept, problems):
@@ -159,46 +204,11 @@ class CardChannel(ChannelType):
         return config
 
     def send(self, config, message):
-        webhook_url = config.get('webhook_url')
-        if not webhook_url:
-            return Sent(False, 'Webhook URL missing')
-        return self.post_card(webhook_url, self.card(message))
+        return self.send_json(config.get('webhook_url'), self.card(message))
 
     def card(self, message: Message) -> dict:
-        """The message as the service takes it."""
+        """The message, in the form the service expects."""
         raise NotImplementedError
-
-    @staticmethod
-    def _said(response) -> str:
-        """What a refusal says when it is a word or two, as Slack's no_service for a webhook removed."""
-        try:
-            text = response.raw.read1(200, decode_content=True).decode('utf-8', 'replace').strip()
-        except urllib3.exceptions.HTTPError:
-            return ''
-        return text if len(text) <= 100 and '\n' not in text else ''
-
-    def post_card(self, webhook_url: str, card: dict) -> Sent:
-        refusal = forbidden_destination(webhook_url)
-        if refusal:
-            return Sent(False, refusal, permanent=True)
-        try:
-            body = json.dumps(card, default=str, ensure_ascii=False).encode('utf-8')
-            # Followed, a redirect would take the errors to a server the address check has not seen. stream: how it
-            # went is in the first lines of the answer, and the rest may never end
-            with requests.post(webhook_url, data=body, timeout=self.timeout, stream=True,
-                               headers={'Content-Type': 'application/json'}, allow_redirects=False) as response:
-                # Workflows webhooks answer 202 Accepted: any 2xx means delivered
-                if 200 <= response.status_code < 300:
-                    return Sent(True, 'Sent')
-                if response.status_code in REDIRECTS:
-                    return self.redirect_refusal(response, webhook_url, [webhook_url])
-                failure = self.http_failure(response.status_code, response.reason)
-                said = self._said(response)
-                if said:
-                    failure.message += f": {redact_secrets(said, [webhook_url])}"
-                return failure
-        except requests.RequestException as e:
-            return self.failed(e, [webhook_url])
 
 
 def preview(error: dict) -> str:

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prepares Python, then starts ErrorEngine: the settings of the first start, the log, the address to open and the
+# Prepares Python, then starts ErrorEngine. The settings of the first start, the log, the address to open and the
 # options (start.sh --help) are up to serve.py
 cd "$(dirname "$0")" || exit 1
 
@@ -10,14 +10,14 @@ if [ ! -d venv ]; then
         exit 1
     fi
     echo "[INFO] Creating the virtual environment..."
-    # One left half made would pass for ready at the next start
+    # One left half made would look ready at the next start
     python3 -m venv venv || { rm -rf venv; exit 1; }
 fi
 
-# Who chooses the database drivers lists them in the second file
+# The second file, if it exists, is your own choice of database drivers
 drivers=requirements-drivers.txt
 [ -f requirements-override.txt ] && drivers=requirements-override.txt
-echo "[INFO] Checking the dependencies (the first time takes a few minutes)..."
+echo "[INFO] Checking the dependencies: the first time takes a few minutes..."
 if ! venv/bin/python -m pip install -r requirements.txt -r $drivers --quiet --disable-pip-version-check; then
     echo "[ERROR] The dependencies are not all installed: the reason is above."
     exit 1

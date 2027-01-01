@@ -1,6 +1,4 @@
-"""
-Java for the IBM i driver: which one of this computer to start, and its start, once for the whole process.
-"""
+"""Java for the IBM i driver: finds the one of this computer to use, and starts it once for the whole process."""
 import logging
 import os
 import re
@@ -16,8 +14,9 @@ logger = logging.getLogger(__name__)
 MIN_VERSION = 11
 JT400_URL = 'https://repo1.maven.org/maven2/net/sf/jt400/jt400/20.0.7/jt400-20.0.7.jar'
 
-# The library that starts Java, inside its folder, and where the installers put that folder. JPype alone misses most
-# of those on Windows: it looks at JAVA_HOME, which they leave to who installs, and at a registry key of old ones
+# The library that starts Java, inside its folder, and the folders where installers put Java. JPype alone misses most of
+# those on Windows: it looks at JAVA_HOME, which the installers leave to the user, and at a registry key that only old
+# ones write
 if sys.platform == 'win32':
     LIBRARY = Path('bin/server/jvm.dll')
     INSTALLED = Path(os.environ.get('ProgramFiles') or 'C:/Program Files'), '*/*[0-9]*'
@@ -26,9 +25,9 @@ else:
     INSTALLED = Path('/usr/lib/jvm'), '*'
 
 _started = False
-# Queries run in parallel: only one thread may start Java, the others wait for it
+# Queries run in parallel: one thread starts Java, and the others wait for it
 _lock = threading.Lock()
-# Why Java did not start: it does not start twice in a process, so every check says why until a restart
+# Why Java did not start. In a process it cannot start twice, so every check gives this reason until a restart
 _failure = None
 
 
@@ -64,14 +63,17 @@ def _start():
 
 
 def find_java() -> Path:
-    """The library of the Java to start: the one of ERRORENGINE_JAVA_HOME, or the first new enough of this computer."""
+    """
+    The library of the Java to start: the one in ERRORENGINE_JAVA_HOME, or the first on this computer that is new
+    enough.
+    """
     given = os.environ.get('ERRORENGINE_JAVA_HOME')
     if given:
         os.environ['JAVA_HOME'] = given   # where JPype looks first
         library = _found_by_jpype()
         if library is None or Path(given).resolve() not in library.resolve().parents:
-            raise RuntimeError(f"There is no Java in {given}, the folder in ERRORENGINE_JAVA_HOME (.env): it is the "
-                               "one that contains bin")
+            raise RuntimeError(f"There is no Java in {given}, the folder in ERRORENGINE_JAVA_HOME (.env): it must be "
+                               "the folder that contains bin")
         return library
     old = None
     for library in _candidates():
@@ -88,7 +90,10 @@ def find_java() -> Path:
 
 
 def _candidates():
-    """What JPype finds (JAVA_HOME, then the usual places), the Java in the PATH, the installed ones, newest first."""
+    """
+    The Java that JPype finds (JAVA_HOME, then the usual places), the one in the PATH, then the installed ones, newest
+    first.
+    """
     yield _found_by_jpype()
     in_path = shutil.which('java')
     if in_path:
@@ -106,7 +111,9 @@ def _found_by_jpype():
 
 
 def version(library: Path) -> int:
-    """The version of the Java this library is part of, as 21; 1 or 0 for the old ones ("1.8.0", or not said)."""
+    """
+    The version of the Java that this library is part of, such as 21; 1 or 0 for the old ones ("1.8.0", or no version).
+    """
     for folder in library.parents[:4]:
         try:
             text = (folder / 'release').read_text(encoding='utf-8', errors='replace')

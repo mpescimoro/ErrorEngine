@@ -1,13 +1,14 @@
 """
-Helpers: the configured time zone, texts and rows, secrets out of messages, the server log file, the addresses
-not called.
+Helpers: the configured time zone, texts and rows, secrets kept out of messages, the server log file, the addresses that
+are never called.
 """
 import ipaddress
 import logging
-import os
 import re
 import socket
 from datetime import datetime, timezone, time, timedelta
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
@@ -17,81 +18,55 @@ from urllib3.util import parse_url
 
 
 def get_configured_timezone():
-    """The ZoneInfo of TIMEZONE; UTC when it is empty, or not a time zone, which the log says at startup."""
-    name = current_app.config['TIMEZONE'] or 'UTC'
-    try:
-        return ZoneInfo(name)
-    except Exception:
-        return ZoneInfo('UTC')
+    """TIMEZONE as a ZoneInfo, which create_app() has already checked."""
+    return ZoneInfo(current_app.config['TIMEZONE'])
 
 
 def get_local_now():
-    """
-    Current time in the configured time zone, naive: for schedules and time windows.
-    """
-    tz = get_configured_timezone()
-    return datetime.now(timezone.utc).astimezone(tz).replace(tzinfo=None)
+    """The current time in the configured time zone, naive: for schedules and time windows."""
+    return utc_to_local(get_utc_now())
 
 
 def get_utc_now():
-    """Current UTC time, naive: the dates stored in the database."""
+    """The current UTC time, naive, like the dates stored in the database."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def utc_to_local(utc_dt):
     """Naive UTC datetime to naive local datetime."""
-    if utc_dt is None:
-        return None
-
-    tz = get_configured_timezone()
-
-    utc_aware = utc_dt.replace(tzinfo=timezone.utc)
-    return utc_aware.astimezone(tz).replace(tzinfo=None)
+    return utc_dt.replace(tzinfo=timezone.utc).astimezone(get_configured_timezone()).replace(tzinfo=None)
 
 
 def local_to_utc(local_dt):
     """Naive local datetime to naive UTC datetime."""
-    if local_dt is None:
-        return None
-
-    tz = get_configured_timezone()
-
-    local_aware = local_dt.replace(tzinfo=tz)
-    return local_aware.astimezone(timezone.utc).replace(tzinfo=None)
+    return local_dt.replace(tzinfo=get_configured_timezone()).astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def local_day_start_utc(days_ago=0):
-    """
-    Midnight of a local day (days_ago: 0 today, 1 yesterday...) as naive UTC,
-    to compare with the stored dates.
-    """
+    """Midnight of a local day (days_ago: 0 today, 1 yesterday...) as naive UTC, to compare with the stored dates."""
     day = get_local_now().date() - timedelta(days=days_ago)
     return local_to_utc(datetime.combine(day, time.min))
 
 
 def format_local(utc_dt, fmt='%d/%m/%Y %H:%M'):
-    """UTC datetime as text in the configured time zone ('' for None)."""
-    if utc_dt is None:
-        return ''
-
-    local_dt = utc_to_local(utc_dt)
-    return local_dt.strftime(fmt)
+    """A UTC datetime as text in the configured time zone ('' for None)."""
+    return utc_to_local(utc_dt).strftime(fmt) if utc_dt else ''
 
 
 def format_local_now(fmt='%d/%m/%Y %H:%M:%S'):
-    """Current local time as text."""
+    """The current local time as text."""
     return get_local_now().strftime(fmt)
 
 
 def utc_iso(utc_dt) -> str:
-    """Naive UTC datetime as ISO 8601 ending in Z (2026-11-13T17:00:00Z): it says it is UTC."""
+    """A naive UTC datetime in ISO 8601, with the final Z that says it is UTC (2026-11-13T17:00:00Z)."""
     return utc_dt.replace(microsecond=0).isoformat() + 'Z'
 
 
 # --- Texts and rows ---
 
 def comma_list(text) -> list:
-    """The items of a comma-separated text, without blanks and empty ones."""
+    """The items of a comma-separated text, without spaces around them and without the empty ones."""
     return [item.strip() for item in (text or '').split(',') if item.strip()]
 
 
@@ -102,16 +77,16 @@ def counted(number: int, one: str, more: str = '') -> str:
 
 def whole_text(text: str) -> str:
     """
-    The text with a ? where half a character is left, as an API that cuts a text at a length leaves it in the middle
-    of an emoji: no database, email or channel takes it.
+    The text with a ? in place of half a character: an API leaves one when it cuts a text in the middle of an emoji, and
+    no database, email or channel accepts it.
     """
     return text.encode('utf-8', 'replace').decode('utf-8')
 
 
 def page_link(query, errors: bool = False) -> str:
     """
-    The page of ErrorEngine that a notification is about: the active errors of a query, the query, or the dashboard
-    when it is about no saved query. Empty without ERRORENGINE_URL.
+    The page of ErrorEngine that a notification links: the active errors of a query, the query itself, or the dashboard
+    when it is not about a saved query. Empty without ERRORENGINE_URL.
     """
     address = current_app.config['URL']
     if not address:
@@ -122,7 +97,7 @@ def page_link(query, errors: bool = False) -> str:
 
 
 def field_value(row: dict, name: str):
-    """The value of a column of a row, whatever the case of its name; None when it is not there."""
+    """The value of a column in a row, whatever the case of its name; None when it is not there."""
     return next((value for key, value in row.items() if key.upper() == name.upper()), None)
 
 
@@ -132,7 +107,7 @@ _URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I)
 
 
 def _looks_like_a_secret(segment: str) -> bool:
-    """A long path segment of letters and digits (a token, a key, a signature)."""
+    """Whether a part of a path looks like a token, a key or a signature: long, with letters and digits."""
     return (len(segment) >= 24 and re.fullmatch(r'[A-Za-z0-9._~%@:-]+', segment) is not None
             and any(c.isdigit() for c in segment) and any(c.isalpha() for c in segment))
 
@@ -154,9 +129,9 @@ def _redact_url(url: str) -> str:
 
 def _known_texts(values) -> list:
     """
-    Each value, its words (a message can write the blanks between them its own way, as \\n) and, of an address, its
-    path and query, as saved and as sent (percent-encoded): the longest first, an address before its path. Under 4
-    characters a text holds no secret, and would mask pieces of the message.
+    Each secret in the forms a message can have it: the text, its words (the spaces between them can be written in other
+    ways, such as \\n) and, for an address, its path and query, as saved and as sent (percent-encoded). The longest come
+    first, and an address before its path. Under 4 characters a text is no secret, and would hide pieces of the message.
     """
     texts = set()
     for value in values:
@@ -175,11 +150,10 @@ def _known_texts(values) -> list:
 
 def redact_secrets(text, known=()):
     """
-    Hides what may be a secret in the URLs inside a text: query string values,
-    user and password, the Telegram bot token, long tokens in the path.
-    The host and the rest of the path stay, so the message still says what failed.
-    known: the secrets in hand (the address, token and headers of a channel), hidden first and exactly, as the
-    guesses miss what does not look like a token: /hooks/catch/1234567/abcde12/ becomes /***.
+    Hides what may be a secret in the URLs inside a text: query string values, user and password, the bot token of
+    Telegram, long tokens in the path. The host and the rest of the path stay, so the message still says what failed.
+    known: the secrets of a channel (address, token, headers), hidden first and exactly, because the guesses miss what
+    does not look like a token: /hooks/catch/1234567/abcde12/ becomes /***.
     """
     if not text:
         return text
@@ -194,12 +168,14 @@ def redact_secrets(text, known=()):
 
 
 def first_line(error) -> str:
-    """What an error says in its first line, without secrets: the others, as SQLAlchemy adds, hold the statement."""
+    """
+    The first line of an error, without secrets: the next ones, in the errors of SQLAlchemy, contain the statement.
+    """
     return redact_secrets((str(error).splitlines() or [''])[0])
 
 
 class RedactSecretsFilter(logging.Filter):
-    """Logging filter: the same hiding for every log line, tracebacks included."""
+    """Logging filter that hides the same secrets in every line of the log, tracebacks included."""
 
     def filter(self, record):
         message = redact_secrets(record.getMessage())
@@ -215,8 +191,8 @@ def install_log_redaction():
     for handler in logging.getLogger().handlers:
         if not any(isinstance(f, RedactSecretsFilter) for f in handler.filters):
             handler.addFilter(RedactSecretsFilter())
-    # With LOG_LEVEL=DEBUG urllib3 writes the path of every request alone, which no filter tells from other texts: in
-    # the addresses of many webhooks it is the secret
+    # With LOG_LEVEL=DEBUG urllib3 logs the path of every request without its host, and no filter can tell it from other
+    # text. In the addresses of many webhooks the path is the secret
     logging.getLogger('urllib3').setLevel(logging.INFO)
 
 
@@ -235,37 +211,18 @@ def format_size(size) -> str:
 
 
 def server_log_info():
-    """
-    The log file this process writes, with its rotated copies: path, number of files,
-    total size and rotation rule. None when the log goes only to the console
-    (development server).
-    """
-    null_device = os.path.abspath(os.devnull)   # e.g. the one pytest attaches: not a log file
-    handler = next((h for h in logging.getLogger().handlers
-                    if isinstance(h, logging.FileHandler) and h.baseFilename != null_device), None)
+    """The log file of serve.py with its rotated copies, for Settings; None when the log goes only to the console."""
+    handler = next((h for h in logging.getLogger().handlers if isinstance(h, RotatingFileHandler)), None)
     if handler is None:
         return None
-    path = handler.baseFilename
-    max_bytes = getattr(handler, 'maxBytes', 0)
-    backups = getattr(handler, 'backupCount', 0)
-    sizes = []
-    for name in [path] + [f"{path}.{i}" for i in range(1, backups + 1)]:
-        try:
-            sizes.append(os.path.getsize(name))
-        except OSError:  # not created yet, or not rotated that many times
-            pass
-    return {
-        'path': path,
-        'files': len(sizes),
-        'size': format_size(sum(sizes)),
-        # RotatingFileHandler: no rotation when either value is 0
-        'rotation': (f"new file every {format_size(max_bytes)}, the last {backups} kept"
-                     if max_bytes and backups else "no rotation, the file keeps growing"),
-    }
+    path = Path(handler.baseFilename)
+    files = [path, *path.parent.glob(f'{path.name}.*')]
+    return {'path': str(path), 'files': len(files), 'size': format_size(sum(file.stat().st_size for file in files)),
+            'rotation': f'new file every {format_size(handler.maxBytes)}, the last {handler.backupCount} kept'}
 
 
 def reached_from_other_computers(host: str) -> bool:
-    """Whether the address the server listens on can be reached from other computers (0.0.0.0, a name)."""
+    """Whether other computers can reach the address that the server listens on (0.0.0.0, a name)."""
     try:
         return not ipaddress.ip_address(host.strip()).is_loopback
     except ValueError:
@@ -274,7 +231,7 @@ def reached_from_other_computers(host: str) -> bool:
 
 # --- Addresses called: HTTP sources and channels ---
 
-# The answers that send the request elsewhere: HTTP sources and webhooks do not follow them
+# Answers that send the request elsewhere: HTTP sources and channels do not follow them
 REDIRECTS = (301, 302, 303, 307, 308)
 
 # Cloud metadata services outside the link-local network (169.254.0.0/16 and fe80::/10, refused as a whole)
@@ -284,32 +241,20 @@ METADATA_ADDRESSES = {ipaddress.ip_address('100.100.100.200'),   # Alibaba Cloud
 
 def forbidden_destination(url):
     """
-    Why an HTTP source, a webhook or Teams does not call this address; None when it does. Link-local addresses
-    are where cloud servers have their metadata service (169.254.169.254), which gives the credentials of the
-    machine: a source pointed there would show them. Loopback and private networks stay allowed, the usual
-    home of the APIs ErrorEngine reads. A name is resolved here and requests resolves it again to connect:
-    a DNS that changes its answer in between is not stopped, nor a proxy that resolves names itself.
+    Why an HTTP source or a channel must not call this address; None when it can. At link-local addresses cloud servers
+    have their metadata service (169.254.169.254), which gives out the credentials of the machine: a source that points
+    there would show them. Loopback and private networks are allowed, because the APIs that ErrorEngine reads are
+    usually there.
     """
     try:
         host = parse_url((url or '').strip()).host
-    except ValueError:
-        return None   # requests says what is wrong with the address
-    if not host:
-        return None
-    host = host.strip('[]')
-    try:
-        addresses = [ipaddress.ip_address(host.split('%')[0])]
-    except ValueError:   # a name, or an address written otherwise (2852039166)
-        try:
-            addresses = [ipaddress.ip_address(info[4][0].split('%')[0])
-                         for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
-        except (OSError, UnicodeError, ValueError):
-            return None   # not resolved here: requests fails the same way, or a proxy resolves it
-    for address in addresses:
-        if address.version == 6 and address.ipv4_mapped:
-            address = address.ipv4_mapped
+        found = socket.getaddrinfo(host.strip('[]'), None, proto=socket.IPPROTO_TCP) if host else []
+    except (OSError, ValueError):
+        return None   # requests will say what is wrong with the address, or a proxy resolves the name
+    for *_, (address, *_) in found:
+        address = ipaddress.ip_address(address.split('%')[0])
+        address = getattr(address, 'ipv4_mapped', None) or address
         if address.is_link_local or address in METADATA_ADDRESSES:
-            shown = host if host == str(address) else f'{host} ({address})'
-            return (f"The address {shown} is link-local or a cloud metadata service, which gives the "
-                    "credentials of the machine: ErrorEngine does not call it")
+            return (f"The address {host} is link-local or a cloud metadata service, which gives the credentials of "
+                    "the machine: ErrorEngine does not call it")
     return None

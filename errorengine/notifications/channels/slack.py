@@ -31,24 +31,22 @@ class Slack(CardChannel):
             f"Query: {query.name}",
             f"{'Errors still active' if reminder else 'New errors'}: {len(errors)}",
             f"Time: {format_local_now('%d/%m/%Y %H:%M')}",
+            "",
+            *(f"• {preview(error)}" for error in errors[:5]),
         ]
-        if errors:
-            lines.append("")
-            lines += [f"• {preview(error)}" for error in errors[:5]]
-            if len(errors) > 5:
-                lines.append(f"...and {len(errors) - 5} more")
+        if len(errors) > 5:
+            lines.append(f"...and {len(errors) - 5} more")
         title = "ErrorEngine: reminder" if reminder else "ErrorEngine"
-        summary = f"{len(errors)} {'errors still active' if reminder else 'new errors'} in {query.name}"
-        return self._plain(title, lines, summary, message.link)
+        return self._plain(title, lines, f'{message.how_many} in {query.name}', message.link)
 
     @staticmethod
     def _plain(title: str, lines: list, summary: str = None, link: str = '') -> dict:
         """
-        In plain text, so that a value with * or <...> in it does not format, mention or link; the link to
-        ErrorEngine apart. The notification shows the title, and the summary after it.
+        The message in plain text, where a value with * or <...> in it does not format, mention or link anything. Only
+        the link to ErrorEngine is formatted, in a block of its own. The notification shows the title, then the summary.
         """
         def markup_off(text: str) -> str:
-            # In the notification text Slack reads &, < and > as markup: <!channel> would call everyone
+            # In the text of the notification Slack reads &, < and > as markup: <!channel> would call everyone
             return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
         blocks = [
             {'type': 'header', 'text': {'type': 'plain_text', 'text': title[:150], 'emoji': False}},

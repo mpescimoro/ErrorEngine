@@ -1,21 +1,21 @@
-# ErrorEngine in Docker, from its folder:
+# ErrorEngine in Docker, from this folder:
 #   docker compose run --rm errorengine --set-password   the first time, to choose the password
 #   docker compose up -d
-# Leave this file as it is: your settings go in compose.override.yaml, which Docker adds to it and an update does not
-# touch (docs/installation.md, Docker)
-name: errorengine   # of the volume too: the data stay the same if this folder moves or changes its name
+# Leave this file as it is. Your settings go in compose.override.yaml, which Docker reads together with it and an update
+# does not touch (docs/installation.md, Docker)
+name: errorengine   # the volume takes it too: the data stays the same if this folder moves or changes its name
 services:
   errorengine:
     build: .
-    pull_policy: build   # at every "up", so that it starts what is in this folder, as after an update
+    pull_policy: build   # at every "up", so that after an update it starts what is in this folder
     ports:
-      - "127.0.0.1:5000:5000"   # only this computer reaches it
+      - "127.0.0.1:5000:5000"   # only this computer can reach it
     extra_hosts:
       - "host.docker.internal:host-gateway"   # the name of this computer, for a database on it
     volumes:
       - data:/data
     restart: unless-stopped
-    stop_grace_period: 90s   # the queries that are running finish first
+    stop_grace_period: 90s   # for the queries that are running to finish
 
 volumes:
   data:

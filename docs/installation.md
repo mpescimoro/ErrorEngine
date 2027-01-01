@@ -7,7 +7,7 @@ Once it runs, you can [open it from other computers](#from-other-computers), [up
 ## Windows
 
 1. Install [Python](https://www.python.org/downloads/).
-2. Download ErrorEngine from [GitHub](https://github.com/mpescimoro/ErrorEngine), with *Code* → *Download ZIP*. Unpack it and move its folder to `C:\ErrorEngine`.
+2. Download [ErrorEngine](https://github.com/mpescimoro/ErrorEngine/archive/refs/heads/stable.zip). Unpack it and move its folder to `C:\ErrorEngine`.
 3. Open the folder and double-click `start.bat`. If Windows warns that the file comes from the Internet, choose to run it. The first time it installs what ErrorEngine needs, which takes a few minutes, and asks you to choose the password of the user `admin`.
 4. Open http://127.0.0.1:5000 and sign in. Next, create [your first monitor](getting-started.md).
 
@@ -43,11 +43,11 @@ To remove the task, run `Unregister-ScheduledTask -TaskName ErrorEngine`.
 
 ## Linux
 
-These commands are for Debian and Ubuntu. To try ErrorEngine, run them in a folder of yours:
+These commands are for Debian and Ubuntu. To try ErrorEngine, run them in your home folder:
 
 ```bash
 sudo apt install python3 python3-venv git
-git clone https://github.com/mpescimoro/ErrorEngine.git
+git clone --branch stable https://github.com/mpescimoro/ErrorEngine.git
 bash ErrorEngine/start.sh
 ```
 
@@ -63,7 +63,7 @@ These commands install ErrorEngine in `/opt/errorengine`, with an account of its
 
 ```bash
 sudo apt install python3 python3-venv git
-sudo git clone https://github.com/mpescimoro/ErrorEngine.git /opt/errorengine
+sudo git clone --branch stable https://github.com/mpescimoro/ErrorEngine.git /opt/errorengine
 sudo useradd --system --home-dir /opt/errorengine errorengine
 sudo chown -R errorengine: /opt/errorengine
 sudo -H -u errorengine bash /opt/errorengine/start.sh --set-password
@@ -94,14 +94,14 @@ END
 sudo systemctl enable --now errorengine
 ```
 
-After a change in `.env`, run `sudo systemctl restart errorengine`. To see how the service is, run `systemctl status errorengine`.
+After a change in `.env`, run `sudo systemctl restart errorengine`. To see the state of the service, run `systemctl status errorengine`.
 
 If the server has no screen, reach it through SSH from your computer: run `ssh -L 5000:127.0.0.1:5000 name-of-the-server`, then open http://127.0.0.1:5000 in your browser.
 
 ## Docker
 
 ```bash
-git clone https://github.com/mpescimoro/ErrorEngine.git
+git clone --branch stable https://github.com/mpescimoro/ErrorEngine.git
 cd ErrorEngine
 docker compose run --rm errorengine --set-password
 docker compose up -d
@@ -109,7 +109,7 @@ docker compose up -d
 
 The third command builds the image, which takes a few minutes, and asks you to choose the password of the user `admin`. Then open http://127.0.0.1:5000 and sign in. From now on ErrorEngine starts together with Docker.
 
-Your settings go in a file that you create next to `compose.yaml`, called `compose.override.yaml`. Start with your time zone, because the dates and the schedules are in UTC until you set it. You can add any other of the [settings](configuration.md#settings). If a value contains `$`, write it twice.
+Your settings go in a file that you create next to `compose.yaml`, called `compose.override.yaml`. Start with your time zone, because the dates and the schedules are in UTC until you set it. You can add any other of the [settings](configuration.md#settings). If a value contains `$`, write `$$`.
 
 ```yaml
 services:
@@ -165,7 +165,7 @@ ERRORENGINE_HTTPS=true
 ERRORENGINE_TRUSTED_PROXY=127.0.0.1
 ```
 
-With `ERRORENGINE_HTTPS=true` users can sign in only from an `https://` address, or from the computer of ErrorEngine. `ERRORENGINE_TRUSTED_PROXY` is the address of the proxy, the only one that can say who the users are. With Docker write `"*"` instead: the proxy arrives from an address of Docker, and nothing else reaches the port.
+With `ERRORENGINE_HTTPS=true` users can sign in only from an `https://` address, or from the computer of ErrorEngine. `ERRORENGINE_TRUSTED_PROXY` is the address of the proxy: ErrorEngine lets only this address say where the users come from. With Docker write `"*"` instead, because the requests of the proxy arrive from an address of Docker, and nothing else can reach the port.
 
 To check, sign in from another computer. The log must show `Login: admin from …` with the address of that computer, not of the proxy.
 
@@ -195,7 +195,7 @@ server {
 
 ### Without HTTPS
 
-Do this only on a network you trust. The password travels in clear, and the log says so at every start.
+Do this only on a network you trust. The password travels unencrypted, and the log says so at every start.
 
 ```
 ERRORENGINE_HOST=0.0.0.0
@@ -228,14 +228,14 @@ First read the entries of the [CHANGELOG](../CHANGELOG.md) that are newer than y
 Stop-ScheduledTask -TaskName ErrorEngine
 cd C:\ErrorEngine
 $zip = "$env:TEMP\ErrorEngine.zip"
-Invoke-WebRequest https://github.com/mpescimoro/ErrorEngine/archive/refs/heads/main.zip -OutFile $zip -UseBasicParsing
+Invoke-WebRequest https://github.com/mpescimoro/ErrorEngine/archive/refs/heads/stable.zip -OutFile $zip -UseBasicParsing
 Expand-Archive $zip $env:TEMP -Force
-Copy-Item $env:TEMP\ErrorEngine-main\* . -Recurse -Force
+Copy-Item $env:TEMP\ErrorEngine-stable\* . -Recurse -Force
 .\start.bat --backup
 Start-ScheduledTask -TaskName ErrorEngine
 ```
 
-If you start ErrorEngine by hand, close its window instead of running the first line, and double-click `start.bat` instead of running the last one. If you got it with git, `git pull` replaces the four lines that start from `$zip`.
+If you start ErrorEngine by hand, close its window instead of running the first line, and double-click `start.bat` instead of running the last one. If you got it with git, `git pull` replaces the four lines from `$zip` to `Copy-Item`.
 
 **Linux**:
 
@@ -254,7 +254,7 @@ git pull
 docker compose up -d
 ```
 
-An update does not touch `.env`, the database, `lib/jt400.jar`, your email templates, `requirements-override.txt` and `compose.override.yaml`.
+An update does not touch `.env`, the database, `lib/jt400.jar`, your email templates, `requirements-override.txt` or `compose.override.yaml`.
 
 The new version updates the database at its first start, and the log names each change (`Database updated: …`). If a change fails, the database stays as it was and ErrorEngine does not start.
 
@@ -272,11 +272,11 @@ If ErrorEngine stops and says that the database is of an older version, replace 
 | **Linux** | `bash start.sh --backup` | `bash start.sh --restore FILE` |
 | **Docker** | `docker compose exec errorengine python serve.py --backup` | `docker compose run --rm errorengine --restore FILE` |
 
-If ErrorEngine is a service of Linux, run the commands with its account: `sudo -H -u errorengine bash /opt/errorengine/start.sh --backup`.
+If ErrorEngine runs as a service on Linux, run the commands with its account: `sudo -H -u errorengine bash /opt/errorengine/start.sh --backup`.
 
 The backup copies the database while ErrorEngine runs, checks the copy, and puts it in `instance/backups` with the date in its name. You can also give it a place: `--backup FOLDER` uses another folder, and `--backup FILE`, with a name that ends in `.db`, replaces the same file every time.
 
-**Keep a copy of `.env` too, in another place.** The passwords in the backup are encrypted, and only the key in `.env` can read them. The rest of the backup is in clear, so protect it like the databases you read.
+**Keep a copy of `.env` too, in another place.** The passwords in the backup are encrypted, and only the key in `.env` can read them. The rest of the backup is not encrypted, so protect it like the databases you read.
 
 The restore checks the file, puts it in place of the database, and keeps the replaced database among the backups.
 
@@ -299,7 +299,7 @@ echo '30 2 * * * errorengine /opt/errorengine/venv/bin/python /opt/errorengine/s
 
 With Docker, the command for cron is `docker compose -f /path/of/ErrorEngine/compose.yaml exec -T errorengine python serve.py --backup`.
 
-Old backups stay until you delete them. This line, added to the same file of cron, deletes those older than 30 days:
+Old backups stay until you delete them. This command adds a line to the same cron file, which deletes those older than 30 days:
 
 ```bash
 echo '0 3 * * * errorengine find /opt/errorengine/instance/backups -name "*.db" -mtime +30 -delete' | sudo tee -a /etc/cron.d/errorengine

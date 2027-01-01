@@ -2,7 +2,7 @@
 
 The settings are in `.env`, in the folder of ErrorEngine. The first start creates the file and fills in the password, the key and the time zone. With Docker the settings go in `compose.override.yaml` instead, see [Docker](installation.md#docker). Restart ErrorEngine after a change.
 
-A setting that is not valid, such as a number out of its range, stops ErrorEngine at startup with a message that names it.
+A setting that is not valid, such as a number out of its range, stops ErrorEngine at startup with a message that names it. Only `TIMEZONE` and `LOG_LEVEL` do not: with a wrong one ErrorEngine uses the default, and the log says so.
 
 ## Settings
 
@@ -21,7 +21,7 @@ Only the first two settings are required, and the first start writes both. The o
 | `ERRORENGINE_PORT` | `5000` | Port the server listens on |
 | `ERRORENGINE_HTTPS` | `false` | `true` when users open ErrorEngine with `https://`, see [With HTTPS](installation.md#with-https) |
 | `ERRORENGINE_TRUSTED_PROXY` | — | Address of the reverse proxy, see [With HTTPS](installation.md#with-https) |
-| `ERRORENGINE_THREADS` | `4` | Requests handled at the same time. Raise it if the pages wait while somebody tests slow queries |
+| `ERRORENGINE_THREADS` | `4` | Requests handled at the same time. Raise it if many people use the pages together |
 
 ### Time and data
 
@@ -58,7 +58,7 @@ A check that goes past one of these limits fails, and the run log says which one
 | `MAIL_PORT` | `587` | Port of the server. The default is `465` with `ssl` and `25` with `none` |
 | `MAIL_SECURITY` | `starttls` | `starttls`, `ssl` or `none`. The default is `ssl` on port 465 |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | — | Account on the server. Leave both empty for a relay without login |
-| `MAIL_DEFAULT_SENDER` | `MAIL_USERNAME` | Address the emails are sent from |
+| `MAIL_DEFAULT_SENDER` | `MAIL_USERNAME` | Address the emails are sent from, with a name if you like: `ErrorEngine <alerts@example.com>` |
 | `MAIL_CA_FILE` | — | Certificate of the CA of an internal server, see [Internal certificates](#internal-certificates) |
 | `MAIL_TIMEOUT_SECONDS` | `30` | Longest wait for the email server |
 | `M365_TENANT_ID`, `M365_CLIENT_ID` | — | Microsoft 365: directory (tenant) ID and application (client) ID |
@@ -79,7 +79,7 @@ A check that goes past one of these limits fails, and the run log says which one
 
 ErrorEngine has a single user, `admin` unless `ERRORENGINE_USER` says otherwise. The first start asks for the password and saves only its hash.
 
-To choose a new password, also when nobody remembers the old one, run the command below in the folder of ErrorEngine, then restart ErrorEngine:
+To choose a new password, even when nobody remembers the old one, run the command below in the folder of ErrorEngine, then restart ErrorEngine:
 
 | On | Command |
 |----|---------|
@@ -101,25 +101,27 @@ The passwords of the connections, and the secrets of the HTTP sources and of the
 
 **Save a copy of the key in a password manager.** Without it, nobody can read those passwords any more.
 
-Only these secrets are encrypted. The rows that your queries return, with any personal data in them, are in clear in the database and in its backups.
+Only these secrets are encrypted. The rows that your queries return, with any personal data in them, are not encrypted, in the database or in its backups.
 
 ### In the forms
 
 A saved secret is never shown again. Leave its field empty to keep it, and leave `(saved)` as the value of a saved header. If you change the server of a connection or of an address, the form asks for the secret again: it goes only to the server it was typed for.
 
-The URL of an HTTP source is saved and shown in clear. Write tokens and passwords in their own fields.
+The URL of an HTTP source is saved and shown as it is, so write tokens and passwords in their own fields.
 
 ### If the key is lost
 
-With a wrong key ErrorEngine starts, and the log names the connections, queries and channels whose secrets it cannot read. Put the right key back in `.env`, or type those secrets again in their forms. With no key at all, it does not start.
+With a wrong key ErrorEngine starts, and the log names the connections, queries and channels whose secrets it cannot read. Put the right key back in `.env`, or type those secrets again in their forms.
+
+With no key at all, it does not start. If you have no copy, the command of [Changing the key](#changing-the-key) writes a new one. Then type the secrets again in their forms.
 
 ### Changing the key
 
 Change the key if somebody else may have read it. Run `.\start.bat --change-key` (`bash start.sh --change-key`, or `docker compose run --rm errorengine --change-key`), then restart ErrorEngine. It encrypts everything again with the new key, and the log says when you can remove the old one from `.env`.
 
-This rewrites the database file and needs free disk space of about twice its size. If there is not enough, the log says how much to free, and ErrorEngine tries again at the next start.
+This rewrites the database file and needs free disk space of about twice its size. If there is not enough, the log says so, and ErrorEngine tries again at the next start. Until then keep both keys in `.env`.
 
-A backup can be read only with the key of its time. Keep an old key for as long as you keep its backups.
+A backup can be read only with the key that was in use when it was made. Keep an old key for as long as you keep its backups.
 
 ### Moving the database
 
@@ -143,7 +145,7 @@ The drivers of every database are installed, except `ibm_db`, which takes 135 MB
 | PostgreSQL | `psycopg[binary]` | 5432 | |
 | MySQL / MariaDB | `PyMySQL` | 3306 | |
 | SQL Server | `pymssql` | 1433 | |
-| IBM i (AS/400) | `JPype1` + JT400 | | Needs Java 11 and `lib/jt400.jar`, see [IBM i](ibmi-driver.md). No `;` in the host, the library or the user name |
+| IBM i (AS/400) | `JPype1` + JT400 | | Needs Java 11 or later and `lib/jt400.jar`, see [IBM i](ibmi-driver.md). No `;` in the host, the library or the user name |
 | AS/400 (DB2) | `ibm_db` | 446 | Not installed by default. Needs a DB2 Connect license. No `;` in the host, the database, the user name or the password |
 
 **Port** is the one used when the connection leaves it empty.
@@ -154,7 +156,7 @@ The tests of every version run on real PostgreSQL, MySQL and MariaDB servers. Th
 
 1. Copy `requirements-drivers.txt` as `requirements-override.txt`, in the same folder.
 2. In the copy, delete the lines of the drivers you do not need. For `ibm_db`, remove the `#` in front of its line.
-3. Start ErrorEngine with `start.bat`, `start.sh` or `docker compose up -d`, which install them. Where it runs as a service, run `.\start.bat --backup` or `bash start.sh --backup`, then restart the service.
+3. Start ErrorEngine with `start.bat`, `start.sh` or `docker compose up -d`, which install them. Where it runs as a service, `.\start.bat --backup` or `bash start.sh --backup` installs them too: run it, then restart the service.
 
 ErrorEngine uses your copy from then on, and an update does not touch it. A driver that is already installed stays until you delete the `venv` folder, which the next start creates again.
 
@@ -162,20 +164,20 @@ ErrorEngine uses your copy from then on, and an update does not touch it. A driv
 
 Give ErrorEngine a database user that can only read. It is the only complete protection.
 
-ErrorEngine adds its own. It refuses a query that contains INSERT, UPDATE, DELETE, EXEC, CALL or any other statement that changes data, and the message names it. To run such a query on purpose, turn on **Allow statements that change data** in its connection. Each save of the query then asks for a confirmation, and the changes are kept at every check and at every test.
+ErrorEngine adds a protection of its own. It refuses a query that contains INSERT, UPDATE, DELETE, EXEC, CALL or any other statement that changes data, and the message names it. To run such a query on purpose, turn on **Allow statements that change data** in its connection. Each save of the query then asks for a confirmation, and the changes are kept at every check and at every test.
 
 This check reads the text of the query, so it stops mistakes, not somebody who tries to get around it. Below the check, each database adds what it can:
 
-- **PostgreSQL** runs the query in a read-only transaction, as a single statement, also through PgBouncer. The server refuses any change, except those of a function that opens a connection of its own, such as `dblink`.
+- **PostgreSQL** runs the query in a read-only transaction, as a single statement, even through PgBouncer. The server refuses any change, except those of a function that opens a connection of its own, such as `dblink`.
 - **MySQL / MariaDB** runs the query in a read-only transaction, as a single statement. The server refuses changes to the tables. It would accept `CREATE`, `DROP` and `SELECT ... INTO OUTFILE`, which only the check and the privileges of the user stop.
 - **Oracle** and **SQL Server** undo what the query changed, when it ends. In a SQL Server query, `COMMIT`, `KILL`, `BACKUP` and similar words are refused wherever they are, because its statements need no `;` between them.
 - **SQLite** opens the file in a mode that refuses every change.
 - **IBM i (AS/400)** saves each statement as it runs. The driver sends only those that start with SELECT, WITH or VALUES, but a SELECT can still call a function that acts, such as `QSYS2.QCMDEXC`.
-- **AS/400 (DB2)** saves each statement as it runs, with only the check above it.
+- **AS/400 (DB2)** saves each statement as it runs, and has only the check above.
 
 ### Encryption of the connections
 
-PostgreSQL and MySQL connections are encrypted when the server offers TLS, without checking its certificate. With SQL Server only the sign-in is encrypted, unless the server asks for more. The connections to Oracle, IBM i and DB2 are in clear. Read a database over a network you trust, or through a VPN.
+PostgreSQL and MySQL connections are encrypted when the server offers TLS, without checking its certificate. With SQL Server only the sign-in is encrypted, unless the server asks for more. The connections to Oracle, IBM i and DB2 are not encrypted. Read a database over a network you trust, or through a VPN.
 
 ## Internal certificates
 

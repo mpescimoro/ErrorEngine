@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_error.html" import delivery_state, error_actions, error_fields, error_state %}
+{% from "_parts.html" import stat_card %}
 {% from "_query.html" import query_interval, query_source, query_status_badge %}
 
 {% block title %}{{ query.name }} - ErrorEngine{% endblock %}
@@ -72,78 +73,26 @@
 
 <!-- Stats Row -->
 <div class="grid grid-cols-4 gap-md mb-xl">
-    <div class="card stat-card">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Active errors</div>
-                    <div class="stat-value">{{ active_error_count }}</div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-exclamation-triangle"></i>
-                </div>
-            </div>
-        </div>
-    </div>
+    {% call stat_card('Active errors', 'exclamation-triangle') %}
+    <div class="stat-value">{{ active_error_count }}</div>
+    {% endcall %}
 
-    <div class="card stat-card stat-success">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Last check</div>
-                    <div class="stat-value text-xl">
-                        {% if query.last_check_at %}
-                        {{ query.last_check_at|localtime('%H:%M') }}
-                        {% else %}
-                        Never
-                        {% endif %}
-                    </div>
-                    {% if query.last_check_at %}
-                    <div class="text-muted text-xs">
-                        {{ query.last_check_at|localtime('%d/%m/%y') }}
-                    </div>
-                    {% endif %}
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-clock-history"></i>
-                </div>
-            </div>
-        </div>
-    </div>
+    {% call stat_card('Last check', 'clock-history', 'success') %}
+    <div class="stat-value text-xl">{{ query.last_check_at|localtime('%H:%M') or 'Never' }}</div>
+    {% if query.last_check_at %}
+    <div class="text-muted text-xs">{{ query.last_check_at|localtime('%d/%m/%y') }}</div>
+    {% endif %}
+    {% endcall %}
 
-    <div class="card stat-card stat-info">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Interval</div>
-                    <div class="stat-value text-xl">{{ query_interval(query) }}</div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-arrow-repeat"></i>
-                </div>
-            </div>
-        </div>
-    </div>
+    {% call stat_card('Interval', 'arrow-repeat', 'info') %}
+    <div class="stat-value text-xl">{{ query_interval(query) }}</div>
+    {% endcall %}
 
-    <div class="card stat-card">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Routing rules</div>
-                    <div class="stat-value">
-                        {% if query.routing_enabled %}
-                        {{ query.routing_rules|length }}
-                        {% else %}
-                        <span class="text-muted">Off</span>
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-signpost-split"></i>
-                </div>
-            </div>
-        </div>
+    {% call stat_card('Routing rules', 'signpost-split') %}
+    <div class="stat-value">
+        {% if query.routing_enabled %}{{ query.routing_rules|length }}{% else %}<span class="text-muted">Off</span>{% endif %}
     </div>
+    {% endcall %}
 </div>
 
 <div class="grid grid-main-side">

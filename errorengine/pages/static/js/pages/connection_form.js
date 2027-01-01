@@ -1,4 +1,4 @@
-// The fields the selected type needs, as its driver declares them on the option
+// Shows the fields that the chosen type needs, as its driver declares them on the option
 function showFieldsOfType() {
     const type = document.getElementById('db_type');
     const driver = type.selectedOptions[0].dataset;
@@ -12,7 +12,7 @@ function showFieldsOfType() {
     document.getElementById('databaseHelp').textContent = driver.databaseHelp;
 }
 
-// Connection test
+// Tests the connection as it is in the form
 actions['connection-test-form'] = async (button) => {
     const container = document.getElementById('testResult');
     container.innerHTML = '<div class="flex items-center gap-sm"><div class="spinner"></div> Testing...</div>';
@@ -26,7 +26,7 @@ actions['connection-test-form'] = async (button) => {
         password: document.getElementById('password').value
     };
 
-    // Editing with the password left empty: the fields as typed, with the saved password
+    // For a saved connection, an empty password field means the saved password
     const saved = button.dataset.connectionId;
     const url = saved && !data.password ? `/api/connections/${saved}/test` : '/api/connections/test';
     try {

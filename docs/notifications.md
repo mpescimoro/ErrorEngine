@@ -27,11 +27,11 @@ Gmail needs an app password, which you can create after turning on 2-Step Verifi
 
 Leave `MAIL_USERNAME` empty and set `MAIL_DEFAULT_SENDER`. An internal relay expects this, and so does a Microsoft 365 connector that recognizes your server by its IP address. For the connector, `MAIL_SERVER` is the MX address of your domain (`…mail.protection.outlook.com`) and `MAIL_PORT` is `25`.
 
-If the relay does not support encryption, `MAIL_SECURITY=none` sends the emails in clear. Use it only on the internal network. ErrorEngine never sends a password without encryption.
+If the relay does not support encryption, `MAIL_SECURITY=none` sends the emails unencrypted. Use it only on the internal network. ErrorEngine never sends a password without encryption.
 
 ### Microsoft 365
 
-Microsoft turns off SMTP with a password by default at the end of December 2026. ErrorEngine can send through Microsoft Graph instead, with an application registered in Microsoft Entra ID. It needs no mailbox password, and SMTP can stay off.
+Microsoft is turning off SMTP with a password, starting from the end of January 2027. ErrorEngine can send through Microsoft Graph instead, with an application registered in Microsoft Entra ID. It needs no mailbox password, and SMTP can stay off.
 
 In the Microsoft Entra admin center:
 

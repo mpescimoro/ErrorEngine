@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_channel.html" import channel_icon, channel_type_names %}
+{% from "_parts.html" import secret_hint %}
 
 {% block title %}{{ 'Edit' if editing else 'New' }} query - ErrorEngine{% endblock %}
 
@@ -43,7 +44,7 @@
                                    class="form-control"
                                    id="name"
                                    name="name"
-                                   value="{{ (query.name or '') if query else '' }}"
+                                   value="{{ query.name or '' }}"
                                    placeholder="e.g. Sales order errors"
                                    data-required
                                    data-min-length="3"
@@ -55,12 +56,8 @@
                         <div class="form-group">
                             <label for="source_type" class="form-label">Source type</label>
                             <select class="form-control form-select" id="source_type" name="source_type">
-                                <option value="database" {{ 'selected' if not query or query.source_type != 'http' }}>
-                                    Database
-                                </option>
-                                <option value="http" {{ 'selected' if query and query.source_type == 'http' }}>
-                                    HTTP/REST
-                                </option>
+                                <option value="database">Database</option>
+                                <option value="http" {{ 'selected' if query.source_type == 'http' }}>HTTP/REST</option>
                             </select>
                         </div>
 
@@ -72,7 +69,7 @@
                             <select class="form-control form-select" id="db_connection_id" name="db_connection_id">
                                 <option value="">-- Select a connection --</option>
                                 {% for conn in connections %}
-                                <option value="{{ conn.id }}" {{ 'selected' if query and query.db_connection_id == conn.id }}>
+                                <option value="{{ conn.id }}" {{ 'selected' if query.db_connection_id == conn.id }}>
                                     {{ conn.name }} ({{ driver_labels.get(conn.db_type, conn.db_type|upper) }}{{ ', disabled' if not conn.is_active }})
                                 </option>
                                 {% endfor %}
@@ -87,6 +84,8 @@
                         </div>
 
                         <div class="form-group">
+                            {% set minutes = query.check_interval_minutes if query else 15 %}
+                            {% set in_hours = minutes >= 60 and minutes % 60 == 0 %}
                             <label for="check_interval_value" class="form-label">Check interval</label>
                             <div class="input-group">
                                 <input type="number"
@@ -95,34 +94,34 @@
                                        name="check_interval_value"
                                        min="1"
                                        max="1440"
-                                       value="{{ (query.check_interval_minutes // 60) if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else (query.check_interval_minutes if query else 15) }}"
+                                       value="{{ minutes // 60 if in_hours else minutes }}"
                                        required>
                                 <select class="form-control form-select interval-unit" id="check_interval_unit" name="check_interval_unit"
                                         data-change="interval-limit" aria-label="Unit of the interval">
-                                    <option value="minutes" {{ 'selected' if not query or query.check_interval_minutes < 60 or query.check_interval_minutes % 60 != 0 else '' }}>minutes</option>
-                                    <option value="hours" {{ 'selected' if query and query.check_interval_minutes >= 60 and query.check_interval_minutes % 60 == 0 else '' }}>hours</option>
+                                    <option value="minutes">minutes</option>
+                                    <option value="hours" {{ 'selected' if in_hours }}>hours</option>
                                 </select>
                             </div>
                             <div class="form-text">Maximum 24 hours</div>
                         </div>
                     </div>
 
-                    <div class="form-group mb-0">
+                    <div class="form-group">
                         <label for="description" class="form-label">Description</label>
                         <textarea class="form-control"
                                   id="description"
                                   name="description"
                                   rows="2"
-                                  placeholder="Optional description of the query">{{ (query.description or '') if query else '' }}</textarea>
+                                  placeholder="Optional description of the query">{{ query.description or '' }}</textarea>
                     </div>
 
-                    <div class="form-group">
+                    <div class="form-group mb-0">
                         <label for="tags" class="form-label">Tags</label>
                         <input type="text"
                                class="form-control"
                                id="tags"
                                name="tags"
-                               value="{{ (query.tags or '') if query else '' }}"
+                               value="{{ query.tags or '' }}"
                                placeholder="production, warehouse, system">
                         <div class="form-text">
                             Comma-separated tags to organize your queries.
@@ -152,7 +151,7 @@
                                 id="sql_query"
                                 name="sql_query"
                                 rows="10"
-                                placeholder="SELECT * FROM TABLE WHERE CONDITION">{{ (query.sql_query or '') if query else '' }}</textarea>
+                                placeholder="SELECT * FROM TABLE WHERE CONDITION">{{ query.sql_query or '' }}</textarea>
                         <div class="form-text">
                             SELECT query to run. The SQL dialect depends on the selected database.
                         </div>
@@ -197,13 +196,13 @@
                                    name="source_url"
                                    value="{{ source_config.get('url', '') }}"
                                    placeholder="https://api.example.com/errors">
-                            <div class="form-text">The URL is saved and shown in clear. Write keys and passwords in the fields below.</div>
+                            <div class="form-text">The URL is saved and shown as it is: write keys and passwords in the fields below.</div>
                         </div>
 
                         <div class="form-group">
                             <label for="source_method" class="form-label">Method</label>
                             <select class="form-control form-select" id="source_method" name="source_method">
-                                <option value="GET" {{ 'selected' if source_config.get('method') == 'GET' }}>GET</option>
+                                <option value="GET">GET</option>
                                 <option value="POST" {{ 'selected' if source_config.get('method') == 'POST' }}>POST</option>
                             </select>
                         </div>
@@ -232,8 +231,7 @@
                         <div class="form-group">
                             <label for="source_auth_token" class="form-label">
                                 Token, key or password
-                                {% if token_hint == 'typed' %}<span class="text-muted">(type it again)</span>
-                                {% elif token_hint == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}
+                                {{ secret_hint(token_hint) }}
                             </label>
                             <input type="password"
                                    class="form-control"
@@ -271,7 +269,7 @@
                                       rows="2"
                                       data-no-draft
                                       placeholder='{"Accept": "application/json"}'>{{ headers }}</textarea>
-                            <div class="form-text">Optional. Other headers to send, as a JSON object. The saved values show as <code>(saved)</code>: leave them so to keep them.</div>
+                            <div class="form-text">Optional. Other headers to send, as a JSON object. Saved values show as <code>(saved)</code>: leave them as they are to keep them.</div>
                         </div>
 
                         <div class="form-group col-span-full">
@@ -307,7 +305,7 @@
                                class="form-control"
                                id="key_fields"
                                name="key_fields"
-                               value="{{ (query.key_fields or '') if query else '' }}"
+                               value="{{ query.key_fields or '' }}"
                                placeholder="ORDER_NO, ITEM_CODE"
                                data-required
                                aria-describedby="keyFieldsHelp">
@@ -327,7 +325,7 @@
                                    name="resolve_after_checks"
                                    min="1"
                                    max="100"
-                                   value="{{ (query.resolve_after_checks or 1) if query else 1 }}"
+                                   value="{{ query.resolve_after_checks or 1 }}"
                                    aria-describedby="resolveAfterHelp">
                             <span class="input-group-text">checks without it</span>
                         </div>
@@ -361,12 +359,12 @@
                                class="form-control"
                                id="email_recipients"
                                name="email_recipients"
-                               value="{{ (query.email_recipients or '') if query else '' }}"
+                               value="{{ query.email_recipients or '' }}"
                                placeholder="email1@company.com, email2@company.com"
                                data-email-list
                                aria-describedby="recipientsHelp">
                         <div class="form-text" id="recipientsHelp">
-                            Comma-separated email addresses. Leave empty if you only use conditional routing.
+                            Comma-separated email addresses. Leave it empty if the errors go only to channels, or where the routing rules say.
                         </div>
                     </div>
 
@@ -389,7 +387,7 @@
                                   id="email_template"
                                   name="email_template"
                                   rows="3"
-                                  placeholder="{default}">{{ (query.email_template or '') if query else '' }}</textarea>
+                                  placeholder="{default}">{{ query.email_template or '' }}</textarea>
                         <div class="form-text">
                             Empty or <code>{default}</code> = default template<br>
                             <code>{name}</code> = the file name.html in errorengine/pages/templates/email<br>
@@ -404,7 +402,7 @@
                             <input type="text"
                                    class="form-control input-grow"
                                    id="sampleEmailRecipients"
-                                   value="{{ (query.email_recipients or '') if query else '' }}"
+                                   value="{{ query.email_recipients or '' }}"
                                    placeholder="you@example.com">
                             <button type="button" class="btn btn-secondary" id="sampleEmailBtn" data-action="sample-email">
                                 <i class="bi bi-send"></i>
@@ -434,7 +432,7 @@
                     </p>
                     <div class="grid grid-cols-2 gap-md">
                         {% for channel in channels %}
-                        <label class="flex items-center gap-sm p-sm border rounded cursor-pointer hover:bg-gray-50">
+                        <label class="flex items-center gap-sm">
                             <input type="checkbox"
                                    class="form-check-input"
                                    name="notification_channels"
@@ -458,7 +456,7 @@
             {% if editing %}
             <!-- Routing (only for edit mode) -->
             <div class="card mb-lg" id="routing">
-                <!-- Says the section was in the form: no default channel ticked sends nothing of its own -->
+                <!-- Says that this section was in the form: with no default channel ticked, nothing else would -->
                 <input type="hidden" name="routing_section" value="on">
                 <div class="card-header">
                     <div class="flex items-center gap-sm">
@@ -509,31 +507,23 @@
                         <div class="form-group mb-0">
                             <label for="routing_no_match_action" class="form-label">When no rule matches</label>
                             <select class="form-control form-select" id="routing_no_match_action" name="routing_no_match_action">
-                                <option value="send_default" {{ 'selected' if query.routing_no_match_action == 'send_default' }}>
-                                    Default recipients and channels
-                                </option>
-                                <option value="skip" {{ 'selected' if query.routing_no_match_action == 'skip' }}>
-                                    Don't send
-                                </option>
+                                <option value="send_default">Default recipients and channels</option>
+                                <option value="skip" {{ 'selected' if query.routing_no_match_action == 'skip' }}>Don't send</option>
                             </select>
                         </div>
 
                         <div class="form-group mb-0">
                             <label for="routing_aggregation" class="form-label">Emails</label>
                             <select class="form-control form-select" id="routing_aggregation" name="routing_aggregation">
-                                <option value="per_recipient" {{ 'selected' if query.routing_aggregation != 'per_error' }}>
-                                    One per recipient
-                                </option>
-                                <option value="per_error" {{ 'selected' if query.routing_aggregation == 'per_error' }}>
-                                    One per error
-                                </option>
+                                <option value="per_recipient">One per recipient</option>
+                                <option value="per_error" {{ 'selected' if query.routing_aggregation == 'per_error' }}>One per error</option>
                             </select>
                             <div class="form-text">One per recipient: all their errors in one email</div>
                         </div>
                     </div>
 
                     <div class="flex justify-between items-center mb-md">
-                        <h4 class="mb-0">Rules</h4>
+                        <h2 class="text-lg mb-0">Rules</h2>
                         <button type="button" class="btn btn-secondary btn-sm" data-action="rule-new">
                             <i class="bi bi-plus"></i>
                             Add rule
@@ -546,12 +536,12 @@
                         <div class="empty-state-icon text-3xl">
                             <i class="bi bi-signpost"></i>
                         </div>
-                        <p class="text-muted mb-0">No rules yet: with routing on, every error goes to the default recipients and channels, or to nobody if you choose so above.</p>
+                        <p class="text-muted mb-0">No rules yet: with routing on, every error goes to the default recipients and channels, or to nobody if that is what you choose above.</p>
                     </div>
                     <div id="routingIdleChannels"></div>
 
                     <div class="flex justify-between items-center mt-lg mb-sm">
-                        <h4 class="mb-0">Test the rules</h4>
+                        <h2 class="text-lg mb-0">Test the rules</h2>
                         <button type="button" class="btn btn-secondary btn-sm" data-action="rules-test">
                             <i class="bi bi-list-check"></i>
                             Active errors
@@ -609,7 +599,7 @@
                                        class="form-control"
                                        id="schedule_start_time"
                                        name="schedule_start_time"
-                                       value="{{ query.schedule_start_time.strftime('%H:%M') if query and query.schedule_start_time else '' }}">
+                                       value="{{ query.schedule_start_time.strftime('%H:%M') if query.schedule_start_time else '' }}">
                             </div>
                             <div>
                                 <label for="schedule_end_time" class="form-label text-muted text-xs">To</label>
@@ -617,7 +607,7 @@
                                        class="form-control"
                                        id="schedule_end_time"
                                        name="schedule_end_time"
-                                       value="{{ query.schedule_end_time.strftime('%H:%M') if query and query.schedule_end_time else '' }}">
+                                       value="{{ query.schedule_end_time.strftime('%H:%M') if query.schedule_end_time else '' }}">
                             </div>
                         </div>
                         <div class="form-text">Leave both empty to run until midnight.</div>
@@ -629,9 +619,9 @@
                                class="form-control"
                                id="schedule_reference_time"
                                name="schedule_reference_time"
-                               value="{{ query.schedule_reference_time.strftime('%H:%M') if query and query.schedule_reference_time else '00:00' }}">
+                               value="{{ query.schedule_reference_time.strftime('%H:%M') if query.schedule_reference_time else '00:00' }}">
                         <div class="form-text">
-                            The first check of the day. The others follow at every interval: 00:05, 00:20, 00:35 and so on with 15 minutes. If the time window opens later, the first check is when it opens.
+                            The first check of the day. The others follow at every interval: with 08:05 and 15 minutes, at 08:20, 08:35 and so on. If the time window opens later, the first check is when it opens.
                         </div>
                     </div>
 
@@ -667,7 +657,7 @@
                                    class="form-check-input"
                                    id="reminder_enabled"
                                    name="reminder_enabled"
-                                   {{ 'checked' if query and query.reminder_enabled }}>
+                                   {{ 'checked' if query.reminder_enabled }}>
                             <span class="form-check-label">Enable reminders</span>
                         </label>
                         <div class="form-text">Send reminders for unresolved errors</div>
@@ -682,7 +672,7 @@
                                    name="reminder_interval_minutes"
                                    min="15"
                                    max="10080"
-                                   value="{{ (query.reminder_interval_minutes or 60) if query else 60 }}">
+                                   value="{{ query.reminder_interval_minutes or 60 }}">
                             <span class="input-group-text">minutes</span>
                         </div>
                         <div class="form-text">Reminders are sent during the checks, so never more often than the query runs.</div>
@@ -696,7 +686,7 @@
                                name="reminder_max_count"
                                min="1"
                                max="100"
-                               value="{{ (query.reminder_max_count or 5) if query else 5 }}">
+                               value="{{ query.reminder_max_count or 5 }}">
                         <div class="form-text">Per error</div>
                     </div>
                 </div>
@@ -741,10 +731,10 @@
 <dialog class="modal" id="sqlWarningModal" aria-labelledby="sqlWarningTitle">
     <div class="modal-dialog">
         <div class="modal-header modal-header-warning">
-            <h3 class="modal-title" id="sqlWarningTitle">
+            <h2 class="modal-title" id="sqlWarningTitle">
                 <i class="bi bi-exclamation-triangle-fill text-warning"></i>
                 Potentially dangerous query
-            </h3>
+            </h2>
             <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
@@ -781,10 +771,10 @@
 <dialog class="modal max-w-440" id="noDaysModal" aria-labelledby="noDaysTitle">
     <div class="modal-dialog">
         <div class="modal-header modal-header-warning">
-            <h3 class="modal-title" id="noDaysTitle">
+            <h2 class="modal-title" id="noDaysTitle">
                 <i class="bi bi-calendar-x text-warning"></i>
                 No days selected
-            </h3>
+            </h2>
             <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
@@ -808,7 +798,7 @@
 <dialog class="modal modal-lg" id="ruleModal" aria-labelledby="ruleModalTitle">
     <div class="modal-dialog">
         <div class="modal-header">
-            <h3 class="modal-title" id="ruleModalTitle">New rule</h3>
+            <h2 class="modal-title" id="ruleModalTitle">New rule</h2>
             <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
@@ -873,7 +863,7 @@
             <hr class="divider">
 
             <div class="flex justify-between items-center mb-md">
-                <h4 class="mb-0">Conditions</h4>
+                <h3 class="text-lg mb-0">Conditions</h3>
                 <button type="button" class="btn btn-secondary btn-sm" data-action="condition-add">
                     <i class="bi bi-plus"></i>
                     Add

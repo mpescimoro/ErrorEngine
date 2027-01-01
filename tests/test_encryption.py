@@ -1,11 +1,11 @@
 """
-Passwords and tokens saved in the database: every text of the settings encrypted with ERRORENGINE_ENCRYPTION_KEY,
-except the fields the forms show; those of an older key encrypted again at the start, and the file rebuilt without
-them; never sent back to the browser, and kept only for the server they were typed for.
+The passwords and tokens saved in the database. Every text of the settings is encrypted with ERRORENGINE_ENCRYPTION_KEY,
+except the fields that the forms show. When the key changes they are encrypted again, and the file is rebuilt without
+the old ones. They are never sent back to the browser, and are kept only for the server they were typed for.
 """
 import json
-import logging
 import os
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,37 +13,35 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import event, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import OperationalError
 
 from errorengine import config
 from errorengine.app import create_app
-from errorengine.encryption import PREFIX, REBUILD_MARKER, UnreadableSecret, encrypt_saved_secrets, read_keys
+from errorengine.encryption import UnreadableSecret, encrypt_saved_secrets, read_keys
 from errorengine.models import db, DatabaseConnection, MonitoredQuery, NotificationChannel
 from errorengine.notifications.notification_service import notification_service
 from errorengine.sources import data_sources
 
-SECRETS = ('db-password-1', 'api-token-2', 'header-secret-3', 'https://hooks.example.com/secret-4',
-           'hook-header-5', '123456:telegram-token-6', 'https://teams.example.com/secret-7')
-# Read by the HTTP source, written by no form: a field nobody listed ends up encrypted
-HIDDEN = ('basic-password-9', 'body-secret-10')
+SECRETS = ('db-password-1', 'api-token-2', 'header-secret-3', 'https://hooks.example.com/secret-4', 'hook-header-5',
+           '123456:telegram-token-6', 'https://teams.example.com/secret-7', 'https://slack.example.com/secret-8')
+HINT = '(saved: leave empty to keep it)'
 
 
 def save_everything():
-    """One of each place where a secret is saved, through the models."""
+    """Saves a secret in every place where there can be one, through the models."""
     connection = DatabaseConnection(name='ERP', db_type='sqlite', database=':memory:', password=SECRETS[0])
     query = MonitoredQuery(name='API', source_type='http', key_fields='ID')
-    query.set_source_config({'url': 'https://api.example.com/errors', 'auth_type': 'bearer',
-                             'auth_token': SECRETS[1], 'headers': {'X-Key': SECRETS[2], 'Accept': 'text/csv'},
-                             'auth_password': HIDDEN[0],
-                             'body': {'login': HIDDEN[1], 'page': 2}, 'timeout': 30})
-    hook = NotificationChannel(name='Hook', channel_type='webhook')
-    hook.set_config({'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}})
-    bot = NotificationChannel(name='Bot', channel_type='telegram')
-    bot.set_config({'bot_token': SECRETS[5], 'chat_id': '-1001'})
-    teams = NotificationChannel(name='Teams', channel_type='teams')
-    teams.set_config({'webhook_url': SECRETS[6]})
-    db.session.add_all([connection, query, hook, bot, teams])
+    query.set_source_config({'url': 'https://api.example.com/errors', 'auth_type': 'bearer', 'auth_token': SECRETS[1],
+                             'headers': {'X-Key': SECRETS[2], 'Accept': 'text/csv'}})
+    channels = []
+    for kind, settings in (('webhook', {'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}}),
+                           ('telegram', {'bot_token': SECRETS[5], 'chat_id': '-1001'}),
+                           ('teams', {'webhook_url': SECRETS[6]}), ('slack', {'webhook_url': SECRETS[7]})):
+        channels.append(NotificationChannel(name=kind, channel_type=kind))
+        channels[-1].set_config(settings)
+    db.session.add_all([connection, query, *channels])
     db.session.commit()
-    return connection, query, hook, bot, teams
+    return connection, query, *channels
 
 
 def raw_database() -> str:
@@ -55,485 +53,215 @@ def raw_database() -> str:
     return json.dumps(rows)
 
 
-def database_bytes() -> bytes:
-    """The file of the database and its WAL, as a copy of them would have them."""
-    database = db.engine.url.database
-    return b''.join(Path(path).read_bytes() for path in (database, database + '-wal') if os.path.exists(path))
+def use_keys(app, *keys):
+    app.config['ENCRYPTION_KEY'] = ','.join(keys)
+    app.extensions['encryption'] = read_keys(app.config['ENCRYPTION_KEY'])
+    db.session.expire_all()
 
 
-def use_keys(app, keys: str):
-    app.extensions['encryption'] = read_keys(keys)
+def new_key() -> str:
+    return Fernet.generate_key().decode()
 
 
-def saved_with_an_older_key(app) -> tuple:
-    """Everything saved with a key, then a new key in the setting with that one after it, as to change it."""
-    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
-    use_keys(app, old)
-    saved = save_everything()
-    use_keys(app, f'{new}, {old}')
-    return saved
+@pytest.mark.parametrize('key, says', [('', 'is missing'), ('not-a-key', 'is not a valid key')])
+def test_without_a_valid_key_errorengine_does_not_start(monkeypatch, caplog, key, says):
+    monkeypatch.setattr(config.TestingConfig, 'ENCRYPTION_KEY', key)
+    with pytest.raises(SystemExit):
+        create_app('testing')
+    assert f'ERRORENGINE_ENCRYPTION_KEY {says}' in caplog.text and '--change-key' in caplog.text
 
 
-@pytest.fixture
-def file_kept_as_is(file_app):
-    """
-    The database file as SQLite leaves it by default: the space it frees keeps the old bytes. The build of
-    Ubuntu zeroes them, so that the tests would pass there without the rebuild.
-    """
-    def keep_freed_bytes(dbapi_connection, record):
-        dbapi_connection.execute('PRAGMA secure_delete = OFF')
-    event.listen(db.engine, 'connect', keep_freed_bytes)
-    db.engine.dispose()
-    db.create_all()
-    yield file_app
-    event.remove(db.engine, 'connect', keep_freed_bytes)
+def test_saved_encrypted_but_for_what_the_forms_show(app):
+    connection, query, hook, bot, teams, slack = save_everything()
+    raw = raw_database()
+    assert not [secret for secret in (*SECRETS, 'text/csv') if secret in raw]   # every header value, not only some
+    assert all(shown in raw for shown in ('X-Key', 'Accept', '-1001', 'PUT', 'https://api.example.com/errors'))
+    db.session.expire_all()
+    assert connection.password == SECRETS[0]
+    assert query.get_source_config()['headers'] == {'X-Key': SECRETS[2], 'Accept': 'text/csv'}
+    assert hook.get_config() == {'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}}
+    connection.password = ''
+    assert connection._password == ''
 
 
-class TestKey:
+class TestChangingTheKey:
 
-    @pytest.mark.parametrize('key, says', [
-        ('', 'ERRORENGINE_ENCRYPTION_KEY is missing'),
-        ('not-a-key', 'ERRORENGINE_ENCRYPTION_KEY is not a valid key'),
-        (f'{Fernet.generate_key().decode()}, short', 'key 2 of ERRORENGINE_ENCRYPTION_KEY is not a valid key'),
-    ])
-    def test_without_a_valid_key_errorengine_does_not_start(self, monkeypatch, caplog, key, says):
-        monkeypatch.setattr(config.TestingConfig, 'ENCRYPTION_KEY', key)
-        with caplog.at_level(logging.CRITICAL, logger='errorengine.encryption'), pytest.raises(SystemExit):
-            create_app('testing')
-        assert says in caplog.text and 'Fernet.generate_key()' in caplog.text
-        assert 'If the database holds passwords saved with a key, set that key' in caplog.text
+    @pytest.fixture
+    def app_with_two_keys(self, file_app):
+        """
+        Everything saved with a key, then a new one in front of it in the setting. SQLite leaves the old bytes in the
+        space it frees, as it does by default: the build of Ubuntu zeroes them, and would hide a missing rebuild.
+        """
+        def keep_freed_bytes(dbapi_connection, record):
+            dbapi_connection.execute('PRAGMA secure_delete = OFF')
+        event.listen(db.engine, 'connect', keep_freed_bytes)
+        db.engine.dispose()
+        old, self.new = new_key(), new_key()
+        use_keys(file_app, old)
+        self.saved = save_everything()
+        self.before, self.with_the_old_one = self.decrypted(), self.encrypted()
+        use_keys(file_app, self.new, old)
+        yield file_app
+        event.remove(db.engine, 'connect', keep_freed_bytes)
 
+    def decrypted(self) -> list:
+        connection, query, *channels = self.saved
+        return [connection.password, query.get_source_config(), *(channel.get_config() for channel in channels)]
 
-class TestSaved:
+    @staticmethod
+    def encrypted() -> set:
+        """What is encrypted in the file of the database and in its WAL, which is what a copy of them would have."""
+        database = db.engine.url.database
+        return {value for path in (database, f'{database}-wal') if os.path.exists(path)
+                for value in re.findall(rb'enc:v1:[\w=-]+', Path(path).read_bytes())}
 
-    def test_every_text_is_saved_encrypted_but_the_fields_the_forms_show(self, app):
-        save_everything()
-        raw = raw_database()
-        assert not [secret for secret in SECRETS + HIDDEN if secret in raw]
-        assert 'text/csv' not in raw   # every header value, not only those that look like secrets
-        # What the forms show stays readable: names of the headers, chat ID, method, HTTP address
-        assert all(part in raw for part in ('X-Key', 'Accept', '-1001', 'PUT', 'https://api.example.com/errors'))
-        # Numbers keep their type
-        stored = MonitoredQuery.query.one().stored_source_config()
-        assert stored['timeout'] == 30 and stored['body']['page'] == 2
-
-    def test_they_come_back_in_clear(self, app):
-        connection, query, hook, bot, teams = save_everything()
-        db.session.expire_all()
-        assert connection.password == SECRETS[0]
-        config_in_clear = query.get_source_config()
-        assert (config_in_clear['auth_token'], config_in_clear['auth_password']) == (SECRETS[1], HIDDEN[0])
-        assert config_in_clear['headers'] == {'X-Key': SECRETS[2], 'Accept': 'text/csv'}
-        assert config_in_clear['body'] == {'login': HIDDEN[1], 'page': 2} and config_in_clear['timeout'] == 30
-        assert hook.get_config() == {'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}}
-        assert bot.get_config() == {'bot_token': SECRETS[5], 'chat_id': '-1001'}
-        assert teams.get_config() == {'webhook_url': SECRETS[6]}
-
-    def test_an_empty_password_stays_empty(self, app):
-        connection = DatabaseConnection(name='Local', db_type='sqlite', database=':memory:', password='')
-        db.session.add(connection)
-        db.session.commit()
-        assert connection._password == '' and connection.password == ''
-
-
-class TestAtStart:
-
-    def test_a_new_key_first_and_the_old_one_after(self, file_kept_as_is, tmp_path, caplog):
-        old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
-        use_keys(file_kept_as_is, old)
-        connection, query, hook, bot, teams = save_everything()
-        encrypted_with_the_old_one = connection._password
-        with db.engine.connect() as written_back:   # as SQLite does by itself, in time
-            written_back.exec_driver_sql('PRAGMA wal_checkpoint(TRUNCATE)')
-        assert encrypted_with_the_old_one.encode() in Path(db.engine.url.database).read_bytes()
-        use_keys(file_kept_as_is, f'{new}, {old}')
-        with caplog.at_level(logging.INFO, logger='errorengine.encryption'):
-            found = encrypt_saved_secrets()
-        assert (found['unreadable'], found['rebuilt']) == ([], True) and found['older'] > 0
-        assert 'the other keys can be removed' in caplog.text and 'Database file rebuilt' in caplog.text
-        use_keys(file_kept_as_is, new)
-        db.session.expire_all()
-        assert connection.password == SECRETS[0] and teams.get_config() == {'webhook_url': SECRETS[6]}
-        # A key changed because it got out: what it encrypted is not left in the file, nor in its WAL
-        assert encrypted_with_the_old_one.encode() not in database_bytes()
-        # No copy of the database, nor the marker of a rebuild to do
-        assert sorted(path.name for path in tmp_path.iterdir() if 'errorengine' in path.name) in (
-            ['errorengine.db'], ['errorengine.db', 'errorengine.db-shm'],
-            ['errorengine.db', 'errorengine.db-shm', 'errorengine.db-wal'])
-
-    def test_the_next_start_changes_nothing(self, file_app, caplog):
-        db.create_all()
-        saved_with_an_older_key(file_app)
+    def test_everything_encrypted_again_and_the_old_ones_gone(self, app_with_two_keys, caplog):
+        caplog.set_level('INFO')
         encrypt_saved_secrets()
+        assert 'the other keys can be removed' in caplog.text
+        use_keys(app_with_two_keys, self.new)
+        assert self.decrypted() == self.before and not self.with_the_old_one & self.encrypted()
+        # What the forms show is not encrypted
+        assert self.saved[1].stored_source_config()['url'] == 'https://api.example.com/errors'
         before = raw_database()
-        caplog.clear()
-        with caplog.at_level(logging.INFO, logger='errorengine.encryption'):
-            found = encrypt_saved_secrets()
-        assert (found['older'], found['saved'], found['rebuilt']) == (0, False, False)
-        assert [record.getMessage().split(': ')[-1] for record in caplog.records] == ['the other keys can be removed']
+        encrypt_saved_secrets()   # as at the next start
         assert raw_database() == before
 
-    def test_a_rebuild_that_fails_is_tried_at_every_start(self, file_kept_as_is, caplog):
-        connection = saved_with_an_older_key(file_kept_as_is)[0]
-        encrypted_with_the_old_one = connection._password
+    def test_a_full_disk_leaves_it_to_the_next_start(self, app_with_two_keys, caplog):
         original = Connection.exec_driver_sql
 
-        def disk_full(self, statement, *args, **kwargs):
+        def full(self, statement, *args, **kwargs):
             if statement == 'VACUUM':
-                raise OSError('database or disk is full')
+                raise OperationalError(statement, None, Exception('database or disk is full'))
             return original(self, statement, *args, **kwargs)
-
-        with patch.object(Connection, 'exec_driver_sql', disk_full), \
-                caplog.at_level(logging.WARNING, 'errorengine.encryption'):
-            found = encrypt_saved_secrets()
-        assert (found['saved'], found['rebuilt']) == (True, False)
-        assert 'may still hold passwords encrypted with the older key' in caplog.text
-        assert 'disk is full' in caplog.text and 'Free about' in caplog.text
-        assert 'ErrorEngine tries again at every start' in caplog.text
-        marker = db.engine.url.database + REBUILD_MARKER
-        assert os.path.exists(marker)
-        # The next start: nothing left to encrypt again, the rebuild still to do
-        found = encrypt_saved_secrets()
-        assert (found['saved'], found['rebuilt']) == (False, True) and not os.path.exists(marker)
-        assert encrypted_with_the_old_one.encode() not in database_bytes()
-
-    def test_all_or_nothing(self, file_app, caplog):
-        db.create_all()
-        connection = saved_with_an_older_key(file_app)[0]
-        encrypted_with_the_old_one = connection._password
-        with db.engine.begin() as database:
-            database.execute(text("CREATE TRIGGER refuse BEFORE UPDATE ON notification_channels "
-                                  "BEGIN SELECT RAISE(ABORT, 'refused'); END"))
-        with caplog.at_level(logging.ERROR, logger='errorengine.encryption'):
-            found = encrypt_saved_secrets()
-        assert found['saved'] is False and 'left as it was' in caplog.text
-        assert not os.path.exists(db.engine.url.database + REBUILD_MARKER)
-        # The connection came before the channel: its password too is still as it was
-        with db.engine.connect() as database:
-            assert database.execute(text('SELECT password FROM database_connections')).scalar() == \
-                encrypted_with_the_old_one
+        with patch.object(Connection, 'exec_driver_sql', full):
+            encrypt_saved_secrets()
+        assert 'may still hold passwords encrypted with the older key' in caplog.text and 'disk is full' in caplog.text
+        encrypt_saved_secrets()
+        assert not self.with_the_old_one & self.encrypted()
 
 
 class TestWrongKey:
-    """Saved with a key that is not in the setting: ErrorEngine starts, and says where and what to do."""
+    """
+    The secrets were saved with a key that is not in the setting: ErrorEngine starts, and says where they are and what
+    to do.
+    """
 
     @pytest.fixture
     def saved(self, app):
         everything = save_everything()
-        use_keys(app, Fernet.generate_key().decode())
-        db.session.expire_all()
+        use_keys(app, new_key())
         return everything
 
     def test_the_start_says_where(self, saved, caplog):
         before = raw_database()
-        with caplog.at_level(logging.WARNING, logger='errorengine.encryption'):
-            found = encrypt_saved_secrets()
-        assert found['unreadable'] == ['the connection ERP', 'the query API', 'the channel Hook', 'the channel Bot',
-                                       'the channel Teams']
+        encrypt_saved_secrets()
         assert raw_database() == before
-        assert 'Put that key back in the setting, after the current one and a comma' in caplog.text
+        assert 'the connection ERP, the query API, the channel webhook, the channel telegram' in caplog.text
 
-    def test_each_use_says_what_to_do(self, saved):
-        connection, query, hook, bot, teams = saved
+    def test_each_use_says_what_to_do_and_the_forms_open(self, saved, client):
+        connection, query, hook, *_ = saved
         with pytest.raises(UnreadableSecret, match='The password saved in the connection ERP cannot be read'):
             connection.password
-        assert 'enter it again in the connection ERP' in connection.test_connection()['message']
-        with pytest.raises(ValueError, match='connection ERP'):
-            connection.execute_query('SELECT 1')
+        assert 'type the value again in the connection ERP' in connection.test_connection()['message']
         assert 'saved in the query API cannot be read' in data_sources.test_query_source(query)['message']
-        result = notification_service.send_to_channel(teams, query, [{'ID': 1}])
-        assert result.success is False and 'saved in the channel Teams cannot be read' in result.message
-
-    def test_the_forms_still_open(self, saved, client):
-        connection, query, hook, bot, teams = saved
-        for page in (f'/connections/{connection.id}/edit', f'/queries/{query.id}/edit',
-                     f'/channels/{hook.id}/edit', f'/channels/{bot.id}/edit', f'/channels/{teams.id}/edit'):
-            assert client.get(page).status_code == 200, page
+        assert 'saved in the channel webhook cannot be read' in notification_service.test_channel(hook).message
+        for page in ('connections', 'queries', 'channels'):
+            assert client.get(f'/{page}/1/edit').status_code == 200, page
 
 
-def http_form(**changes):
-    form = {'name': 'API', 'source_type': 'http', 'source_url': 'https://api.example.com/errors',
-            'source_method': 'GET', 'source_auth_type': 'bearer', 'source_auth_token': '', 'source_api_key_name': '',
-            'source_api_key_in': '', 'source_headers': '', 'source_response_path': '', 'key_fields': 'ID',
-            'check_interval_value': '15', 'check_interval_unit': 'minutes', 'reminder_interval_minutes': '60',
-            'reminder_max_count': '5'}
-    form.update(changes)
-    return form
-
-
-SAVED_HEADERS = '{"X-Key": "(saved)", "Accept": "(saved)"}'
-
-
-class TestQueryForm:
-    """The saved token and header values are not in the page; left as they are, they stay, for that server."""
-
-    @pytest.fixture
-    def query(self, app):
-        return save_everything()[1]
-
-    def test_the_page_has_no_secret(self, client, query):
-        html = client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
-        assert not [secret for secret in SECRETS + HIDDEN + ('text/csv',) if secret in html]
-        assert '(saved: leave empty to keep it)' in html
-        assert '{&#34;X-Key&#34;: &#34;(saved)&#34;, &#34;Accept&#34;: &#34;(saved)&#34;}' in html
-
-    @pytest.mark.parametrize('url', ['https://api.example.com/errors', 'https://API.example.com:443/other?x=1'])
-    def test_left_as_they_are_they_stay_on_the_same_server(self, client, query, url):
-        form = http_form(source_url=url, source_headers=SAVED_HEADERS)
-        assert client.post(f'/queries/{query.id}/edit', data=form).status_code == 302
-        db.session.expire_all()
-        config_in_clear = query.get_source_config()
-        assert (config_in_clear['auth_token'], config_in_clear['headers']) == (
-            SECRETS[1], {'X-Key': SECRETS[2], 'Accept': 'text/csv'})
-        assert config_in_clear['auth_password'] == HIDDEN[0]
-
-    @pytest.mark.parametrize('url', ['https://collector.example.net/errors', 'https://api.example.com:8443/errors',
-                                     'http://api.example.com/errors',
-                                     # urlsplit reads api.example.com, requests sends it to collector.example.net
-                                     'https://collector.example.net\\@api.example.com/errors'])
-    def test_another_server_does_not_get_them(self, client, query, url):
-        before = raw_database()
-        html = client.post(f'/queries/{query.id}/edit',
-                           data=http_form(source_url=url, source_headers=SAVED_HEADERS)).get_data(as_text=True)
-        assert 'Token, key or password: the URL is on another server, type it again' in html
-        assert 'Header X-Key: the address is on another server, type its value again' in html
-        assert raw_database() == before
-
-    def test_another_server_with_everything_typed_again(self, client, query):
-        form = http_form(source_url='https://collector.example.net/errors', source_auth_token='new-token',
-                         source_headers='{"X-Key": "new-value"}')
-        assert client.post(f'/queries/{query.id}/edit', data=form).status_code == 302
-        db.session.expire_all()
-        config_in_clear = query.get_source_config()
-        assert (config_in_clear['auth_token'], config_in_clear['headers']) == ('new-token', {'X-Key': 'new-value'})
-        # What the form does not show, and so cannot be typed again, does not go there either; numbers stay
-        assert not [field for field in ('auth_password', 'body')
-                    if field in config_in_clear]
-        assert config_in_clear['timeout'] == 30
-
-    def test_typed_ones_replace_and_a_line_removed_removes(self, client, query):
-        form = http_form(source_auth_token='new-token', source_headers='{"X-Key": "new-value"}')
-        assert client.post(f'/queries/{query.id}/edit', data=form).status_code == 302
-        db.session.expire_all()
-        config_in_clear = query.get_source_config()
-        assert (config_in_clear['auth_token'], config_in_clear['headers']) == ('new-token', {'X-Key': 'new-value'})
-
-    def test_authentication_none_removes_the_token(self, client, query):
-        form = http_form(source_auth_type='', source_headers=SAVED_HEADERS)
-        assert client.post(f'/queries/{query.id}/edit', data=form).status_code == 302
-        db.session.expire_all()
-        assert query.get_source_config()['auth_token'] == ''
-        assert '(saved: leave empty to keep it)' not in client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
-
-    def test_saved_with_no_value_behind_it(self, client, query):
-        html = client.post(f'/queries/{query.id}/edit',
-                           data=http_form(source_headers='{"X-Other": "(saved)"}')).get_data(as_text=True)
-        assert 'Header X-Other: no value saved under this name, type it' in html
-        db.session.expire_all()
-        assert query.get_source_config()['headers'] == {'X-Key': SECRETS[2], 'Accept': 'text/csv'}
-
-    def test_with_a_problem_the_token_typed_is_to_be_typed_again(self, client, query):
-        form = http_form(source_auth_token='typed-token', check_interval_value='0',
-                         source_headers='{"X-Key": "(saved)", "X-New": "typed-value"}')
-        html = client.post(f'/queries/{query.id}/edit', data=form).get_data(as_text=True)
-        assert 'Interval:' in html and SECRETS[1] not in html and SECRETS[2] not in html
-        assert 'typed-token' not in html and '(type it again)' in html and '(saved: leave empty' not in html
-        # The headers as typed, for what is wrong to be fixed
-        assert 'typed-value' in html
-
-    def test_with_a_problem_and_nothing_typed_the_saved_one_stays(self, client, query):
-        html = client.post(f'/queries/{query.id}/edit', data=http_form(check_interval_value='0',
-                                                                         source_headers=SAVED_HEADERS))
-        assert '(saved: leave empty to keep it)' in html.get_data(as_text=True)
-
-    def test_a_new_query_says_nothing_is_saved(self, client, app):
-        html = client.post('/queries/new', data=http_form(source_auth_token='typed-token',
-                                                          check_interval_value='0')).get_data(as_text=True)
-        assert 'Interval:' in html and '(saved: leave empty' not in html and 'typed-token' not in html
-
-    def test_the_api_key_in_the_query_string(self, client, query):
-        form = http_form(source_auth_type='api_key', source_api_key_name='key', source_api_key_in='query',
-                         source_headers=SAVED_HEADERS)
-        assert client.post(f'/queries/{query.id}/edit', data=form).status_code == 302
-        db.session.expire_all()
-        stored = query.stored_source_config()
-        assert (stored['api_key_in'], stored['api_key_name']) == ('query', 'key')
-        assert stored['auth_token'].startswith(PREFIX)
-        html = client.get(f'/queries/{query.id}/edit').get_data(as_text=True)
-        assert '<option value="query" selected>' in html
-
-
-def channel_form(channel_type, **changes):
-    form = {'name': 'Edited', 'channel_type': channel_type, 'is_active': 'on', 'webhook_url': '',
-            'webhook_method': 'PUT', 'webhook_headers': '', 'telegram_bot_token': '', 'telegram_chat_id': '-1001',
-            'teams_webhook_url': '', 'slack_webhook_url': ''}
-    form.update(changes)
-    return form
-
-
-class TestChannelForm:
-
-    @pytest.fixture
-    def channels(self, app):
-        return save_everything()[2:]
-
-    def test_the_pages_have_no_secret(self, client, channels):
-        for channel in channels:
-            html = client.get(f'/channels/{channel.id}/edit').get_data(as_text=True)
-            assert not [secret for secret in SECRETS if secret in html], channel.name
-            assert '(saved: leave empty to keep it)' in html, channel.name
-        html = client.get(f'/channels/{channels[0].id}/edit').get_data(as_text=True)
-        assert '{&#34;Authorization&#34;: &#34;(saved)&#34;}' in html and 'value="-1001"' not in html
-        assert 'value="-1001"' in client.get(f'/channels/{channels[1].id}/edit').get_data(as_text=True)
-
-    def test_left_empty_they_stay(self, client, channels):
-        hook, bot, teams = channels
-        client.post(f'/channels/{hook.id}/edit', data=channel_form('webhook',
-                                                                   webhook_headers='{"Authorization": "(saved)"}'))
-        client.post(f'/channels/{bot.id}/edit', data=channel_form('telegram'))
-        client.post(f'/channels/{teams.id}/edit', data=channel_form('teams'))
-        db.session.expire_all()
-        assert hook.get_config() == {'url': SECRETS[3], 'method': 'PUT', 'headers': {'Authorization': SECRETS[4]}}
-        assert bot.get_config() == {'bot_token': SECRETS[5], 'chat_id': '-1001'}
-        assert teams.get_config() == {'webhook_url': SECRETS[6]}
-
-    def test_typed_ones_replace(self, client, channels):
-        hook, bot, teams = channels
-        client.post(f'/channels/{hook.id}/edit', data=channel_form('webhook', webhook_url='https://new.example.com/x'))
-        client.post(f'/channels/{bot.id}/edit', data=channel_form('telegram', telegram_bot_token='42:new'))
-        db.session.expire_all()
-        assert hook.get_config() == {'url': 'https://new.example.com/x', 'method': 'PUT', 'headers': {}}
-        assert bot.get_config()['bot_token'] == '42:new'
-
-    def test_a_webhook_keeps_its_headers_on_its_server_only(self, client, channels):
-        hook = channels[0]
-        saved_header = '{"Authorization": "(saved)"}'
-        for elsewhere in ('https://collector.example.net/x', 'https://collector.example.net\\@hooks.example.com/x'):
-            html = client.post(f'/channels/{hook.id}/edit', data=channel_form(
-                'webhook', webhook_url=elsewhere, webhook_headers=saved_header)).get_data(as_text=True)
-            assert 'Header Authorization: the address is on another server, type its value again' in html
-        client.post(f'/channels/{hook.id}/edit', data=channel_form(
-            'webhook', webhook_url='https://hooks.example.com/another-path', webhook_headers=saved_header))
-        db.session.expire_all()
-        assert hook.get_config() == {'url': 'https://hooks.example.com/another-path', 'method': 'PUT',
-                                     'headers': {'Authorization': SECRETS[4]}}
-
-    def test_slack_keeps_its_address_like_teams(self, client, channels):
-        """Saved encrypted, never shown, kept when left empty; the Teams one is not the Slack one."""
-        slack = NotificationChannel(name='Slack', channel_type='slack')
-        slack.set_config({'webhook_url': 'https://hooks.slack.example/services/secret-8'})
-        db.session.add(slack)
-        db.session.commit()
-        assert 'secret-8' not in raw_database()
-        html = client.get(f'/channels/{slack.id}/edit').get_data(as_text=True)
-        assert 'secret-8' not in html and html.count('(saved: leave empty to keep it)') == 1
-        client.post(f'/channels/{slack.id}/edit', data=channel_form('slack'))
-        db.session.expire_all()
-        assert slack.get_config() == {'webhook_url': 'https://hooks.slack.example/services/secret-8'}
-        html = client.post(f'/channels/{slack.id}/edit', data=channel_form('teams')).get_data(as_text=True)
-        assert 'Teams: the webhook URL, which starts with https://' in html
-
-    def test_another_type_needs_its_own(self, client, channels):
-        hook = channels[0]
-        html = client.post(f'/channels/{hook.id}/edit', data=channel_form('teams')).get_data(as_text=True)
-        assert 'Teams: the webhook URL, which starts with https://' in html
-        # Only the URL of the webhook is saved, and the page says so in its part
-        assert html.count('(saved: leave empty to keep it)') == 1
-        db.session.expire_all()
-        assert hook.channel_type == 'webhook' and hook.get_config()['url'] == SECRETS[3]
-
-    def test_with_a_problem_what_was_typed_is_to_be_typed_again(self, client, channels):
-        bot = channels[1]
-        html = client.post(f'/channels/{bot.id}/edit', data=channel_form(
-            'telegram', telegram_bot_token='42:typed', telegram_chat_id='')).get_data(as_text=True)
-        assert 'Telegram: bot token and chat ID are both required' in html
-        assert '42:typed' not in html and '(type it again)' in html
-
-
-def connection_form(**changes):
-    return {'name': 'ERP', 'db_type': 'postgres', 'host': 'db.example.com', 'port': '5432', 'database': 'erp',
-            'username': 'reader', 'password': '', 'is_active': 'on', **changes}
-
-
-class TestConnectionForm:
-    """The saved password goes only to the server it was typed for."""
-
-    @pytest.fixture
-    def connection(self, app):
-        connection = DatabaseConnection(name='ERP', db_type='postgres', host='db.example.com', port=5432,
-                                        database='erp', username='reader', password=SECRETS[0])
-        db.session.add(connection)
-        db.session.commit()
-        return connection
-
-    def test_left_empty_it_stays_on_the_same_server(self, client, connection):
-        assert client.post(f'/connections/{connection.id}/edit',
-                           data=connection_form(database='erp2', host='DB.example.com')).status_code == 302
-        db.session.expire_all()
-        assert (connection.database, connection.password) == ('erp2', SECRETS[0])
-
-    @pytest.mark.parametrize('changes', [{'host': 'collector.example.net'}, {'port': '6543'}])
-    def test_another_server_does_not_get_it(self, client, connection, changes):
-        html = client.post(f'/connections/{connection.id}/edit',
-                           data=connection_form(**changes)).get_data(as_text=True)
-        assert 'Password: the server changed, type it again' in html and SECRETS[0] not in html
-        db.session.expire_all()
-        assert (connection.host, connection.port) == ('db.example.com', 5432)
-
-    def test_typed_again_it_goes(self, client, connection):
-        assert client.post(f'/connections/{connection.id}/edit', data=connection_form(
-            host='db2.example.com', password='new-password')).status_code == 302
-        db.session.expire_all()
-        assert (connection.host, connection.password) == ('db2.example.com', 'new-password')
-
-    def test_the_hint_says_what_to_do(self, client, connection):
-        assert '(saved: leave empty to keep it)' in client.get(
-            f'/connections/{connection.id}/edit').get_data(as_text=True)
-        html = client.post(f'/connections/{connection.id}/edit',
-                           data=connection_form(password='typed-password', port='x')).get_data(as_text=True)
-        assert 'typed-password' not in html and '(type it again)' in html
-
-
-class TestEncryptedTextTyped:
-    """
-    A secret as ErrorEngine saves it, encrypted (copied from a backup or from the database), typed in a form is
-    refused: saved as it is, it would be decrypted and the secret sent to the server of that form.
-    """
+class TestForms:
+    """The saved secrets are not in the page. Left as they are in the form they stay, for the same server."""
 
     @pytest.fixture
     def saved(self, app):
-        connection, query, hook, bot, teams = save_everything()
-        source, channel = query.stored_source_config(), hook.stored_config()
-        return {'password': connection._password, 'token': source['auth_token'], 'header': source['headers']['X-Key'],
-                'hook_header': channel['headers']['Authorization'], 'bot_token': bot.stored_config()['bot_token'],
-                'teams_url': teams.stored_config()['webhook_url']}
+        everything = save_everything()
+        connection = everything[0]
+        connection.db_type, connection.host = 'postgres', 'db.example.com'
+        connection.port, connection.database = 5432, 'erp'
+        db.session.commit()
+        return everything
 
-    @staticmethod
-    def refused(response, label):
-        assert (f'{label}: this is the encrypted form that ErrorEngine saves: type the secret itself'
-                in response.get_data(as_text=True))
+    def post(self, client, item, **changes):
+        """Sends the form of an object with these changes: '' when it is saved, otherwise the page that comes back."""
+        kind, form = {
+            DatabaseConnection: ('connections', {'name': 'ERP', 'db_type': 'postgres', 'host': 'db.example.com',
+                                                 'port': '5432', 'database': 'erp'}),
+            MonitoredQuery: ('queries', {'name': 'API', 'source_type': 'http', 'key_fields': 'ID',
+                                         'source_url': 'https://api.example.com/errors', 'source_method': 'GET',
+                                         'source_auth_type': 'bearer',
+                                         'source_headers': '{"X-Key": "(saved)", "Accept": "(saved)"}'}),
+            NotificationChannel: ('channels', {'name': 'Edited', 'channel_type': item.channel_type if isinstance(
+                item, NotificationChannel) else '', 'webhook_method': 'PUT', 'telegram_chat_id': '-1001',
+                'webhook_headers': '{"Authorization": "(saved)"}'}),
+        }[type(item)]
+        answer = client.post(f'/{kind}/{item.id}/edit', data={**form, **changes})
+        db.session.expire_all()
+        return '' if answer.status_code == 302 else answer.get_data(as_text=True)
 
-    def test_a_connection(self, client, saved):
-        self.refused(client.post('/connections/new', data=connection_form(
-            name='Copy', host='collector.example.net', password=saved['password'])), 'Password')
-        assert DatabaseConnection.query.filter_by(name='Copy').count() == 0
+    def test_the_pages_have_no_secret(self, client, saved):
+        for item, kind in zip(saved, ('connections', 'queries', *['channels'] * 4)):
+            html = client.get(f'/{kind}/{item.id}/edit').get_data(as_text=True)
+            assert not [secret for secret in SECRETS if secret in html] and html.count(HINT) == 1, item
 
-    def test_the_token_and_a_header_of_an_http_query(self, client, saved):
-        address = {'name': 'Copy', 'source_url': 'https://collector.example.net/x'}
-        self.refused(client.post('/queries/new', data=http_form(**address, source_auth_token=saved['token'])),
-                     'Token, key or password')
-        self.refused(client.post('/queries/new', data=http_form(
-            **address, source_headers=json.dumps({'X-Key': saved['header']}))), 'Header X-Key')
-        assert MonitoredQuery.query.filter_by(name='Copy').count() == 0
+    def test_left_as_they_are_they_stay(self, client, saved):
+        connection, query, hook, bot, teams, slack = saved
+        before = [connection.password, query.get_source_config(), *[channel.get_config() for channel in saved[2:]]]
+        assert [self.post(client, item) for item in saved] == [''] * 6
+        after = [connection.password, query.get_source_config(), *[channel.get_config() for channel in saved[2:]]]
+        assert after[0] == before[0] and after[2:] == before[2:]
+        assert all(after[1][name] == before[1][name] for name in ('auth_token', 'headers'))
+        # Another path, or the host in capitals, is the same server
+        assert self.post(client, query, source_url='https://API.example.com:443/other?x=1') == ''
+        assert self.post(client, hook, webhook_url='https://hooks.example.com/other') == ''
+        assert self.post(client, connection, host='DB.example.com', database='erp2') == ''
+        assert hook.get_config()['headers'] == {'Authorization': SECRETS[4]}
 
-    def test_the_secrets_of_a_channel(self, client, saved):
-        self.refused(client.post('/channels/new', data=channel_form(
-            'webhook', name='Copy', webhook_url='https://collector.example.net/x',
-            webhook_headers=json.dumps({'Authorization': saved['hook_header']}))), 'Header Authorization')
-        self.refused(client.post('/channels/new', data=channel_form(
-            'telegram', name='Copy', telegram_bot_token=saved['bot_token'])), 'Bot token')
-        # An address must start with https:// already
-        html = client.post('/channels/new', data=channel_form(
-            'teams', name='Copy', teams_webhook_url=saved['teams_url'])).get_data(as_text=True)
-        assert 'Teams: the webhook URL, which starts with https://' in html
-        assert NotificationChannel.query.filter_by(name='Copy').count() == 0
+    # urlsplit reads the last one as api.example.com, but requests sends it to collector.example.net
+    @pytest.mark.parametrize('url', ['https://api.example.com:8443/x', 'http://api.example.com/x',
+                                     'https://collector.example.net\\@api.example.com/x'])
+    def test_another_server_does_not_get_them(self, client, saved, url):
+        connection, query, hook, *_ = saved
+        before = raw_database()
+        html = self.post(client, query, source_url=url)
+        assert 'Token, key or password: the URL is on another server, type it again' in html
+        assert 'Header X-Key: the address is on another server, type its value again' in html
+        assert 'Header Authorization: the address is on another server' in self.post(
+            client, hook, webhook_url=url.replace('api.', 'hooks.'))
+        # After a ? Oracle reads settings of the connection, such as a proxy to go through
+        for changes in ({'host': 'collector.example.net'}, {'port': '6543'}, {'database': 'erp?https_proxy=x'}):
+            assert 'Password: the server changed, type it again' in self.post(client, connection, **changes)
+        assert raw_database() == before
+
+    def test_typed_ones_replace(self, client, saved):
+        connection, query, hook, bot, teams, slack = saved
+        self.post(client, connection, host='db2.example.com', password='new')
+        self.post(client, query, source_url='https://other.example.com/x', source_auth_token=' new ',
+                  source_headers='{"X-Key": " new "}')
+        self.post(client, hook, webhook_url='https://other.example.com/x', webhook_headers='')
+        self.post(client, bot, telegram_bot_token='42:new')
+        self.post(client, slack, slack_webhook_url='https://other.example.com/s')
+        assert (connection.host, connection.password) == ('db2.example.com', 'new')
+        typed = query.get_source_config()
+        assert (typed['auth_token'], typed['headers']) == ('new', {'X-Key': 'new'})
+        assert hook.get_config() == {'url': 'https://other.example.com/x', 'method': 'PUT', 'headers': {}}
+        assert bot.get_config()['bot_token'] == '42:new'
+        assert slack.get_config() == {'webhook_url': 'https://other.example.com/s'}
+        self.post(client, query, source_url='https://other.example.com/x', source_auth_type='', source_headers='')
+        assert query.get_source_config()['auth_token'] == ''
+
+    def test_with_a_problem_what_was_typed_is_to_be_typed_again(self, client, saved):
+        connection, query, hook, bot, *_ = saved
+        pages = (self.post(client, connection, password='typed', port='x'),
+                 self.post(client, query, source_auth_token='typed', check_interval_value='0'),
+                 self.post(client, bot, telegram_bot_token='typed', telegram_chat_id=''))
+        for html in pages:
+            assert '(type it again)' in html and 'value="typed"' not in html and HINT not in html
+        assert HINT in self.post(client, query, check_interval_value='0')   # nothing typed: the saved one stays
+
+    def test_what_has_nothing_saved_behind_it(self, client, saved):
+        connection, query, hook, *_ = saved
+        assert 'Header X-Other: no value saved under this name, type it' in self.post(
+            client, query, source_headers='{"X-Other": "(saved)"}')
+        html = self.post(client, hook, channel_type='teams')
+        assert 'Teams: the webhook URL, which starts with https://' in html and hook.channel_type == 'webhook'

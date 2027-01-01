@@ -1,6 +1,6 @@
 """
-The colors of the pages and of the default email: a text reads on what is behind it when the contrast of the two is
-at least 4.5 to 1, the AA level of the WCAG.
+The colors of the pages and of the default email: a text is readable when its contrast with what is behind it is at
+least 4.5 to 1, the AA level of the WCAG.
 """
 import re
 
@@ -16,7 +16,7 @@ PAGE = [VARIABLES[f'--color-{name}'] for name in ('bg-card', 'bg', 'border-light
 
 
 def hexadecimal(color: str):
-    """#rrggbb of a color of a sheet; None for one that depends on something else, as transparent or inherit."""
+    """#rrggbb of a color in a sheet; None for one that depends on something else, such as transparent or inherit."""
     color = color.strip()
     if color.startswith('var('):
         return VARIABLES.get(color[4:-1])
@@ -37,7 +37,9 @@ def contrast(one: str, other: str) -> float:
 
 
 def unreadable(texts: dict) -> dict:
-    """{where: (text, background, contrast)} of the pairs {where: (text, background)} under 4.5."""
+    """
+    Of the pairs {where: (text, background)}, those with a contrast under 4.5: {where: (text, background, contrast)}.
+    """
     return {where: (*pair, round(contrast(*pair), 2)) for where, pair in texts.items() if contrast(*pair) < 4.5}
 
 
@@ -54,7 +56,7 @@ def test_the_texts_of_the_pages():
         selector = ' '.join(selector.split())
         if text and background:
             pairs[selector] = text, background
-        elif text and text != '#ffffff':   # white is for what has its own background, given elsewhere
+        elif text and text != '#ffffff':   # white is for elements whose background is set elsewhere
             alone.add((selector, text))
     assert len(pairs) > 15 and len(alone) > 25
     pairs.update({(selector, behind): (text, behind) for selector, text in alone for behind in PAGE
@@ -64,7 +66,10 @@ def test_the_texts_of_the_pages():
 
 @pytest.mark.parametrize('kind', CHANNEL_TYPES.values(), ids=CHANNEL_TYPES)
 def test_the_color_of_a_type_of_channel(kind):
-    """White on it, in the badge, and it on a card, in the links of the guide; for an icon, on its tint, 3 is enough."""
+    """
+    White on the color, in the badge, and the color on a card, in the links of the guide. For an icon on its tint, 3 is
+    enough.
+    """
     color, tint = hexadecimal(kind.color), hexadecimal(kind.tint)
     assert unreadable({'badge': ('#ffffff', color), 'guide': (color, PAGE[0])}) == {}
     assert contrast(color, tint) >= 3

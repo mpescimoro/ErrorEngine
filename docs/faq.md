@@ -112,7 +112,7 @@ Replace the files, make a backup and start ErrorEngine again. See [Updating](ins
 
 ### Can I export the errors?
 
-The open ones, through the API: `GET /api/errors` returns them in JSON, see [API](api-reference.md). A notification email with many errors also attaches them in a CSV file. A history with export is [planned](ROADMAP.md).
+The open ones, through the API: `GET /api/errors` returns them in JSON, see [API](api-reference.md). A notification email with many errors also attaches them in a CSV file. A history with export is [planned](whats-next.md).
 
 ## Security
 

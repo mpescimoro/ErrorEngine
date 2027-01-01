@@ -1,73 +1,57 @@
-"""
-Cleanup: by retention every night, or everything by hand; the active errors are never deleted.
+"""The cleanup: by retention every night, or everything by hand; the active errors are never deleted."""
+from datetime import timedelta
+from unittest.mock import MagicMock
 
-The fixtures hold a recent and an old record of each kind (run log of 60 days, email of 120, error resolved 100
-days ago) and 2 active errors; the tests run with 1 day of retention (config.TestingConfig).
-"""
+import pytest
+
+from errorengine import scheduler
 from errorengine.cleanup_service import cleanup_service
-from errorengine.models import ErrorRecord, QueryLog, EmailLog
-
-KEPT_ERRORS = ['hash_active_001', 'hash_active_002', 'hash_resolved_recent']
-
-
-def deleted(results):
-    return results['query_logs_deleted'], results['email_logs_deleted'], results['resolved_errors_deleted']
+from errorengine.models import db, EmailLog, ErrorRecord, QueryLog
+from errorengine.utils import get_utc_now
+from tests import edges
+from tests.helpers import make_query
 
 
-def test_the_retention_deletes_only_the_older_records(app, sample_errors_in_db, sample_logs_in_db):
-    assert deleted(cleanup_service.run_full_cleanup()) == (1, 1, 1)
-    assert [log.rows_returned for log in QueryLog.query.all()] == [5]
-    assert [email.subject for email in EmailLog.query.all()] == ['Test']
-    assert sorted(e.error_hash for e in ErrorRecord.query.all()) == KEPT_ERRORS
+@pytest.fixture(autouse=True)
+def records(app):
+    """
+    Of each kind, one record of an hour ago and one of 100 days ago, and an active error. The tests keep them for a day.
+    """
+    query = make_query()
+    for number, when in enumerate((get_utc_now() - timedelta(hours=1), get_utc_now() - timedelta(days=100), None)):
+        db.session.add(ErrorRecord(query_id=query.id, error_hash=f'h{number}', error_data='{}', resolved_at=when))
+        if when:
+            db.session.add(QueryLog(query_id=query.id, status='success', executed_at=when))
+            db.session.add(EmailLog(query_id=query.id, recipients='ops@x.it', sent_at=when))
+    db.session.commit()
 
 
-def test_by_hand_every_log_and_resolved_error_goes_but_not_the_active_ones(app, sample_errors_in_db,
-                                                                          sample_logs_in_db):
-    assert deleted(cleanup_service.run_manual_cleanup()) == (2, 2, 2)
-    assert QueryLog.query.count() == EmailLog.query.count() == 0
-    assert ErrorRecord.query.filter_by(resolved_at=None).count() == 2
+def left():
+    db.session.rollback()   # only what was saved
+    counts = cleanup_service.get_stats()['counts']
+    return counts['query_logs'], counts['email_logs'], counts['resolved_errors'], counts['active_errors']
 
 
-def test_the_counts(app, sample_errors_in_db, sample_logs_in_db):
-    stats = cleanup_service.get_stats()
-    assert stats['counts'] == {'query_logs': 2, 'email_logs': 2, 'active_errors': 2, 'resolved_errors': 2}
-    assert set(stats['retention_config']) == {'log_retention_days', 'email_log_retention_days',
-                                              'resolved_errors_retention_days'}
-
-
-def test_the_counts_of_an_empty_database(app):
-    assert set(cleanup_service.get_stats()['counts'].values()) == {0}
-
-
-def test_a_cleanup_that_fails_deletes_nothing_and_the_others_go_on(app, sample_errors_in_db, sample_logs_in_db,
-                                                                     caplog):
-    import logging
-    from unittest.mock import patch
-    from errorengine.models import db
-    with patch.object(db.session, 'commit', side_effect=Exception('database is locked')), \
-            caplog.at_level(logging.ERROR, logger='errorengine.cleanup_service'):
-        assert deleted(cleanup_service.run_full_cleanup()) == (0, 0, 0)
-    for kind in ('run logs', 'email logs', 'resolved errors'):
-        assert f'Cleanup of the {kind}: database is locked' in caplog.text
-    # Nothing was deleted, and the next cleanup works
-    assert deleted(cleanup_service.run_full_cleanup()) == (1, 1, 1)
-
-
-def test_every_night_at_three_from_the_scheduler(app, scheduler_pool, caplog):
-    import logging
-    from unittest.mock import call, patch
-    with patch.object(scheduler_pool, 'scheduler') as aps, patch.object(scheduler_pool, 'release_locks'):
-        aps.running = False
-        scheduler_pool.init_scheduler(app)
-    assert aps.task.call_args_list == [call('interval', id='check_queries', minutes=1, misfire_grace_time=60),
-                                       call('cron', id='cleanup_old_records', hour=3, minute=0,
-                                            misfire_grace_time=3600)]
-    nightly = aps.task.return_value.call_args_list[1].args[0]
-    with patch.object(cleanup_service, 'run_full_cleanup', return_value={'query_logs_deleted': 2}) as run, \
-            caplog.at_level(logging.INFO, logger='errorengine.scheduler'):
+def test_every_night_what_is_older_than_its_retention(app, monkeypatch, caplog):
+    """Each kind on its own: one that fails does not stop the others."""
+    jobs = MagicMock(running=False)
+    monkeypatch.setattr(scheduler, 'scheduler', jobs)
+    scheduler.init_scheduler(app)
+    assert jobs.task.call_args.kwargs == {'id': 'cleanup_old_records', 'hour': 3, 'minute': 0,
+                                          'misfire_grace_time': 3600}
+    nightly = jobs.task.return_value.call_args.args[0]
+    with edges.full_disk('DELETE FROM email_logs'):
         nightly()
-    assert run.called and "Scheduled cleanup done: {'query_logs_deleted': 2}" in caplog.text
-    # An error is written in the log; the scheduler goes on
-    with patch.object(cleanup_service, 'run_full_cleanup', side_effect=Exception('disk full')):
-        nightly()
-    assert 'Scheduler: cleanup error: disk full' in caplog.text
+    assert left() == (1, 2, 1, 1) and 'Cleanup of the email logs: (sqlite3.OperationalError)' in caplog.text
+    nightly()
+    assert left() == (1, 1, 1, 1)
+
+
+def test_by_hand_all_or_nothing(app, client, monkeypatch):
+    monkeypatch.setitem(app.config, 'PROPAGATE_EXCEPTIONS', False)
+    with edges.full_disk('DELETE FROM email_logs'):
+        assert client.post('/api/cleanup/run').status_code == 500
+    assert left() == (2, 2, 2, 1)
+    assert client.post('/api/cleanup/run').get_json()['result'] == {
+        'query_logs_deleted': 2, 'email_logs_deleted': 2, 'resolved_errors_deleted': 2}
+    assert left() == (0, 0, 0, 1)

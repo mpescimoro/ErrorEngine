@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_channel.html" import channel_icon, channel_badge, channel_type_names %}
+{% from "_parts.html" import status %}
 
 {% block title %}Notification channels - ErrorEngine{% endblock %}
 
@@ -45,17 +46,7 @@
                         {{ channel_badge(channel.channel_type) }}
                     </td>
                     <td data-label="Status">
-                        {% if channel.is_active %}
-                        <span class="status-indicator status-active">
-                            <span class="status-dot"></span>
-                            Active
-                        </span>
-                        {% else %}
-                        <span class="status-indicator status-inactive">
-                            <span class="status-dot"></span>
-                            Inactive
-                        </span>
-                        {% endif %}
+                        {{ status('active', 'Active') if channel.is_active else status('inactive', 'Inactive') }}
                     </td>
                     <td data-label="Sent">
                         <span class="badge badge-secondary">{{ channel.total_sent }}</span>
@@ -114,7 +105,7 @@
         <div class="empty-state-icon">
             <i class="bi bi-broadcast-pin"></i>
         </div>
-        <h3 class="empty-state-title">No channels configured</h3>
+        <h2 class="empty-state-title">No channels configured</h2>
         <p class="empty-state-description">
             Set up channels to receive notifications via {{ channel_type_names('guide.title') }}.
         </p>

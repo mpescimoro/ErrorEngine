@@ -1,12 +1,12 @@
 /**
- * ErrorEngine Monitor - Main JavaScript
- * Handles UI interactions, API calls, form validation, and notifications
+ * The script of every page: messages, forms, dialogs, live updates, and what the buttons do through the API. A page
+ * with more to do has a file of its own in static/js/pages.
  */
 
 // --- Utilities ---
 
 /**
- * Text safe inside HTML, attribute values included: quotes too, or a value with " is cut short
+ * Makes a text safe in HTML and in the value of an attribute, which a " inside it would cut short
  */
 function escapeHtml(text) {
     if (text === null || text === undefined) return '';
@@ -33,7 +33,7 @@ const ICONS = {
 };
 
 /**
- * The HTML of a notice inside a page, its title and its text escaped
+ * The HTML of a notice inside a page. Its title and its text are escaped
  */
 function notice(type, text, title = '', classes = '') {
     return `
@@ -48,7 +48,7 @@ function notice(type, text, title = '', classes = '') {
 }
 
 /**
- * Reloads the page, and shows there the messages, as [text, type]: on the page going away nobody reads them
+ * Reloads the page and shows these messages, as [text, type], after it: on the page that goes away nobody reads them
  */
 function reloadWith(...messages) {
     sessionStorage.setItem('messages', JSON.stringify(messages));
@@ -56,8 +56,8 @@ function reloadWith(...messages) {
 }
 
 /**
- * The session has ended, or the page is of an earlier one: opens it again, after the sign-in if needed, with what was
- * being typed. By its address: reload() would send once more a form that the server has just shown again
+ * Opens the page again when its session has ended, with what was being typed, after the sign-in if needed. It goes to
+ * the address of the page, because reload() would send again a form that the server has just shown
  */
 function startAgain(...messages) {
     draft.keep();
@@ -65,39 +65,15 @@ function startAgain(...messages) {
     location.replace(location.pathname + location.search);
 }
 
-/**
- * Asks for confirmation before submitting forms with data-confirm (e.g. deletions).
- * The text lives in an attribute, not in inline JavaScript: a name with apostrophes
- * or with code in it stays text, and the confirmation always appears.
- */
+// A form with data-confirm, such as the one that deletes a query, asks before it is sent
 document.addEventListener('submit', (event) => {
-    const message = event.target.dataset ? event.target.dataset.confirm : null;
-    if (message && !window.confirm(message)) {
-        event.preventDefault();
-    }
+    const message = event.target.dataset.confirm;
+    if (message && !confirm(message)) event.preventDefault();
 });
-
-/**
- * Debounce function
- */
-function debounce(func, wait) {
-    let timeout;
-    return function executedFunction(...args) {
-        const later = () => {
-            clearTimeout(timeout);
-            func(...args);
-        };
-        clearTimeout(timeout);
-        timeout = setTimeout(later, wait);
-    };
-}
 
 // --- API client ---
 
 const api = {
-    /**
-     * Make API request
-     */
     async request(url, method = 'GET', data = null) {
         const options = {
             method,
@@ -109,50 +85,45 @@ const api = {
             }
         };
 
-        if (data && method !== 'GET') {
-            options.body = JSON.stringify(data);
+        if (data) options.body = JSON.stringify(data);
+
+        const response = await fetch(url, options).catch(() => {
+            throw new Error('ErrorEngine does not answer. Check your network.');
+        });
+        // While ErrorEngine is stopped, a reverse proxy answers with a page of its own
+        const result = await response.json().catch(() => {
+            throw new Error(`ErrorEngine does not answer (HTTP ${response.status})`);
+        });
+
+        const ended = response.status === 401;
+        if (ended || result.error === 'csrf') {
+            const said = ended ? [] : [['The page was out of date and has been reloaded: try again', 'warning']];
+            startAgain(...said);
+            return new Promise(() => {});   // no answer: the page goes away
         }
 
-        try {
-            const response = await fetch(url, options);
-            const result = await response.json();
-
-            const ended = response.status === 401;
-            if (ended || result.error === 'csrf') {
-                const said = ended ? [] : [['The page was out of date and has been reloaded: try again', 'warning']];
-                startAgain(...said);
-                return new Promise(() => {});   // no answer: the page is going away
-            }
-
-            if (!response.ok) {
-                throw new Error(result.message || `HTTP ${response.status}`);
-            }
-
-            return result;
-        } catch (error) {
-            if (error.name === 'TypeError' && error.message.includes('fetch')) {
-                throw new Error('Connection error. Check your network.');
-            }
-            throw error;
+        if (!response.ok) {
+            throw new Error(result.message || `HTTP ${response.status}`);
         }
+        return result;
     },
 
-    get(url) { return this.request(url, 'GET'); },
+    get(url) { return this.request(url); },
     post(url, data) { return this.request(url, 'POST', data); },
+    put(url, data) { return this.request(url, 'PUT', data); },
+    delete(url) { return this.request(url, 'DELETE'); },
 
-    // Run now and Test answer with a job: its result is asked for until it is there
+    // Run now and Test answer with the id of a job: asks for its result until it is there
     async job(url, data) {
         const started = await this.post(url, data);
-        if (!started.job) return started;   // refused, or a confirmation to ask for, before starting
+        if (!started.job) return started;   // refused, or to be confirmed first
         for (let wait = 400; ; wait = Math.min(wait * 2, 3000)) {
             await new Promise(resolve => setTimeout(resolve, wait));
             const job = await this.get(`/api/jobs/${started.job}`);
             if (job.status === 'done') return job.result;
             if (job.status === 'failed') throw new Error(job.message);
         }
-    },
-    put(url, data) { return this.request(url, 'PUT', data); },
-    delete(url) { return this.request(url, 'DELETE'); }
+    }
 };
 
 // --- Toasts ---
@@ -173,11 +144,11 @@ const toast = {
             setTimeout(() => toastEl.remove(), 300);
         };
         toastEl.querySelector('.toast-close').addEventListener('click', hide);
-        // What went wrong is longer to read
+        // Problems take longer to read
         setTimeout(hide, ['warning', 'danger'].includes(type) ? 12000 : 5000);
     },
 
-    // The messages of the page before this one (reloadWith)
+    // The messages that the page before this one left here (reloadWith)
     init() {
         const messages = JSON.parse(sessionStorage.getItem('messages')) || [];
         sessionStorage.removeItem('messages');
@@ -193,8 +164,8 @@ const toast = {
 // --- What is being typed when the session ends ---
 
 /**
- * A form with data-draft keeps in this tab what is typed in it, when it is sent and when the session is found ended:
- * signed in again, the form is as it was. The secrets (passwords, data-no-draft) are not written anywhere
+ * A form with data-draft keeps in this tab what is typed in it, when it is sent and when the session turns out to have
+ * ended: after the sign-in the form is as it was. Its secrets (passwords, data-no-draft) are not kept anywhere
  */
 const draft = {
     form: document.querySelector('form[data-draft]'),
@@ -211,7 +182,7 @@ const draft = {
         }));
     },
 
-    // Of this page only: a form saved leads to another one, and its draft ends there
+    // Only the draft of this page: a form that was saved leads to another page, and its draft ends there
     restore() {
         const kept = JSON.parse(sessionStorage.getItem('draft'));
         sessionStorage.removeItem('draft');
@@ -228,7 +199,7 @@ const draft = {
                 input.value = typed[0];
             }
         }
-        // Nothing to say when the server has shown the form again itself, with what is wrong with it
+        // Nothing to say when the server itself has shown the form again, with what is wrong with it
         if (changed) {
             this.form.insertAdjacentHTML('beforebegin', notice('info', 'What you typed is back, not saved yet.'
                 + (kept.secrets ? ' Type passwords, tokens and headers again: they are not kept.' : ''), '', 'mb-lg'));
@@ -257,7 +228,7 @@ const validator = {
         if (rules.minLength && value.length < parseInt(rules.minLength)) return `Minimum ${rules.minLength} characters`;
         if (rules.maxLength && value.length > parseInt(rules.maxLength)) return `Maximum ${rules.maxLength} characters`;
 
-        // data-email-list has no value: its dataset entry is '', so present, not true
+        // data-email-list has no value: in dataset it is '', which is there but is not true
         if (rules.emailList !== undefined) {
             const wrong = value.split(',').map(e => e.trim()).find(e => e && !EMAIL_PATTERN.test(e));
             if (wrong) return `Invalid email: ${wrong}`;
@@ -271,7 +242,7 @@ const validator = {
     },
 
     /**
-     * Checks a field, and shows what is wrong with it below: true when nothing is
+     * Checks a field and shows below it what is wrong: true when nothing is
      */
     validateField(input) {
         const problem = this.problemOf(input);
@@ -280,9 +251,10 @@ const validator = {
 
         const formGroup = input.closest('.form-group');
         if (formGroup) {
-            // Its own for each field, as a group can hold two; read by screen readers after the help of the field
+            // Each field has its own, because a group can hold two. Screen readers read it after the help of the field
             const id = `${input.id || input.name}-error`;
-            const described = (input.getAttribute('aria-describedby') || '').split(' ').filter(part => part && part !== id);
+            const described = (input.getAttribute('aria-describedby') || '').split(' ')
+                .filter(part => part && part !== id);
             document.getElementById(id)?.remove();
             if (problem) {
                 const errorEl = document.createElement('div');
@@ -303,66 +275,44 @@ const validator = {
     },
 
     /**
-     * Validate entire form
-     */
-    validateForm(form) {
-        const inputs = form.querySelectorAll('input, textarea, select');
-        let isValid = true;
-        let firstInvalid = null;
-
-        inputs.forEach(input => {
-            if (!this.validateField(input)) {
-                isValid = false;
-                if (!firstInvalid) firstInvalid = input;
-            }
-        });
-
-        if (firstInvalid) {
-            firstInvalid.focus();
-        }
-
-        return isValid;
-    },
-
-    /**
-     * Setup real-time validation on form
+     * Checks each field when the user leaves it, a wrong one also while it is corrected, and all of them before the
+     * form is sent
      */
     setupForm(form) {
-        const inputs = form.querySelectorAll('input, textarea, select');
-
+        const inputs = [...form.querySelectorAll('input, textarea, select')];
         inputs.forEach(input => {
+            let pause;
             input.addEventListener('blur', () => this.validateField(input));
-
-            input.addEventListener('input', debounce(() => {
-                if (input.classList.contains('is-invalid')) {
-                    this.validateField(input);
-                }
-            }, 300));
+            input.addEventListener('input', () => {
+                clearTimeout(pause);
+                if (input.classList.contains('is-invalid')) pause = setTimeout(() => this.validateField(input), 300);
+            });
         });
-
-        form.addEventListener('submit', (e) => {
-            if (!this.validateForm(form)) {
-                e.preventDefault();
-                toast.warning('Please fix the errors in the form');
-            }
+        form.addEventListener('submit', (event) => {
+            const wrong = inputs.filter(input => !this.validateField(input));
+            if (!wrong.length) return;
+            event.preventDefault();
+            wrong[0].focus();
+            toast.warning('Please fix the errors in the form');
         });
     }
 };
 
 // --- Modals ---
 
-// A <dialog> of the page. An open one is above everything else: the messages go inside it, or they would be behind
-
+// A <dialog> of the page. An open one is above everything else, so the messages go inside it: behind it they would not
+// be seen
 const modal = {
     open(modalId) {
         const dialog = document.getElementById(modalId);
         const messages = document.querySelector('.toast-container');
         dialog.append(messages);
         dialog.addEventListener('close', () => document.body.append(messages), { once: true });
-        // Only the part around the box is of the dialog itself: a click there closes it
-        dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+        // Only the area around the box belongs to the dialog itself: pressing there closes it. A click is not enough,
+        // because it is also the end of a selection that starts in a field and goes out of the box
+        dialog.onmousedown = event => { if (event.target === dialog) dialog.close(); };
         dialog.showModal();
-        // The first field to type in; without one, the browser has gone to the first button
+        // The first field to type in. Without one, the browser has already chosen the first button
         dialog.querySelector('input:not([type="hidden"]), textarea, select')?.focus();
     },
 
@@ -383,7 +333,7 @@ const sidebar = {
             menu.classList.toggle('open', open);
             backdrop.classList.toggle('show', open);
             toggle.setAttribute('aria-expanded', open);
-            // The page behind the open menu is out of the reach of the keyboard
+            // While the menu is open, the keyboard does not reach the page behind it
             document.querySelector('.main-content').inert = open;
         };
         toggle.addEventListener('click', () => show(!menu.classList.contains('open')));
@@ -401,8 +351,8 @@ const sidebar = {
 
 const filters = {
     /**
-     * A filter applies as soon as it is chosen. With the arrow keys every step would load a page: there it applies
-     * with Enter, or when it is left
+     * A filter applies as soon as it is chosen. With the arrow keys every step would load a page: there it applies with
+     * Enter, or when the user leaves the filter
      */
     init() {
         document.querySelectorAll('select[data-filter]').forEach(select => {
@@ -423,39 +373,25 @@ const filters = {
 // --- Clock ---
 
 const clock = {
-    element: null,
-
     init() {
         this.element = document.getElementById('currentTime');
-        if (this.element) {
-            this.update();
-            setInterval(() => this.update(), 1000);
-        }
+        this.update();
+        setInterval(() => this.update(), 1000);
     },
 
-    // The time zone of ErrorEngine, as the dates and the schedules of the pages: the browser can be in another one
+    // The time zone of ErrorEngine, like the dates and the schedules of the pages: the browser can be in another one
     update() {
-        if (this.element) {
-            const there = new Date(Date.now() + Number(this.element.dataset.utcOffset) * 60000);
-            this.element.textContent = there.toLocaleString('en-GB', {
-                timeZone: 'UTC',
-                weekday: 'short',
-                day: '2-digit',
-                month: '2-digit',
-                year: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit'
-            });
-        }
+        const there = new Date(Date.now() + Number(this.element.dataset.utcOffset) * 60000);
+        this.element.textContent = there.toLocaleString('en-GB', {
+            timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit',
+            hour: '2-digit', minute: '2-digit'
+        });
     }
 };
 
 // --- Queries ---
 
 const queryManager = {
-    /**
-     * Run a query immediately
-     */
     async run(queryId) {
         toast.info('Running...');
 
@@ -466,7 +402,7 @@ const queryManager = {
                 const type = result.status === 'skipped' ? 'warning' : 'danger';
                 reloadWith([result.error_message || 'Unknown error', type]);
             } else if (result.error_message) {
-                // The source was read, but the notifications did not all go out
+                // The source was read, but not all the notifications went out
                 reloadWith([done, 'success'], [result.error_message, 'warning']);
             } else {
                 reloadWith([done, 'success']);
@@ -476,9 +412,6 @@ const queryManager = {
         }
     },
 
-    /**
-     * Toggle query active state
-     */
     async toggle(queryId) {
         try {
             const result = await api.post(`/api/queries/${queryId}/toggle`);
@@ -492,9 +425,6 @@ const queryManager = {
 // --- Errors ---
 
 const errorManager = {
-    /**
-     * Resolve an error manually
-     */
     async resolve(errorId) {
         if (!confirm('Mark this error as resolved?\n\nIf the query still returns it, it comes back '
                      + 'as a new error at the next check and is notified again.')) return;
@@ -507,12 +437,12 @@ const errorManager = {
         }
     },
 
-    // Who is on it: the name typed, shown in the lists; no more reminders for the error
+    // To someone, whose name shows in the lists: no more reminders for the error
     async assign(errorId, current = '') {
-        const name = prompt('Who is on it?', current);
+        const name = prompt('Who is working on it?', current);
         if (name === null) return;
         if (!name.trim()) {
-            toast.error('Type the name of who is on it');
+            toast.error('Type a name');
             return;
         }
         await this.setState(errorId, 'assigned', name.trim());
@@ -524,10 +454,10 @@ const errorManager = {
         await this.setState(errorId, 'ignored');
     },
 
-    // state null: back to an open error
+    // state null: an open error again
     async setState(errorId, state, assignedTo = null) {
         try {
-            await api.post(`/api/errors/${errorId}/state`, {state, assigned_to: assignedTo});
+            await api.post(`/api/errors/${errorId}/state`, { state, assigned_to: assignedTo });
             reloadWith([state === 'ignored' ? 'Error ignored' : state === 'assigned' ? `Assigned to ${assignedTo}`
                         : 'Error open again', 'success']);
         } catch (error) {
@@ -541,7 +471,7 @@ const errorManager = {
 const notificationPause = {
     async start(minutes) {
         try {
-            await api.post('/api/notifications/pause', {minutes});
+            await api.post('/api/notifications/pause', { minutes });
             reloadWith(['Notifications paused', 'success']);
         } catch (error) {
             toast.error(`Error: ${error.message}`);
@@ -584,7 +514,7 @@ const routingManager = {
             this.renderTester();
 
             const fieldsData = await api.get(`/api/queries/${this.queryId}/fields`);
-            window.availableFields = fieldsData.fields.map(f => f.name);
+            window.availableFields = fieldsData.fields;
         } catch (error) {
             console.error('Error loading routing rules:', error);
         }
@@ -620,8 +550,8 @@ const routingManager = {
         `).join('');
     },
 
-    // An active channel of the query in no active rule and not a default one gets no errors, only the alerts of
-    // a query that cannot read its source: it looks as if it worked
+    // An active channel of the query that is in no active rule, and is not a default one, gets no errors. It only gets
+    // the alerts of a query that cannot read its source, so it looks as if it worked
     checkChannels() {
         const defaults = document.getElementById('routing_no_match_action').value === 'send_default'
             ? [...document.querySelectorAll('input[name="routing_default_channels"]:checked')].map(b => Number(b.value))
@@ -630,22 +560,21 @@ const routingManager = {
         const idle = this.channels.filter(c => c.is_active && !named.has(c.id)).map(c => c.name);
         document.getElementById('routingIdleChannels').innerHTML =
             document.getElementById('routing_enabled').checked && idle.length
-                ? notice('warning', `No errors reach ${idle.join(', ')}, only the alerts of a query that cannot read its `
-                         + `source: name ${idle.length > 1 ? 'them' : 'it'} in a rule or among the default channels.`,
-                         '', 'mt-md')
+                ? notice('warning', `No errors reach ${idle.join(', ')}, only the alerts of a query that cannot read `
+                         + `its source: name ${idle.length > 1 ? 'them' : 'it'} in a rule or among the default `
+                         + 'channels.', '', 'mt-md')
                 : '';
     },
 
-    // Recipients and the names of the channels of the query the rule names
+    // The recipients of the rule, then the names of its channels
     destinations(rule) {
         const names = this.channels.filter(c => rule.channel_ids.includes(c.id)).map(c => c.name);
         return [rule.recipients, ...names].filter(Boolean).join(', ');
     },
 
-    openModal(rule = null) {
-        const isEdit = !!rule;
-
-        document.getElementById('ruleModalTitle').textContent = isEdit ? 'Edit rule' : 'New rule';
+    // For a new rule, or to change this one
+    openModal(rule) {
+        document.getElementById('ruleModalTitle').textContent = rule ? 'Edit rule' : 'New rule';
         document.getElementById('ruleId').value = rule?.id || '';
         document.getElementById('ruleName').value = rule?.name || '';
         document.getElementById('ruleRecipients').value = rule?.recipients || '';
@@ -660,8 +589,7 @@ const routingManager = {
         document.getElementById('ruleConditionLogic').value = rule?.condition_logic || 'AND';
         document.getElementById('rulePriority').value = rule?.priority || 0;
         document.getElementById('ruleStopOnMatch').checked = rule?.stop_on_match || false;
-        // A new rule starts active; an existing one keeps its state
-        document.getElementById('ruleIsActive').checked = rule ? rule.is_active !== false : true;
+        document.getElementById('ruleIsActive').checked = rule?.is_active ?? true;
 
         document.getElementById('fieldsList').innerHTML = (window.availableFields || [])
             .map(field => `<option value="${escapeHtml(field)}">`).join('');
@@ -671,7 +599,7 @@ const routingManager = {
         modal.open('ruleModal');
     },
 
-    addConditionRow(condition = null) {
+    addConditionRow(condition) {
         const row = document.createElement('div');
         row.className = 'condition-row';
         row.innerHTML = `
@@ -764,7 +692,7 @@ const routingManager = {
         }
     },
 
-    // A value to type for each field of the conditions
+    // For each field of the conditions, a value to type
     renderTester() {
         const fields = [...new Set(this.rules.flatMap(r => r.conditions.map(c => c.field_name)))];
         document.getElementById('routingTestFields').innerHTML = fields.map((field, i) => `
@@ -778,12 +706,11 @@ const routingManager = {
     },
 
     testTyped() {
-        const error = {};
-        document.querySelectorAll('.routing-test-value').forEach(input => { error[input.dataset.field] = input.value; });
-        this.test({ errors: [error] });
+        const typed = [...document.querySelectorAll('.routing-test-value')].map(i => [i.dataset.field, i.value]);
+        this.test({ errors: [Object.fromEntries(typed)] });
     },
 
-    // Without a body, the active errors of the query
+    // Without a body, tests the active errors of the query
     async test(body) {
         const box = document.getElementById('routingTestResults');
         box.innerHTML = '<div class="spinner"></div>';
@@ -810,13 +737,6 @@ const routingManager = {
         } catch (error) {
             box.innerHTML = '';
             toast.error(`Error: ${error.message}`);
-        }
-    },
-
-    edit(ruleId) {
-        const rule = this.rules.find(r => r.id === ruleId);
-        if (rule) {
-            this.openModal(rule);
         }
     },
 
@@ -876,7 +796,7 @@ const sourceToggle = {
 // --- Tests of the source and sample email of the query form ---
 
 /**
- * What the test of a source found: how many rows, whether the key fields fit them, the first ones
+ * Shows what the test of a source found: how many rows, whether the key fields suit them, and the first rows
  */
 function showTested(container, result, title) {
     if (!result.valid) {
@@ -885,7 +805,7 @@ function showTested(container, result, title) {
     }
     let html = notice('success', `${counted(result.row_count, 'row')} returned`, title);
 
-    // The routing conditions suggest these columns; the key fields must be among them
+    // The routing conditions suggest these columns, and the key fields must be among them
     const { columns, sample_rows: rows } = result;
     window.availableFields = columns;
     window.lastTestResult = { columns, rows };  // for the sample email
@@ -940,10 +860,10 @@ async function testSqlQuery() {
         const url = `/api/connections/${connId}/test-query`;
         const asked = { sql, key_fields: document.getElementById('key_fields').value };
         let result = await api.job(url, asked);
-        // The test runs the statement for real: one that can change data, the server asks to confirm first
+        // The test runs the statement for real: if it can change data, the server asks for a confirmation first
         if (result.confirm) {
             container.classList.add('hidden');
-            if (!(await sqlSafety.confirm(result.confirm))) return;
+            if (!(await confirmWriting(result.confirm))) return;
             container.classList.remove('hidden');
             result = await api.job(url, { ...asked, confirm_write: true });
         }
@@ -979,8 +899,7 @@ async function sendSampleEmail() {
         return;
     }
     const form = document.getElementById('queryForm');
-    const field = name => (form.elements[name] ? form.elements[name].value : '');
-    const tested = window.lastTestResult || {};
+    const field = name => form.elements[name].value;
 
     btn.disabled = true;
     let result;
@@ -994,8 +913,7 @@ async function sendSampleEmail() {
             key_fields: field('key_fields'),
             email_subject: field('email_subject'),
             email_template: field('email_template'),
-            columns: tested.columns || null,
-            rows: tested.rows || null
+            ...window.lastTestResult   // the columns and the rows of Test query, if it has run
         });
     } catch (error) {
         result = { success: false, message: error.message };
@@ -1034,8 +952,6 @@ async function sendTestEmail() {
 // --- Countdown to the next check ---
 
 const nextCheckTimer = {
-    element: null,
-    queryNameElement: null,
     secondsRemaining: 0,
 
     init() {
@@ -1074,7 +990,7 @@ const nextCheckTimer = {
 
         if (this.secondsRemaining <= 0) {
             this.element.textContent = 'Running...';
-            // The check starts now: ask again once it had time to run
+            // The check starts now: ask again when it has had time to run
             setTimeout(() => this.update(), 3000);
         } else {
             this.element.textContent = this.formatTime(this.secondsRemaining);
@@ -1083,40 +999,20 @@ const nextCheckTimer = {
 
     formatTime(totalSeconds) {
         if (totalSeconds <= 0) return 'Now';
-
         const minutes = Math.floor(totalSeconds / 60);
         const seconds = totalSeconds % 60;
-
-        if (minutes >= 60) {
-            const hours = Math.floor(minutes / 60);
-            const mins = minutes % 60;
-            return `${hours}h ${mins}m`;
-        }
-
-        if (minutes > 0) {
-            return `${minutes}m ${seconds.toString().padStart(2, '0')}s`;
-        }
-
-        return `${seconds}s`;
+        if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+        return minutes ? `${minutes}m ${seconds.toString().padStart(2, '0')}s` : `${seconds}s`;
     }
 };
 
 // --- Expandable error details ---
 
-const errorExpander = {
-    toggle(button, errorId) {
-        const content = document.getElementById(`error-details-${errorId}`);
-        if (!content) return;
-
-        const isExpanded = content.classList.contains('show');
-
-        content.classList.toggle('show');
-
-        button.classList.toggle('expanded');
-
-        button.setAttribute('aria-expanded', !isExpanded);
-    }
-};
+function expandError(button) {
+    const open = document.getElementById(button.getAttribute('aria-controls')).classList.toggle('show');
+    button.classList.toggle('expanded', open);
+    button.setAttribute('aria-expanded', open);
+}
 
 // --- Settings page ---
 
@@ -1141,14 +1037,14 @@ const settingsPage = {
                         <div class="text-muted mb-xs">Run logs</div>
                         <div class="stat-value text-2xl">${stats.counts.query_logs}</div>
                         <div class="text-muted text-xs">
-                            Retention: ${stats.retention_config.log_retention_days} days
+                            Retention: ${counted(stats.retention_config.log_retention_days, 'day')}
                         </div>
                     </div>
                     <div>
                         <div class="text-muted mb-xs">Email log</div>
                         <div class="stat-value text-2xl">${stats.counts.email_logs}</div>
                         <div class="text-muted text-xs">
-                            Retention: ${stats.retention_config.email_log_retention_days} days
+                            Retention: ${counted(stats.retention_config.email_log_retention_days, 'day')}
                         </div>
                     </div>
                     <div>
@@ -1159,7 +1055,7 @@ const settingsPage = {
                         <div class="text-muted mb-xs">Resolved errors</div>
                         <div class="stat-value text-2xl">${stats.counts.resolved_errors}</div>
                         <div class="text-muted text-xs">
-                            Retention: ${stats.retention_config.resolved_errors_retention_days} days
+                            Retention: ${counted(stats.retention_config.resolved_errors_retention_days, 'day')}
                         </div>
                     </div>
                 </div>
@@ -1186,9 +1082,13 @@ const settingsPage = {
                 const place = conn.db_type === 'sqlite' ? conn.database : conn.host;
                 html += `
                     <tr>
-                        <td><strong>${escapeHtml(conn.name)}</strong></td>
-                        <td><span class="badge badge-primary">${escapeHtml(conn.db_label || conn.db_type)}</span></td>
-                        <td class="text-muted wrap-any">${escapeHtml(place || '')}</td>
+                        <td>
+                            <strong>${escapeHtml(conn.name)}</strong>
+                            <div class="text-muted text-sm wrap-any">${escapeHtml(place)}</div>
+                        </td>
+                        <td class="text-right">
+                            <span class="badge badge-primary">${escapeHtml(conn.db_label)}</span>
+                        </td>
                     </tr>
                 `;
             });
@@ -1202,7 +1102,8 @@ const settingsPage = {
     },
 
     async runCleanup() {
-        if (!confirm('Run a full manual cleanup?\n\nThis deletes:\n• All run logs\n• All email logs\n• All resolved errors\n\nActive errors are NOT touched.\n\nContinue?')) return;
+        if (!confirm('Run a full manual cleanup?\n\nThis deletes:\n• All run logs\n• All email logs\n'
+                     + '• All resolved errors\n\nActive errors are NOT touched.\n\nContinue?')) return;
 
         try {
             const deleted = (await api.post('/api/cleanup/run')).result;
@@ -1217,9 +1118,9 @@ const settingsPage = {
 };
 
 // --- Live updates ---
-// Every 30 s: update the error counter in the menu and reload the pages with
-// data-live-reload (Errors, Dashboard), or show a notice if the user is working there
 
+// Every 30 s updates the number of errors in the menu. When the errors change, the pages with data-live-reload
+// (Dashboard and Errors) reload or, if the user is working there, say that the errors have changed
 const liveUpdates = {
     intervalMs: 30000,
     signature: null,
@@ -1249,7 +1150,7 @@ const liveUpdates = {
             if (!response.ok) return;
             data = await response.json();
         } catch (error) {
-            return;  // Server temporarily unreachable: try again at the next round
+            return;  // The server does not answer now: the next round tries again
         }
 
         this.updateBadge(data.active);
@@ -1263,7 +1164,6 @@ const liveUpdates = {
 
     updateBadge(count) {
         const badge = document.getElementById('navErrorCount');
-        if (!badge) return;
         badge.textContent = count;
         badge.classList.toggle('hidden', !(count > 0));
     },
@@ -1273,27 +1173,20 @@ const liveUpdates = {
             this.showBanner();
             return;
         }
-        // Reloaded by the page, not by the user: the server does not count it as activity
+        // The page reloads by itself: the server does not count it as activity of the user
         document.cookie = 'errorengine_background=1; path=/; SameSite=Lax';
         location.reload();
     },
 
     userIsBusy() {
         if (document.hidden) return false;
-        // Selected text (e.g. a code to copy)
-        const selection = window.getSelection ? window.getSelection().toString() : '';
-        if (selection) return true;
-        // An error detail is open
-        if (document.querySelector('.expandable-trigger[aria-expanded="true"]')) return true;
-        // A field or a menu in use
-        const active = document.activeElement;
-        return !!active && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName);
+        return Boolean(getSelection().toString()   // e.g. a code to copy
+            || document.querySelector('.expandable-trigger.expanded')
+            || document.activeElement?.matches('input, select, textarea'));
     },
 
     showBanner() {
         if (document.getElementById('liveUpdateBanner')) return;
-        const main = document.querySelector('.main-content');
-        if (!main) return;
         const banner = document.createElement('div');
         banner.id = 'liveUpdateBanner';
         banner.className = 'alert alert-info';
@@ -1303,31 +1196,32 @@ const liveUpdates = {
             <div class="alert-content">Active errors have changed.</div>
             <button type="button" class="btn btn-sm btn-primary">Refresh</button>`;
         banner.querySelector('button').addEventListener('click', () => location.reload());
-        main.insertBefore(banner, main.firstChild);
+        document.querySelector('.main-content').prepend(banner);
     }
 };
 
 // --- Actions of the pages ---
-// A button says what it does in data-action, a field what its change does in data-change: no JavaScript in the
-// HTML, which the Content-Security-Policy of the pages refuses. The values an action needs are data- attributes of
-// the same element. A page with actions of its own adds them from its file in static/js/pages.
 
+// A button says what it does in data-action, and a field what its change does in data-change, because the
+// Content-Security-Policy of the pages refuses JavaScript in the HTML. The values that an action needs are in other
+// data- attributes of the element. A page with actions of its own adds them from its file in static/js/pages
 const actions = {
     'modal-open': el => modal.open(el.dataset.modal),
     'modal-close': () => modal.close(),
+    'alert-close': el => el.closest('.alert').remove(),
     'pause-start': () => notificationPause.start(Number(document.getElementById('pauseMinutes').value)),
-    'pause-resume': () => notificationPause.resume(),
+    'pause-resume': notificationPause.resume,
     'query-run': el => queryManager.run(Number(el.dataset.queryId)),
     'query-toggle': el => queryManager.toggle(Number(el.dataset.queryId)),
-    'error-expand': el => errorExpander.toggle(el, el.dataset.errorId),
+    'error-expand': expandError,
     'error-resolve': el => errorManager.resolve(Number(el.dataset.errorId)),
     'error-reopen': el => errorManager.setState(Number(el.dataset.errorId), null),
     'error-assign': el => errorManager.assign(Number(el.dataset.errorId), el.dataset.assignedTo),
     'error-ignore': el => errorManager.ignore(Number(el.dataset.errorId)),
-    'email-test': () => sendTestEmail(),
+    'email-test': sendTestEmail,
     'cleanup-run': () => settingsPage.runCleanup(),
     'rule-new': () => routingManager.openModal(),
-    'rule-edit': el => routingManager.edit(Number(el.dataset.ruleId)),
+    'rule-edit': el => routingManager.openModal(routingManager.rules.find(r => r.id === Number(el.dataset.ruleId))),
     'rule-delete': el => routingManager.delete(Number(el.dataset.ruleId)),
     'rule-save': () => routingManager.save(),
     'rules-test': () => routingManager.test(),
@@ -1341,12 +1235,12 @@ const actions = {
 
 document.addEventListener('click', (event) => {
     const element = event.target.closest('[data-action]');
-    if (element && actions[element.dataset.action]) actions[element.dataset.action](element, event);
+    if (element) actions[element.dataset.action](element);
 });
 
 document.addEventListener('change', (event) => {
     const element = event.target.closest('[data-change]');
-    if (element && actions[element.dataset.change]) actions[element.dataset.change](element, event);
+    if (element) actions[element.dataset.change](element);
 });
 
 // --- Start-up ---
@@ -1362,13 +1256,5 @@ document.addEventListener('DOMContentLoaded', () => {
     sourceToggle.init();
     settingsPage.init();
 
-    document.querySelectorAll('form[data-validate]').forEach(form => {
-        validator.setupForm(form);
-    });
-
-    document.querySelectorAll('.alert-dismissible .alert-close').forEach(btn => {
-        btn.addEventListener('click', () => {
-            btn.closest('.alert').remove();
-        });
-    });
+    document.querySelectorAll('form[data-validate]').forEach(form => validator.setupForm(form));
 });

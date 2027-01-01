@@ -1,9 +1,7 @@
-"""IBM i (AS/400) driver via JT400 JDBC.
-
-Uses JTOpen (open source) to connect to IBM i.
-Requires: Java 11+ (jvm.py finds and starts it), JPype1 1.8.1 (requirements-drivers.txt), jt400.jar in lib/
-
-Why all this mess? See docs/ibmi-driver.md
+"""
+IBM i (AS/400) driver, through the JDBC driver of IBM, JT400, which is open source (JTOpen). It needs Java 11 or later,
+which jvm.py finds and starts, JPype, which lets Python use it, and lib/jt400.jar. Why all this mess? See
+docs/ibmi-driver.md.
 """
 from datetime import datetime
 from decimal import Decimal
@@ -15,11 +13,8 @@ from .reading import DB2
 
 def _attach_as_daemon():
     """
-    Attaches the current thread to the JVM as a daemon: a stuck JDBC call
-    (a host that does not answer) must not keep the process from exiting.
-    JPype 1.8 and later detach it when the thread ends. Each connection opens
-    in a thread of its own (call_with_deadline): with an older JPype, every
-    one of them stayed attached, and the memory grew at every check.
+    Attaches the current thread to the JVM as a daemon, so that a JDBC call that never returns (a host that does not
+    answer) does not keep the process from ending.
     """
     from java.lang import Thread
     if not Thread.isAttached():
@@ -27,18 +22,16 @@ def _attach_as_daemon():
 
 
 def _is_timestamp(val) -> bool:
-    """A java.sql.Timestamp, or JT400's own class built on it (for more digits than nanoseconds)."""
+    """A java.sql.Timestamp, or the class that JT400 builds on it (for more digits than nanoseconds)."""
     java_class = val.getClass()
     parent = java_class.getSuperclass()
     return 'java.sql.Timestamp' in (java_class.getName(), parent.getName() if parent is not None else None)
 
 
 class IBMiDriver(DatabaseDriver):
-    """IBM i (AS/400) driver via JT400 JDBC."""
-
-    name = "ibmi"
+    name = 'ibmi'
     label = 'IBM i (AS/400)'
-    autocommit = True    # as JT400 opens the connection: each statement is saved as it runs
+    autocommit = True    # as JT400 opens the connection: every statement is saved as it runs
     # JT400 connects to the host servers of IBM i on their own ports: a port typed in the form would not be used
     port_field = False
     database_label = 'Library'
@@ -54,48 +47,39 @@ class IBMiDriver(DatabaseDriver):
         return super().needs() or jvm.needs()
 
     def open(self, host: str, port: int, database: str, username: str, password: str):
-        # Java starts in the calling thread: the connection thread, which can
-        # hang on a silent host, attaches as a daemon and does not keep the process alive.
-        # A ; is refused first: without the jar Java would not start and hide the reason
+        # Java starts in the calling thread. The thread of the connection, which can hang on a host that does not
+        # answer, is attached as a daemon and does not keep the process alive. A ; is refused first: when Java does not
+        # start, for example without the jar, that error would hide this one
         self.check_fields(host, database, username)
         jvm.ensure_started()
         return super().open(host, port, database, username, password)
 
     def connect(self, host: str, port: int, database: str, username: str, password: str):
-        """Connection via JT400 JDBC, once open() has started Java."""
+        """Runs after open() has started Java."""
         _attach_as_daemon()
-
         from java.sql import DriverManager
 
-        # database = library
         url = f"jdbc:as400://{host}"
         if database:
             url += f";libraries={database}"
         url += ";naming=sql;errors=full;date format=iso"
-        if self.connect_timeout:
-            url += f";login timeout={int(self.connect_timeout)}"
-        limit = max(self.connect_timeout or 0, self.query_timeout or 0)
-        if limit:
-            # Without a socket timeout JT400 waits forever for a host that does not answer
-            url += f";socket timeout={int((limit + 30) * 1000)}"
-        if self.query_timeout:
-            # Really stops the query when the time is up (the default relies on estimates)
-            url += ";query timeout mechanism=cancel"
+        url += f";login timeout={int(self.connect_timeout)}"
+        # Without a socket timeout JT400 waits forever for a host that does not answer
+        url += f";socket timeout={int((max(self.connect_timeout, self.query_timeout) + 30) * 1000)}"
+        # Really stops the query when the time is up (the default only goes by estimates)
+        url += ";query timeout mechanism=cancel"
         if not self.writes:
             # JT400 then sends only what starts with SELECT, WITH or VALUES, and refuses the rest, CALL included
-            # (SQLSTATE 42505). Last in the URL: where a property comes twice, the last one counts
+            # (SQLSTATE 42505). Last in the URL because, when a property comes twice, the last one counts
             url += ";access=read only"
-
         return DriverManager.getConnection(url, username, password)
 
     def execute_query(self, connection, sql: str) -> tuple:
-        """Runs a query and returns (columns, rows)."""
         _attach_as_daemon()
         stmt = connection.createStatement()
         try:
-            if self.query_timeout:
-                stmt.setQueryTimeout(int(self.query_timeout))
-            # execute and not executeQuery, which wants rows: an INSERT, where writes are allowed, has none
+            stmt.setQueryTimeout(int(self.query_timeout))
+            # execute, not executeQuery, which expects rows: an INSERT, where writes are allowed, has none
             if not stmt.execute(sql):
                 return [], []
             rs = stmt.getResultSet()
@@ -103,7 +87,6 @@ class IBMiDriver(DatabaseDriver):
                 meta = rs.getMetaData()
                 col_count = meta.getColumnCount()
                 columns = [str(meta.getColumnName(i + 1)) for i in range(col_count)]
-
                 rows = []
                 while rs.next():
                     values = [self._java_to_python(rs.getObject(i + 1)) for i in range(col_count)]
@@ -113,41 +96,33 @@ class IBMiDriver(DatabaseDriver):
                 rs.close()
         finally:
             stmt.close()
-
         return columns, rows
 
-    def _java_to_python(self, val):
-        """Converts Java objects to native Python types."""
+    @staticmethod
+    def _java_to_python(val):
+        """A Java value as a Python one."""
         if val is None:
             return None
         class_name = val.getClass().getName()
-
         if class_name == 'java.lang.String':
             return str(val)
-
-        elif class_name in (
-            'java.lang.Integer',
-            'java.lang.Long',
-            'java.lang.Short',
-            'java.lang.Byte'
-        ):
+        if class_name in ('java.lang.Integer', 'java.lang.Long', 'java.lang.Short', 'java.lang.Byte'):
             return int(val)
-
-        elif class_name in ('java.lang.Float', 'java.lang.Double'):
+        if class_name in ('java.lang.Float', 'java.lang.Double'):
             return float(val)
-        elif class_name == 'java.math.BigDecimal':
+        if class_name == 'java.math.BigDecimal':
             stripped = val.stripTrailingZeros()
             if stripped.scale() <= 0:
                 # toBigInteger, not longValue: a long keeps only the low 64 bits
                 return int(str(stripped.toBigInteger()))
             return Decimal(str(stripped))
-        elif class_name == 'java.lang.Boolean':
+        if class_name == 'java.lang.Boolean':
             return bool(val)
-        elif class_name == '[B':
-            # BINARY, VARBINARY and CHAR FOR BIT DATA (CCSID 65535): binary data, as the other drivers give it
+        if class_name == '[B':
+            # BINARY, VARBINARY and CHAR FOR BIT DATA (CCSID 65535) hold binary data, shown as in the other drivers
             return bytes(val)
-        elif _is_timestamp(val):
-            # Microseconds at most, as the other drivers read them
+        if _is_timestamp(val):
+            # Microseconds at most, as in the other drivers
             return datetime.fromisoformat(str(val)[:26])
 
         # Large objects come as objects of JT400 (locators for the long ones), not as their values
@@ -164,7 +139,7 @@ class IBMiDriver(DatabaseDriver):
         return str(val)
 
     def probe(self, connection):
-        """SELECT 1 FROM SYSIBM.SYSDUMMY1: the test proves that a query goes through, not only the sign-on."""
+        """SELECT 1 FROM SYSIBM.SYSDUMMY1, which proves that a query works, not only the sign-on."""
         stmt = connection.createStatement()
         try:
             rs = stmt.executeQuery("SELECT 1 FROM SYSIBM.SYSDUMMY1")

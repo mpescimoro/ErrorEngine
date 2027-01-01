@@ -1,4 +1,5 @@
-# What the image does not need, or must not hold: the settings with the password and the key, the data
+# Not in the image: what it does not need, and what it must not contain (the data, and the settings with the password
+# and the key)
 .env*
 *.env
 !.env.example

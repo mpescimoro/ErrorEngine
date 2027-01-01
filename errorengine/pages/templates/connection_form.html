@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_driver.html" import driver_needs %}
+{% from "_parts.html" import secret_hint %}
 
 {% block title %}{{ 'Edit' if editing else 'New' }} connection - ErrorEngine{% endblock %}
 
@@ -41,7 +42,7 @@
                                class="form-control"
                                id="name"
                                name="name"
-                               value="{{ (connection.name or '') if connection else '' }}"
+                               value="{{ connection.name or '' }}"
                                placeholder="e.g. Production database"
                                required>
                         <div class="form-text">A descriptive name for this connection</div>
@@ -55,7 +56,7 @@
                             {# What each driver declares: the fields it needs and their names #}
                             {% for key, driver in drivers.items() %}
                             <option value="{{ key }}"
-                                    {{ 'selected' if connection and connection.db_type == key }}
+                                    {{ 'selected' if connection.db_type == key }}
                                     data-port="{{ driver.default_port or '' }}"
                                     data-network="{{ driver.network | int }}"
                                     data-port-field="{{ driver.port_field | int }}"
@@ -82,7 +83,7 @@
                                        class="form-control"
                                        id="host"
                                        name="host"
-                                       value="{{ (connection.host or '') if connection else '' }}"
+                                       value="{{ connection.host or '' }}"
                                        placeholder="192.168.1.100 or hostname">
                             </div>
 
@@ -92,7 +93,7 @@
                                        class="form-control"
                                        id="port"
                                        name="port"
-                                       value="{{ (connection.port or '') if connection else '' }}"
+                                       value="{{ connection.port or '' }}"
                                        placeholder="Default for the type">
                             </div>
                         </div>
@@ -106,8 +107,7 @@
                                class="form-control"
                                id="database"
                                name="database"
-                               value="{{ (connection.database or '') if connection else '' }}"
-                               placeholder="">
+                               value="{{ connection.database or '' }}">
                         <div class="form-text" id="databaseHelp"></div>
                     </div>
 
@@ -118,15 +118,14 @@
                                    class="form-control"
                                    id="username"
                                    name="username"
-                                   value="{{ (connection.username or '') if connection else '' }}"
+                                   value="{{ connection.username or '' }}"
                                    autocomplete="off">
                         </div>
 
                         <div class="form-group">
                             <label for="password" class="form-label">
                                 Password
-                                {% if password_hint == 'typed' %}<span class="text-muted">(type it again)</span>
-                                {% elif password_hint == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}
+                                {{ secret_hint(password_hint) }}
                             </label>
                             <input type="password"
                                    class="form-control"
@@ -177,13 +176,13 @@
                                class="form-check-input"
                                id="allow_writes"
                                name="allow_writes"
-                               {{ 'checked' if connection and connection.allow_writes }}>
+                               {{ 'checked' if connection.allow_writes }}>
                         <span class="form-check-label">Allow statements that change data</span>
                     </label>
                     <div class="form-text">
-                        Off, ErrorEngine refuses the queries that contain INSERT, UPDATE, DELETE, EXEC, CALL and the
-                        like. On, it runs them, and what they change is saved. Only a database user that cannot write
-                        rules out every change.
+                        When off, ErrorEngine refuses the queries that contain INSERT, UPDATE, DELETE, EXEC, CALL and
+                        the like. When on, it runs them, and what they change is saved. Only a database user that
+                        cannot write rules out every change.
                     </div>
                 </div>
             </div>

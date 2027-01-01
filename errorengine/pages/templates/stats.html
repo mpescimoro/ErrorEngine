@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_parts.html" import stat_card %}
 
 {% block title %}Statistics - ErrorEngine{% endblock %}
 
@@ -29,72 +30,28 @@
 
 <!-- Overview Stat Cards -->
 <div class="grid grid-cols-4 gap-lg mb-xl">
-    <!-- Errors today -->
-    <div class="card stat-card">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Errors today</div>
-                    <div class="stat-value" id="statToday">-</div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-calendar-event"></i>
-                </div>
-            </div>
-        </div>
-    </div>
+    {% call stat_card('Errors today', 'calendar-event') %}
+    <div class="stat-value" id="statToday">-</div>
+    {% endcall %}
 
-    <!-- Errors in the period -->
-    <div class="card stat-card stat-warning">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Errors in period</div>
-                    <div class="stat-value" id="statPeriod">-</div>
-                    <div class="mt-xs" id="statTrend"></div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-bar-chart-line"></i>
-                </div>
-            </div>
-        </div>
-    </div>
+    {% call stat_card('Errors in period', 'bar-chart-line', 'warning') %}
+    <div class="stat-value" id="statPeriod">-</div>
+    <div class="mt-xs" id="statTrend"></div>
+    {% endcall %}
 
-    <!-- Unresolved -->
-    <div class="card stat-card stat-danger">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Unresolved</div>
-                    <div class="stat-value" id="statActive">-</div>
-                    <div class="mt-xs">
-                        <span class="text-muted">Currently open</span>
-                    </div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-exclamation-triangle"></i>
-                </div>
-            </div>
-        </div>
+    {% call stat_card('Unresolved', 'exclamation-triangle', 'danger') %}
+    <div class="stat-value" id="statActive">-</div>
+    <div class="mt-xs">
+        <span class="text-muted">Currently open</span>
     </div>
+    {% endcall %}
 
-    <!-- Average resolution time -->
-    <div class="card stat-card stat-success">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Average resolution time</div>
-                    <div class="stat-value" id="statResolution">-</div>
-                    <div class="mt-xs">
-                        <span class="text-muted">Last 30 days</span>
-                    </div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-clock-history"></i>
-                </div>
-            </div>
-        </div>
+    {% call stat_card('Average resolution time', 'clock-history', 'success') %}
+    <div class="stat-value" id="statResolution">-</div>
+    <div class="mt-xs">
+        <span class="text-muted">Last 30 days</span>
     </div>
+    {% endcall %}
 </div>
 
 <!-- Chart + Top Queries -->

@@ -1,6 +1,6 @@
 {# What a database driver still needs on this computer, for Settings and the connection form #}
+{% from "_parts.html" import guide_link %}
 
 {% macro driver_needs(driver, needs) -%}
-<strong>{{ driver.label }}</strong> needs {{ needs | join(', ') }}:
-<a href="https://github.com/mpescimoro/ErrorEngine/blob/main/docs/{{ driver.guide }}" target="_blank">what to do</a>
+<strong>{{ driver.label }}</strong> needs {{ needs | join(', ') }}: {{ guide_link(driver.guide, 'what to do') }}
 {%- endmacro %}

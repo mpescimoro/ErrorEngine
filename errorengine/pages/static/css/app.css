@@ -1,6 +1,5 @@
-/**
- * ErrorEngine Monitor - Main Stylesheet
- */
+/* The styles of every page. The classes that do one thing each (spaces, sizes, columns) are under Utility Classes and
+   at the end of the file */
 
 /* ============================================
    CSS Variables & Theme
@@ -19,11 +18,12 @@
     --color-bg-sidebar-hover: #1e293b;
     --color-text: #1e293b;
     --color-text-muted: #586679;
-    --color-text-light: #94a3b8;   /* lines, icons, dots: a text of this color is hard to read */
+    --color-text-light: #94a3b8;   /* lines, icons, dots: too light for a text */
     --color-border: #e2e8f0;
     --color-border-light: #f1f5f9;
 
-    /* Semantic colors: of icons, dots and edges; of what is behind a text; of the text, on either */
+    /* Semantic colors: the first is for icons, dots and edges, bg goes behind a text, and text is for the text on
+       either */
     --color-success: #10b981;
     --color-success-bg: #d1fae5;
     --color-success-text: #047857;
@@ -98,7 +98,7 @@ body {
     overflow-wrap: break-word;
 }
 
-/* Names, addresses and errors beside something else: a long word in them breaks, instead of widening the page */
+/* Names, addresses and errors next to something else: a long word breaks, instead of widening the page */
 .wrap-any,
 .page-title,
 .alert-content,
@@ -108,7 +108,7 @@ body {
     overflow-wrap: anywhere;
 }
 
-/* Where the keyboard is: one line for everything, white on the dark menu */
+/* Where the keyboard is: the same outline for everything, white on the dark menu */
 :focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
@@ -122,7 +122,7 @@ body {
 /* ============================================
    Typography
    ============================================ */
-h1, h2, h3, h4, h5, h6 {
+h1, h2, h3 {
     font-weight: 600;
     line-height: 1.3;
     margin-top: 0;
@@ -132,9 +132,8 @@ h1, h2, h3, h4, h5, h6 {
 h1 { font-size: 1.875rem; }
 h2 { font-size: 1.5rem; }
 h3 { font-size: 1.25rem; }
-h4 { font-size: 1.125rem; }
 
-/* A link inside a text; the others have a class of their own */
+/* A link inside a text: the others have a class of their own */
 a:not([class]) { color: var(--color-primary-dark); }
 
 .text-muted { color: var(--color-text-muted); }
@@ -157,7 +156,7 @@ a:not([class]) { color: var(--color-primary-dark); }
 
 .main-content {
     flex: 1;
-    /* Not as wide as the widest table: the tables scroll in their box, and the page stays as wide as the screen */
+    /* Otherwise the widest table would widen the page: tables scroll in their own box */
     min-width: 0;
     margin-left: var(--sidebar-width);
     padding: var(--space-xl);
@@ -168,7 +167,7 @@ a:not([class]) { color: var(--color-primary-dark); }
     .main-content {
         margin-left: 0;
         padding: var(--space-lg);
-        /* The end of the page can scroll above the menu button, which stays on the screen */
+        /* So that the end of the page can scroll above the menu button, which stays on the screen */
         padding-bottom: calc(50px + 2 * var(--space-lg));
     }
 }
@@ -250,6 +249,8 @@ a:not([class]) { color: var(--color-primary-dark); }
 }
 
 .nav-link {
+    position: relative;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: var(--space-sm);
@@ -308,7 +309,7 @@ a:not([class]) { color: var(--color-primary-dark); }
 }
 
 @media (max-width: 991.98px) {
-    /* Out of the screen, and of the reach of the keyboard */
+    /* Closed, the menu is off the screen and the keyboard does not reach it */
     .sidebar {
         transform: translateX(-100%);
         visibility: hidden;
@@ -347,6 +348,7 @@ a:not([class]) { color: var(--color-primary-dark); }
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-sm);
+    transition: box-shadow var(--transition-base);
 }
 
 .card-header {
@@ -549,6 +551,7 @@ a:not([class]) { color: var(--color-primary-dark); }
 /* Icons large enough to tell apart in the tables */
 .btn-icon i {
     font-size: 1rem;
+    transition: transform var(--transition-fast);
 }
 
 /* On/off switch of a query: teal when active, grey when not */
@@ -640,7 +643,7 @@ textarea.form-control {
     padding-right: 2.5rem;
 }
 
-/* Checkbox & Radio */
+/* Checkbox */
 .form-check {
     display: flex;
     align-items: center;
@@ -657,7 +660,6 @@ textarea.form-control {
     cursor: pointer;
     transition: all var(--transition-fast);
     appearance: none;
-    -webkit-appearance: none;
     background: white;
     position: relative;
     flex-shrink: 0;
@@ -684,46 +686,18 @@ textarea.form-control {
     transform: rotate(45deg);
 }
 
-.form-check-input[type="radio"] {
-    border-radius: var(--radius-full);
-}
-
-.form-check-input[type="radio"]:checked::after {
-    width: 8px;
-    height: 8px;
-    border: none;
-    background: white;
-    border-radius: 50%;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-}
-
 .form-check-label {
     font-size: 0.9375rem;
     cursor: pointer;
 }
 
-/* Switch - iOS Style Slider */
-.form-switch {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-}
-
+/* A checkbox drawn as a switch */
 .form-switch .form-check-input {
-    position: relative;
     width: 44px;
     height: 24px;
     border: none;
     border-radius: 12px;
     background: var(--color-border);
-    cursor: pointer;
-    transition: background var(--transition-fast);
-    appearance: none;
-    -webkit-appearance: none;
-    flex-shrink: 0;
 }
 
 .form-switch .form-check-input::before {
@@ -752,16 +726,6 @@ textarea.form-control {
     content: none;
 }
 
-.form-switch .form-check-input:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-.form-switch .form-check-label {
-    cursor: pointer;
-    user-select: none;
-}
-
 /* Input Group */
 .input-group {
     display: flex;
@@ -788,11 +752,6 @@ textarea.form-control {
     color: var(--color-text-muted);
 }
 
-.input-group-text:first-child {
-    border-right: 0;
-    border-radius: var(--radius-md) 0 0 var(--radius-md);
-}
-
 .input-group-text:last-child {
     border-left: 0;
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
@@ -814,8 +773,8 @@ textarea.form-control {
     margin-top: var(--space-xs);
 }
 
-/* The name of who is on an error wraps, instead of widening the table; in the narrow main column of a query page,
-   the state of its notification too */
+/* The name of the person working on an error wraps, instead of widening the table. So does the state of a notification
+   in the narrow main column of a query page */
 .badge.error-state,
 .grid-main-side .badge.badge-wrap {
     display: inline-block;
@@ -912,7 +871,7 @@ textarea.form-control {
     background: var(--color-border-light);
 }
 
-/* The buttons of a row stay in sight, at the right edge, while the rest of a wide table goes under them */
+/* The buttons of a row stay in sight at the right edge, while the rest of a wide table scrolls under them */
 @media (min-width: 768px) {
     .table .col-actions {
         position: sticky;
@@ -931,7 +890,7 @@ textarea.form-control {
     }
 }
 
-/* On a phone each row is a card: its values one under the other with the names of their columns, then the buttons */
+/* On a phone each row is a card: its values one under the other, each with the name of its column, then the buttons */
 @media (max-width: 767.98px) {
     .table-cards,
     .table-cards tbody,
@@ -975,7 +934,7 @@ textarea.form-control {
         color: var(--color-text-muted);
     }
 
-    /* The values whole, on three lines at most: the button under them opens them all */
+    /* The values are cut after three lines: the button under them opens them all */
     .table-cards [class*="max-w-"] {
         max-width: none;
     }
@@ -984,6 +943,11 @@ textarea.form-control {
         display: -webkit-box;
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 3;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .table-cards .badge {
         white-space: normal;
         overflow-wrap: anywhere;
     }
@@ -997,7 +961,7 @@ textarea.form-control {
         justify-content: flex-start;
     }
 
-    /* Buttons of an icon each: beside the name, which is the first value */
+    /* Buttons with only an icon go beside the name, which is the first value */
     .table-cards td:first-child:not(:has(~ td .error-actions)) {
         padding-right: 7.5rem;
     }
@@ -1016,12 +980,12 @@ textarea.form-control {
     }
 }
 
-/* Rows that choose what another part of the page shows, e.g. the query of the statistics */
+/* Rows that choose what another part of the page shows, such as the query in the statistics */
 .table tbody tr.row-selectable {
     cursor: pointer;
 }
 
-/* The chosen row: an accent on its edge and on its name, not a band of colour */
+/* The chosen row has an accent on its edge and on its name, not a band of color */
 .table tbody tr.row-selected td {
     background: var(--color-bg);
 }
@@ -1051,6 +1015,7 @@ textarea.form-control {
     line-height: 1;
     border-radius: var(--radius-full);
     white-space: nowrap;
+    transition: transform var(--transition-fast);
 }
 
 .badge-primary {
@@ -1083,7 +1048,7 @@ textarea.form-control {
     color: var(--color-text-muted);
 }
 
-/* Badges that are links (tags): no underline, a hint on hover; one wider than the page wraps */
+/* Badges that are links (tags): underlined only under the pointer. One wider than the page wraps */
 a.badge {
     text-decoration: none;
     white-space: normal;
@@ -1162,7 +1127,7 @@ a.badge:hover {
 /* ============================================
    Toast Notifications
    ============================================ */
-/* At the bottom, as the buttons of a page are at its top, and above the menu button of a narrow window */
+/* At the bottom, because the buttons of a page are at its top, and above the menu button of a narrow window */
 .toast-container {
     position: fixed;
     bottom: var(--space-lg);
@@ -1245,7 +1210,8 @@ a.badge:hover {
 /* ============================================
    Modal
    ============================================ */
-/* A <dialog>: the browser keeps the keyboard inside it, closes it with Esc and goes back to the button it came from */
+/* A <dialog>: the browser keeps the keyboard inside it, closes it with Esc, and goes back to the button that opened it
+   */
 .modal {
     width: calc(100% - 2 * var(--space-lg));
     max-width: 600px;
@@ -1391,21 +1357,21 @@ html:has(.modal[open]) {
 .gap-md { gap: var(--space-md); }
 .gap-lg { gap: var(--space-lg); }
 
-/* Columns of the same width, which a long name does not widen beyond the screen */
+/* Columns of the same width: a long name does not widen them beyond the screen */
 .grid { display: grid; grid-template-columns: minmax(0, 1fr); }
 .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
-/* The main column and the side one of the forms, of a query and of the statistics: a wide table in the main one
-   scrolls in its box instead of pushing the side one out of the screen */
+/* The main column and the side one in the forms, on the page of a query and in the statistics. A wide table in the main
+   one scrolls in its box, instead of pushing the side one off the screen */
 .grid-main-side {
     grid-template-columns: minmax(0, 2fr) 1fr;
     gap: var(--space-xl);
     align-items: start;
 }
 
-/* On phones one column, which a wide table or a long word does not widen beyond the screen */
+/* On a phone there is one column, which a wide table or a long word does not widen beyond the screen */
 @media (max-width: 767.98px) {
     .grid-cols-2, .grid-cols-3, .grid-cols-4, .grid-main-side {
         grid-template-columns: minmax(0, 1fr);
@@ -1426,6 +1392,7 @@ html:has(.modal[open]) {
 .mt-lg { margin-top: var(--space-lg); }
 .mt-xl { margin-top: var(--space-xl); }
 
+.mb-0 { margin-bottom: 0; }
 .mb-xs { margin-bottom: var(--space-xs); }
 .mb-sm { margin-bottom: var(--space-sm); }
 .mb-md { margin-bottom: var(--space-md); }
@@ -1521,7 +1488,7 @@ html:has(.modal[open]) {
 }
 
 /* ============================================
-   Page Specific - Dashboard
+   Page Header, Dashboard, Lists
    ============================================ */
 .page-header {
     display: flex;
@@ -1532,7 +1499,7 @@ html:has(.modal[open]) {
     flex-wrap: wrap;
 }
 
-/* Filters and buttons no wider than the page: a menu with a long query name stays inside the screen */
+/* Filters and buttons are never wider than the page: a menu with a long query name stays on the screen */
 .page-header > form,
 .page-header > div {
     min-width: 0;
@@ -1561,7 +1528,7 @@ html:has(.modal[open]) {
         order: -1;
     }
 
-    /* The numbers of a page: two in a row, without their icons */
+    /* On a phone the figures are two in a row, without their icons */
     .grid:has(> .stat-card) {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: var(--space-md);
@@ -1607,7 +1574,7 @@ html:has(.modal[open]) {
     background: currentColor;
 }
 
-.status-active .status-dot { color: var(--color-success); }
+.status-active .status-dot { color: var(--color-success); animation: pulse 2s ease-in-out infinite; }
 .status-inactive .status-dot { color: var(--color-text-light); }
 .status-warning .status-dot { color: var(--color-warning); }
 .status-danger .status-dot { color: var(--color-danger); }
@@ -1619,14 +1586,10 @@ html:has(.modal[open]) {
 }
 
 /* ============================================
-   Page Specific - Query Form
+   Query Form
    ============================================ */
-/* SQL Editor */
 .sql-editor {
-    font-family: var(--font-mono);
-    font-size: 0.875rem;
     line-height: 1.6;
-    min-height: 200px;
     tab-size: 2;
 }
 
@@ -1690,24 +1653,11 @@ html:has(.modal[open]) {
     50% { transform: scale(1.1); opacity: 0.8; }
 }
 
-.status-active .status-dot {
-    animation: pulse 2s ease-in-out infinite;
-}
-
-/* Button hover lift effect */
+/* A deeper shadow under the pointer. Nothing moves: an edge that slips away from the pointer and comes back would
+   flicker */
+.card:hover,
 .btn-primary:hover:not(:disabled),
 .btn-secondary:hover:not(:disabled) {
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-md);
-}
-
-/* Card hover lift */
-.card {
-    transition: box-shadow var(--transition-base), transform var(--transition-base);
-}
-
-.card:hover {
-    transform: translateY(-2px);
     box-shadow: var(--shadow-md);
 }
 
@@ -1717,20 +1667,11 @@ html:has(.modal[open]) {
 }
 
 /* Badge bounce on hover */
-.badge {
-    transition: transform var(--transition-fast);
-}
-
 .badge:hover {
     transform: scale(1.05);
 }
 
 /* Nav link slide indicator */
-.nav-link {
-    position: relative;
-    overflow: hidden;
-}
-
 .nav-link::before {
     content: '';
     position: absolute;
@@ -1753,7 +1694,7 @@ html:has(.modal[open]) {
     background: white;
 }
 
-/* Number of a figure card larger on hover */
+/* The number of a figure card grows under the pointer */
 .stat-value {
     transition: transform var(--transition-fast);
 }
@@ -1762,11 +1703,7 @@ html:has(.modal[open]) {
     transform: scale(1.02);
 }
 
-/* Icon button rotation on hover */
-.btn-icon:hover i {
-    transition: transform var(--transition-fast);
-}
-
+/* The icon of a button grows or turns under the pointer */
 .btn-icon:hover .bi-play-fill {
     transform: scale(1.2);
 }
@@ -1831,6 +1768,8 @@ html:has(.modal[open]) {
 }
 
 .login-title {
+    margin: 0;
+    color: inherit;
     font-size: 1.375rem;
     font-weight: 700;
     line-height: 1.2;
@@ -1874,8 +1813,8 @@ html:has(.modal[open]) {
 }
 
 /* ============================================
-   In place of the style attributes, which the Content-Security-Policy refuses: last in the file, so that
-   they win over the rules of a component, as the attribute did
+   What one element needs, in place of style attributes, which the Content-Security-Policy refuses
+   Last in the file, to win over the rules of the components
    ============================================ */
 .text-xs { font-size: 0.75rem; }
 .text-sm { font-size: 0.8125rem; }
@@ -1889,7 +1828,6 @@ html:has(.modal[open]) {
 .font-normal { font-weight: normal; }
 .font-semibold { font-weight: 600; }
 .nowrap { white-space: nowrap; }
-.break-all { word-break: break-all; }
 .inline { display: inline; }
 .block { display: block; }
 .w-auto { width: auto; }
@@ -1912,7 +1850,7 @@ html:has(.modal[open]) {
 .overflow-hidden { overflow: hidden; }
 .list-plain { list-style: none; padding: 0; margin: 0; }
 
-/* A type of channel: its color and tint come from the declaration, through the sheet /channel-types.css */
+/* The color and the tint of a type of channel come from its declaration, through the sheet /channel-types.css */
 .kind-icon,
 .card-header .kind-icon { color: var(--kind-color); }     /* over .card-header i */
 .kind-badge { background: var(--kind-color); color: white; }
@@ -1974,22 +1912,27 @@ html:has(.modal[open]) {
 .about-by { font-size: 0.75rem; opacity: 0.5; margin-bottom: 0.25rem; }
 .about-sign { font-size: 0.8125rem; opacity: 0.6; margin-top: 0.125rem; }
 
+@media (max-width: 767.98px) {
+    .about { flex-wrap: wrap; gap: var(--space-md); padding: var(--space-lg); }
+    .about-author { width: 100%; text-align: left; }
+}
+
 /* Pages of a query */
 .modal-header-warning { border-bottom-color: var(--color-warning); }
 .divider { margin: var(--space-lg) 0; border-color: var(--color-border-light); }
 .interval-value { border-right: none; }
-.input-group .form-control.interval-unit { max-width: 130px; border-radius: 0 4px 4px 0; }
+.input-group .interval-unit { max-width: 130px; }
 .input-grow { flex: 1 1 14rem; min-width: 0; }
 .day-picker-readonly { pointer-events: none; width: 32px; height: 32px; font-size: 0.75rem; }
 .routing-rule-compact { padding: var(--space-sm); margin-bottom: var(--space-xs); }
 .query-stat { font-size: 1.5rem; font-weight: 700; color: var(--color-text); }
 
-/* The charts of the statistics: the sizes the script computes it gives through element.style */
-.chart-box { height: 280px; }
-.chart-failed { line-height: 280px; }
+/* The charts of the statistics. The main one is as tall as its bars and their dates together: BARS_HEIGHT +
+   DATES_HEIGHT in stats.js, which sets the size of each part */
+.chart-box { height: 242px; }
 .bar-track { background: var(--color-border-light); height: 6px; border-radius: 3px; }
 .bar-fill { background: var(--color-primary); height: 100%; border-radius: 3px; transition: width 0.3s; }
-.timeline { position: relative; height: 100%; padding-left: 28px; }
+.timeline { position: relative; padding-left: 28px; }
 .timeline-bars { display: flex; align-items: flex-end; gap: 2px; position: relative; }
 .timeline-day { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .timeline-column {

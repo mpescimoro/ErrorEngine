@@ -7,8 +7,8 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent
 # The installation: serve.py, .env, lib/, logs/ and instance/
 ROOT = PACKAGE.parent
-# The internal database, instance/errorengine.db. Given to Flask, which would look for it under sys.prefix when the
-# folder of ErrorEngine is inside the one of its Python
+# The internal database, instance/errorengine.db. Flask is told where it is: by itself it would look under sys.prefix
+# when ErrorEngine is in the same folder as its Python
 INSTANCE = ROOT / 'instance'
 DEFAULT_DATABASE = 'sqlite:///errorengine.db'
 TEMPLATES = PACKAGE / 'pages' / 'templates'

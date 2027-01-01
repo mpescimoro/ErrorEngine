@@ -52,6 +52,6 @@ The filter `localtime` converts a date to the time zone of `TIMEZONE`. The value
 
 ## Subject
 
-The **Email subject** field can contain `{query_name}` and `{error_count}`. Anything else in braces is sent as you wrote it, and saving the query points it out. A number can have a format, as in `{error_count:03d}`.
+The **Email subject** field can contain `{query_name}` and `{error_count}`. Anything else in braces is sent as you wrote it, and saving the query points it out.
 
 An empty field gives `[ErrorEngine] New errors: {query_name}`. Reminders start with `[REMINDER]`.

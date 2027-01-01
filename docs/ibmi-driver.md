@@ -6,17 +6,17 @@ The driver is written in Java, so ErrorEngine needs two things that do not come 
 
 ## 1. Install Java
 
-Any Java from version 11 on works, on the computer of ErrorEngine. A JRE, which only runs programs, is enough. A JDK, made for programmers, works too.
+Install it on the computer that runs ErrorEngine. Any Java from version 11 on works. A JRE, which only runs programs, is enough. A JDK, made for programmers, works too.
 
 | On | Install it with |
 |----|-----------------|
-| Windows | `winget install EclipseAdoptium.Temurin.21.JRE` in a terminal, or the `.msi` file from [Adoptium](https://adoptium.net/temurin/releases/?version=21) (JRE, Windows x64), with the choices it proposes |
+| Windows | `winget install EclipseAdoptium.Temurin.21.JRE` in a terminal, or the `.msi` file from [Adoptium](https://adoptium.net/temurin/releases/?version=21) (JRE, Windows x64), with its default choices |
 | Debian, Ubuntu | `sudo apt install default-jre-headless` |
 | Red Hat and similar | `sudo dnf install java-21-openjdk-headless` |
 | macOS | `brew install --cask temurin@21` |
 | Docker | See [Docker](#docker) below |
 
-There is nothing else to set. ErrorEngine finds Java by itself, without `JAVA_HOME`, without the `Path` and without a restart.
+There is nothing else to set. ErrorEngine finds Java by itself, even without `JAVA_HOME` or the `Path`, and without a restart.
 
 The Java of java.com is version 8, which is too old. If another program needs it, leave it there: ErrorEngine ignores it and uses the new one.
 
@@ -34,7 +34,7 @@ On Linux and macOS run:
 curl -f -o lib/jt400.jar https://repo1.maven.org/maven2/net/sf/jt400/jt400/20.0.7/jt400-20.0.7.jar
 ```
 
-If ErrorEngine is a service of Linux with its own account, write `sudo -u errorengine` before the command. You can also open the address in a browser, and save the file in `lib` as `jt400.jar`.
+If ErrorEngine runs as a service on Linux, with its own account, write `sudo -u errorengine` before the command. You can also open the address in a browser, and save the file in `lib` as `jt400.jar`.
 
 ## 3. Check
 
@@ -49,7 +49,7 @@ Go to **DB connections** → **New connection**.
 | Database type | IBM i (AS/400) |
 | Host | Name or address of the IBM i |
 | Library | The library of your tables, such as `MYLIB`. A query can then write `ORDERS` alone, and `OTHERLIB.ORDERS` for another library. It can be empty |
-| Username, Password | A user profile of the IBM i, better if it can only read |
+| Username, Password | A user profile of the IBM i. Choose one that can only read, if you can |
 
 Click **Test connection**, then save. There is no port to write.
 
@@ -77,7 +77,7 @@ ErrorEngine looks for Java in the folders where the installers put it, such as `
 ERRORENGINE_JAVA_HOME=D:\Java\jre-21
 ```
 
-This setting also chooses one Java among many. The log says which one ErrorEngine uses: `Java 21 started for IBM i, from ...`.
+Use the same setting to choose among several Javas. The log says which one ErrorEngine uses: `Java 21 started for IBM i, from ...`.
 
 ### "jt400.jar not found"
 
@@ -89,7 +89,7 @@ The message says why. For example, a 32-bit Java does not work with a 64-bit Pyt
 
 ### The connection is refused, or there is no answer
 
-JT400 talks to the host servers of the IBM i, on the ports 449, 8470, 8471 and 8476. Let the computer of ErrorEngine reach them through the firewalls. If the host servers are stopped, `STRHOSTSVR SERVER(*ALL)` on the IBM i starts them.
+JT400 talks to the host servers of the IBM i, on the ports 449, 8470, 8471 and 8476. The firewalls must let the computer of ErrorEngine reach them. If the host servers are stopped, `STRHOSTSVR SERVER(*ALL)` on the IBM i starts them.
 
 ### The user or the password is refused
 

@@ -55,5 +55,5 @@ coverage.xml
 # Type checking
 .mypy_cache/
 
-# JAR files (manual download)
+# jt400.jar, the driver of IBM i: every installation downloads its own (docs/ibmi-driver.md)
 lib/*.jar

@@ -1,23 +1,20 @@
 """
-What pip installs: every package pinned to a version, those that the others need too, so that two installations are
-the same. The drivers chosen in place of all are in tests/test_first_start.py.
+What pip installs: every package is pinned to a version, and so are those that the others need, so that two
+installations are the same.
 """
 import importlib.metadata
 import re
-from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-ROOT = Path(__file__).resolve().parent.parent
-FILES = ('requirements.txt', 'requirements-drivers.txt')
-SYSTEMS = (
-    {'sys_platform': 'win32', 'platform_system': 'Windows', 'os_name': 'nt', 'platform_machine': 'AMD64'},
-    {'sys_platform': 'linux', 'platform_system': 'Linux', 'os_name': 'posix', 'platform_machine': 'x86_64'},
-    {'sys_platform': 'linux', 'platform_system': 'Linux', 'os_name': 'posix', 'platform_machine': 'aarch64'},
-    {'sys_platform': 'darwin', 'platform_system': 'Darwin', 'os_name': 'posix', 'platform_machine': 'arm64'},
-)
+from errorengine import ROOT
+from errorengine.sources.db_drivers.as400 import AS400Driver
+
+SYSTEMS = [dict(zip(('sys_platform', 'platform_system', 'os_name', 'platform_machine'), names)) for names in (
+    ('win32', 'Windows', 'nt', 'AMD64'), ('linux', 'Linux', 'posix', 'x86_64'), ('linux', 'Linux', 'posix', 'aarch64'),
+    ('darwin', 'Darwin', 'posix', 'arm64'))]
 
 
 def packages(text) -> dict:
@@ -27,9 +24,8 @@ def packages(text) -> dict:
 
 def test_every_package_is_pinned_and_so_is_what_it_needs():
     """On Windows, Linux and macOS, with the Python that runs the tests: CI runs them with each version."""
-    core, drivers = [(ROOT / name).read_text(encoding='utf-8') for name in FILES]
-    listed = {**packages(core), **packages(drivers)}
-    needed = set()
+    core, drivers = ((ROOT / f'requirements{name}.txt').read_text(encoding='utf-8') for name in ('', '-drivers'))
+    listed, needed = {**packages(core), **packages(drivers)}, set()
     for name, requirement in listed.items():
         assert re.fullmatch(r'==[\w.]+', str(requirement.specifier)), requirement
         try:
@@ -48,7 +44,6 @@ def test_every_package_is_pinned_and_so_is_what_it_needs():
 
 
 def test_a_driver_not_installed_by_default_names_the_line_to_turn_on(monkeypatch):
-    from errorengine.sources.db_drivers.as400 import AS400Driver
-    monkeypatch.setattr(AS400Driver, 'installed', classmethod(lambda cls: False))
-    line = re.search(r'^# (ibm_db==[\d.]+)$', (ROOT / 'requirements-drivers.txt').read_text(encoding='utf-8'), re.M)
-    assert AS400Driver.needs() == [line[1]]
+    monkeypatch.setattr(AS400Driver, 'library', 'not_installed_here')
+    lines = (ROOT / 'requirements-drivers.txt').read_text(encoding='utf-8')
+    assert AS400Driver.needs() == re.findall(r'^# (ibm_db==[\d.]+)$', lines, re.M)

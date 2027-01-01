@@ -1,4 +1,4 @@
-// The test of a saved connection, from its button in the list
+// Tests a saved connection, from its button in the list
 actions['connection-test'] = async (button) => {
     toast.info('Testing connection...');
     try {

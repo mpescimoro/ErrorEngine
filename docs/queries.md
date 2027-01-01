@@ -12,7 +12,7 @@ Write one `SELECT` that returns the problems, and nothing when all is well. Each
 - On Oracle, write the schema before the name of the table: `SELECT * FROM MYSCHEMA.ORDERS WHERE STATUS = 'ERROR'`.
 - Use a database user that can only read. ErrorEngine refuses a query that changes data, unless [the connection allows it](configuration.md#statements-that-change-data).
 
-**Test query** shows the first rows, and how many errors they are.
+**Test query** shows the first rows, and how many errors the query finds.
 
 ## Reading an HTTP address
 
@@ -51,7 +51,7 @@ The key fields tell one error from another. When a row comes back with the same 
 - Rows with the same values in the key fields count as one error. **Test query** and **Run now** say when that happens. If those rows are different problems, add a column to the key fields.
 - The other columns can change, for example a status. The error stays the same, and shows its latest row.
 - You can change the key fields later. The open errors are not notified again, and those that become the same error are merged into the oldest one.
-- In a database, `12` and `12.000` are the same number, so they are the same error. An empty text and NULL are not.
+- In a database, `12` and `12.000` are the same number, so they are the same error. An empty text and NULL are different.
 - Binary columns, such as `bytea` or `BLOB`, cannot be key fields. Turn them into text in the query, for example into hexadecimal.
 
 ## Schedule
@@ -70,7 +70,7 @@ For example, a query that starts at 06:00 and runs every 8 hours is checked at 0
 - A window can cross midnight, such as 22:00 to 06:00. The hours after midnight belong to the day it opened, so the night of an active Friday ends on Saturday morning.
 - When the clocks change, a daily check at 08:00 stays at 08:00. Queries that run every hour or more often keep their rhythm.
 
-**Run now** checks a query immediately, also outside its window.
+**Run now** checks a query immediately, even outside its window.
 
 ## When an error is resolved
 

@@ -1,6 +1,6 @@
-{# What the lists of errors show of each #}
+{# What the lists of errors show of each error #}
 
-{# Its first fields, and a button that opens them all: also when a long value is cut #}
+{# Its first fields, with a button that opens them all, also when a long value is cut #}
 {% macro error_fields(error, shown=3) %}
 {% set fields = error.get_error_data().items()|list %}
 {% set more, long = fields|length - shown, fields[:shown]|map('join')|map('length')|select('gt', 45)|list %}
@@ -11,10 +11,10 @@
 </div>
 {% endfor %}
 {% if more > 0 or long %}
-<button type="button" class="expandable-trigger" data-action="error-expand" data-error-id="{{ error.id }}"
+<button type="button" class="expandable-trigger" data-action="error-expand"
         aria-expanded="false" aria-controls="error-details-{{ error.id }}">
     <i class="bi bi-chevron-down"></i>
-    {{ '+' ~ counted(more, 'more field') if more > 0 else 'Whole text' }}
+    {{ '+' ~ counted(more, 'more field') if more > 0 else 'Full text' }}
 </button>
 <div id="error-details-{{ error.id }}" class="expandable-content">
     {% for name, value in fields %}
@@ -27,12 +27,12 @@
 {% endif %}
 {% endmacro %}
 
-{# Notification state of an error: still being retried, or given up (to whom, and why) #}
+{# The state of its notification: still being retried, or given up (for whom, and why) #}
 {% macro delivery_state(error, channel_names) %}
 {% if error.notify_pending and error.state == 'ignored' %}
 <span class="badge badge-secondary badge-wrap" title="Nothing is sent while it is ignored">Not sent: ignored</span>
 {% elif error.notify_pending and error.held_until %}
-<span class="badge badge-warning badge-wrap" title="Notifications were paused: it is sent when the pause ends, if still open">
+<span class="badge badge-warning badge-wrap" title="Notifications were paused: this one is sent when the pause ends, if the error is still open">
     Not sent: notifications paused
 </span>
 {% elif error.notify_pending %}
@@ -50,7 +50,7 @@
 {% endif %}
 {% endmacro %}
 
-{# What was made of an error: assigned to someone, or ignored #}
+{# What someone decided about it: assigned to a person, or ignored #}
 {% macro error_state(error) %}
 {% if error.state == 'assigned' %}
 <span class="badge badge-info error-state" title="Since {{ error.state_changed_at|localtime('%d/%m/%Y %H:%M') }}">Assigned to {{ error.assigned_to }}</span>
@@ -59,7 +59,7 @@
 {% endif %}
 {% endmacro %}
 
-{# Resolve, and under it the other actions, small: the rows of the list stay short #}
+{# Resolve and, smaller under it, the other actions: the rows of the list stay short #}
 {% macro error_actions(error, style='btn-secondary') %}
 <div class="error-actions">
     <button type="button" class="btn btn-sm {{ style }}" data-action="error-resolve" data-error-id="{{ error.id }}"
@@ -73,10 +73,10 @@
         {% else %}
         <button type="button" data-assigned-to="{{ error.assigned_to or '' }}"
                 data-action="error-assign" data-error-id="{{ error.id }}"
-                title="Who is on it: no more reminders">{{ 'Reassign' if error.state == 'assigned' else 'Assign' }}</button>
+                title="Say who is working on it: no more reminders">{{ 'Reassign' if error.state == 'assigned' else 'Assign' }}</button>
         {% if error.state == 'assigned' %}
         <button type="button" data-action="error-reopen" data-error-id="{{ error.id }}"
-                title="Nobody on it: the reminders start again">Unassign</button>
+                title="Nobody is working on it: the reminders start again">Unassign</button>
         {% endif %}
         <button type="button" data-action="error-ignore" data-error-id="{{ error.id }}"
                 title="Out of the list, with no notifications or reminders, until it is resolved">Ignore</button>

@@ -1,7 +1,8 @@
 # ============================================
-# Development / Testing Dependencies
+# ErrorEngine - Development and tests
 # ============================================
-# Install with: pip install -r requirements-dev.txt (includes the other two)
+# Install with: pip install -r requirements-dev.txt (it installs the other two files too)
+# The tests in a browser also need Playwright (.github/CONTRIBUTING.md, JavaScript and styles)
 
 -r requirements.txt
 -r requirements-drivers.txt

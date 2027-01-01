@@ -1,30 +1,34 @@
-"""Base class for all database drivers."""
-from abc import ABC, abstractmethod
-from datetime import date, datetime, time
-from decimal import Decimal
+"""
+What the database drivers share: a plain form for the values, the time limits, and the class that each driver extends.
+"""
 import importlib.util
 import logging
 import math
 import threading
+from abc import ABC, abstractmethod
+from datetime import date, datetime, time
+from decimal import Decimal
 
 from errorengine import ROOT
 from errorengine.utils import redact_secrets
 
 logger = logging.getLogger(__name__)
 
-# Margin beyond the driver's connection timeout before giving up on the attempt
+# How long to wait beyond the connection timeout of the driver before giving up
 CONNECT_GRACE_SECONDS = 5
-# The same for a query, beyond the limit that the database applies: its own error comes first, and says more
+# The same for a query, beyond the limit that the database applies: the error of the database comes first, and says more
 QUERY_GRACE_SECONDS = 60
-# Past this a whole number loses digits in JavaScript, which many readers of the webhooks use: it stays text
+# Beyond this a whole number loses digits in JavaScript, which many receivers of the webhooks use: it stays text
 JS_SAFE_INTEGER = 2 ** 53 - 1
+# In place of binary data, which is not read
+BINARY = '<binary>'
 
 
 def plain_value(value):
     """
-    A value as every driver gives it: a number in one form whatever the column type (12.000 and 12.0 are 12,
-    1.500 is 1.5), dates and times in ISO 8601 (2026-11-27T10:00:00), text otherwise. A number that a float or
-    JavaScript would change, as a long DECIMAL, stays text; binary data is not read.
+    A value in the form that every driver gives. A number has one form whatever the type of its column (12.000 and 12.0
+    are 12, 1.500 is 1.5), dates and times are in ISO 8601 (2026-11-27T10:00:00), and the rest is text. A number that a
+    float or JavaScript would change, such as a long DECIMAL, stays text.
     """
     if value is None or isinstance(value, (bool, str)):
         return value
@@ -36,7 +40,7 @@ def plain_value(value):
         elif Decimal(repr(float(value))) == value:
             return float(value)
         else:
-            # Every digit: normalize() would round past 28 of them
+            # Every digit: normalize() would round beyond 28 of them
             return format(value, 'f').rstrip('0').rstrip('.')
     if isinstance(value, int):
         return value if abs(value) <= JS_SAFE_INTEGER else str(value)
@@ -45,23 +49,17 @@ def plain_value(value):
     if isinstance(value, (datetime, date, time)):
         return value.isoformat()
     if isinstance(value, (bytes, bytearray, memoryview)):
-        return '<binary>'
+        return BINARY
     return str(value)
-
-
-class Row(dict):
-    """A row of a database, column: plain value. binary: the columns with binary data."""
-    binary = ()
 
 
 def call_with_deadline(fn, seconds: float, what: str = 'Operation', on_late_result=None):
     """
     Runs fn() and waits at most `seconds` seconds.
 
-    For libraries that do not bound the whole connection phase (for example
-    oracledb thin mode only bounds the TCP connection): past the limit the
-    attempt is abandoned with TimeoutError and, if fn() finishes later,
-    its result is passed to on_late_result (to close the connection).
+    It is for the libraries that do not limit the whole connection phase: oracledb in thin mode, for example, limits
+    only the TCP connection. After the limit the attempt is abandoned with TimeoutError. If fn() finishes later, its
+    result goes to on_late_result (to close the connection).
     """
     outcome = {}
     done = threading.Event()
@@ -102,16 +100,15 @@ class TooManyRows(Exception):
     def __init__(self, limit: int):
         super().__init__(f"The source returned more than {limit} rows, the most MAX_ROWS allows: no error was "
                          "created or resolved. Narrow the query, or raise MAX_ROWS in .env")
-        self.limit = limit
 
 
 class DatabaseDriver(ABC):
     """
-    Common interface for all databases. Each driver declares what the form, the documentation and the check of
-    writes need to know of it: the attributes below, every one where its database differs from the default.
+    The interface of every driver. Its attributes declare what the form, the documentation and the check of writes need
+    to know about the driver, which changes only those where its database differs.
     """
 
-    name = "base"
+    name = 'base'
     label = ''
     default_port = None
     # The fields of the connection form: host (and port, unless port_field is False), username and password
@@ -120,26 +117,25 @@ class DatabaseDriver(ABC):
     credentials = True
     database_label = 'Database'
     database_help = 'Database name'
-    # The module it connects with, imported only to connect, and what pip installs for it ('' if nothing)
+    # The module it connects with, imported only to connect, and the package that installs it ('' if none)
     library = ''
     package = ''
-    # The document that says how to get what the driver needs, and its heading
+    # The page of docs/ that says how to get what the driver needs
     guide = 'configuration.md#database-drivers'
-    # The fields the driver joins into the text of the connection: a ; there would add a setting of its own
+    # The fields that the driver joins into the text of the connection: a ; in one of them would add another setting
     semicolon_free = ()
     # How its database reads the text of a query (reading.Reading): every driver declares it
     reading = None
-    # True where the connection saves each statement as it runs: then run has nothing to commit or roll back
+    # True when the connection saves every statement as it runs: then run has nothing to commit or roll back
     autocommit = False
 
-    def __init__(self, connect_timeout: float = None, query_timeout: float = None, max_rows: int = None,
-                 writes: bool = False):
-        # Seconds; None = no limit (the library's behaviour)
-        self.connect_timeout = connect_timeout or None
-        self.query_timeout = query_timeout or None
+    def __init__(self, connect_timeout: float, query_timeout: float, max_rows: int = None, writes: bool = False):
+        # Seconds
+        self.connect_timeout = connect_timeout
+        self.query_timeout = query_timeout
         # Most rows a query may return (MAX_ROWS); None = no limit
-        self.max_rows = max_rows or None
-        # Whether the connection allows statements that change data: known when connecting, as JT400 needs it then
+        self.max_rows = max_rows
+        # Whether the connection allows statements that change data. Known when connecting, because JT400 needs it then
         self.writes = writes
 
     @abstractmethod
@@ -147,12 +143,12 @@ class DatabaseDriver(ABC):
         """Creates and returns a connection."""
 
     def execute_query(self, connection, sql: str) -> tuple:
-        """Runs a query and returns (columns, rows), rows a list of Row. IBM i and AS/400 read their own way."""
+        """Runs a query: (columns, rows), each row {column: plain value}. IBM i and AS/400 have their own."""
         cursor = connection.cursor()
         try:
             self.send(connection, cursor, sql)
             if not cursor.description:
-                # Nothing to read, as after an INSERT where writes are allowed: some drivers fail on fetch
+                # Nothing to read, for example after an INSERT where writes are allowed: some drivers fail on fetch
                 return [], []
             columns = [desc[0] for desc in cursor.description]
             return columns, [self._row(columns, row) for row in self._fetch_rows(cursor)]
@@ -160,7 +156,7 @@ class DatabaseDriver(ABC):
             cursor.close()
 
     def send(self, connection, cursor, sql: str):
-        """Runs the statement on the cursor of execute_query, where the driver sends it its own way."""
+        """Runs the statement on the cursor of execute_query, where a driver has its own way to send it."""
         cursor.execute(sql)
 
     @classmethod
@@ -169,18 +165,21 @@ class DatabaseDriver(ABC):
 
     @classmethod
     def needs(cls) -> list:
-        """What the driver still needs on this computer, for the pages: its line for pip, if it is not installed."""
+        """
+        What the driver still needs on this computer, for the pages: the line for pip, when its library is not
+        installed.
+        """
         if cls.installed():
             return []
         lines = (ROOT / 'requirements-drivers.txt').read_text(encoding='utf-8').splitlines()
-        # Also the one that is not installed by default, with a # in front
+        # Also the library that is not installed by default, which has a # in front
         return [line.lstrip('# ') for line in lines if line.lstrip('# ').startswith(f'{cls.package}==')]
 
     def read(self, host: str, port: int, database: str, username: str, password: str, sql: str) -> tuple:
         """
-        Connects, runs the query and closes. The database stops a query at its time limit, but one that has stopped
-        answering stops nothing: past the limit the check goes on without it, and the connection is closed when the
-        library lets go of it.
+        Connects, runs the query and closes. The database stops a query at its time limit, but one that no longer
+        answers stops nothing: after the limit the check goes on without it, and the connection is closed when the
+        library returns.
         """
         connection = self.open(host, port, database, username, password)
 
@@ -189,54 +188,45 @@ class DatabaseDriver(ABC):
                 return self.run(connection, sql)
             finally:
                 self.close(connection)
-        if not (self.network and self.query_timeout):
+        if not self.network:
             return run_and_close()
         return call_with_deadline(run_and_close, self.query_timeout + QUERY_GRACE_SECONDS,
                                   what=f'Query on {self.label}')
 
     def run(self, connection, sql: str) -> tuple:
         """
-        execute_query, then commit where the connection allows writes; elsewhere roll back, for what gets
-        past the check of the text (a function that writes, called from a SELECT), after asking the database
-        to refuse it where the driver can (read_only). Every driver goes through here, autocommit ones too.
+        Runs execute_query, then commits where the connection allows writes. Elsewhere it first asks the database to
+        refuse changes, if the driver can (read_only), and then rolls back what got past the check of the text (a
+        function that writes, called from a SELECT). Every driver goes through here, those with autocommit too.
         """
         if not self.writes:
-            # The text again, as this session reads it: MySQL reads " and \ as its sql_mode says
-            keyword = self.session_reading(connection).write_keyword(sql)
-            if keyword:
-                raise ValueError(f"The query contains {keyword}, which can change data with the settings of this "
-                                 "database, and the connection does not allow it")
             self.read_only(connection)
         columns, rows = self.execute_query(connection, sql)
-        # Two columns with the same name would be one in the rows, with the value of the last: say it instead
+        # Two columns with the same name would become one in the rows, with the value of the last: say so instead
         repeated = next((name for i, name in enumerate(columns) if name in columns[:i]), None)
         if repeated is not None:
             raise ValueError(f"The query returns more than one column named {repeated}: give each its own name, "
-                             f"with AS")
+                             "with AS")
         if not self.autocommit:
             if self.writes:
                 connection.commit()
             else:
                 connection.rollback()
         if not columns and not self.writes:
-            # As from a text of comments alone: read as no rows, it would resolve every open error
+            # For example from a text with only comments. Read as no rows, it would resolve every open error
             raise ValueError('The query gives no columns: it needs a SELECT that returns a row for each problem')
         return columns, rows
 
     def read_only(self, connection):
         """
-        Before the query of a connection that does not allow writes: makes the database refuse what changes
-        data, where the driver can. Here nothing, and the rollback of run undoes what gets through.
+        Before a query on a connection that does not allow writes, makes the database refuse what changes data, if the
+        driver can. Here it does nothing, and the rollback in run undoes what gets through.
         """
-
-    def session_reading(self, connection):
-        """How this session of the database reads the text, where a setting of the server can change it."""
-        return self.reading
 
     def check_fields(self, host: str, database: str, username: str):
         """
-        A ; in a field joined into the text of the connection would add a setting of its own, as another host
-        where the saved password goes. Refused before connecting, also for a connection saved before.
+        A ; in a field that is joined into the text of the connection would add another setting, such as another host,
+        which would get the saved password. It is refused before connecting, so for a saved connection too.
         """
         fields = {'host': ('Host', host), 'database': (self.database_label, database),
                   'username': ('Username', username)}
@@ -245,12 +235,10 @@ class DatabaseDriver(ABC):
                 raise ValueError(f"{label}: the character ; is not allowed")
 
     def open(self, host: str, port: int, database: str, username: str, password: str):
-        """connect() with a guaranteed time limit for the whole connection phase."""
+        """connect() with a time limit for the whole connection phase."""
         self.check_fields(host, database, username)
-        # A connection saved without a port uses the driver's, as the test in the form does
+        # A connection saved without a port uses the port of the driver, as the test in the form does
         port = port or self.default_port
-        if not self.connect_timeout:
-            return self.connect(host, port, database, username, password)
         return call_with_deadline(
             lambda: self.connect(host, port, database, username, password),
             self.connect_timeout + CONNECT_GRACE_SECONDS,
@@ -263,7 +251,7 @@ class DatabaseDriver(ABC):
         connection.close()
 
     def test_connection(self, host: str, port: int, database: str, username: str, password: str) -> dict:
-        """Tests the connection, whatever the driver; the error with the secrets of its text hidden."""
+        """Tests the connection, with any driver. The error hides the secrets of the connection."""
         try:
             conn = self.open(host, port, database, username, password)
             try:
@@ -275,10 +263,13 @@ class DatabaseDriver(ABC):
             return {'status': 'error', 'message': redact_secrets(str(e))}
 
     def probe(self, connection):
-        """What the test of a connection runs once connected, where connecting alone proves little."""
+        """What the test of a connection runs once connected, for a driver where connecting alone proves little."""
 
     def _fetch_rows(self, cursor) -> list:
-        """The rows of a DB-API cursor: past max_rows TooManyRows, without reading the rest. Oracle reads its LOBs."""
+        """
+        The rows of a DB-API cursor; beyond max_rows raises TooManyRows, without reading the rest. Oracle has its own,
+        for the LOBs.
+        """
         if not self.max_rows:
             return cursor.fetchall()
         rows = cursor.fetchmany(self.max_rows + 1)
@@ -286,15 +277,10 @@ class DatabaseDriver(ABC):
         return rows
 
     def _check_row_count(self, count: int):
-        """For the drivers that read the rows one at a time: TooManyRows once count is past max_rows."""
+        """For the drivers that read one row at a time: raises TooManyRows when count is beyond max_rows."""
         if self.max_rows and count > self.max_rows:
             raise TooManyRows(self.max_rows)
 
-    def _row(self, columns: list, values) -> Row:
-        """A row of plain values from what the database library gives."""
-        row = Row()
-        for column, value in zip(columns, values):
-            row[column] = plain_value(value)
-            if isinstance(value, (bytes, bytearray, memoryview)):
-                row.binary += (column,)
-        return row
+    def _row(self, columns: list, values) -> dict:
+        """A row of plain values, from what the database library gives."""
+        return {column: plain_value(value) for column, value in zip(columns, values)}

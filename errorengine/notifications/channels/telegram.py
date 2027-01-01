@@ -3,7 +3,6 @@ from html import escape
 
 import requests
 
-from errorengine.form_secrets import ENCRYPTED_TYPED, encrypted_text
 from errorengine.utils import format_local_now
 from .base import ChannelType, Field, Guide, Sent, preview
 
@@ -25,31 +24,26 @@ class Telegram(ChannelType):
                   'Instant notifications through a Telegram bot. You need a bot token and a chat ID.',
                   ('Create a bot with <a href="https://t.me/BotFather" target="_blank">@BotFather</a>',
                    'Get the chat ID with <a href="https://t.me/userinfobot" target="_blank">@userinfobot</a>',
-                   'Enter the token and chat ID here'))
+                   'Write the token and the chat ID in a new channel'))
 
     @classmethod
     def read_form(cls, form, kept, problems):
-        typed = cls.typed(form, 'bot_token')
-        config = {'bot_token': typed or kept.get('bot_token', ''), 'chat_id': cls.typed(form, 'chat_id')}
+        config = {'bot_token': cls.typed(form, 'bot_token') or kept.get('bot_token', ''),
+                  'chat_id': cls.typed(form, 'chat_id')}
         if not (config['bot_token'] and config['chat_id']):
             problems.append('Telegram: bot token and chat ID are both required')
-        if encrypted_text(typed):
-            problems.append(f'Bot token: {ENCRYPTED_TYPED}')
         return config
 
     def send(self, config, message):
-        bot_token, chat_id = config.get('bot_token'), config.get('chat_id')
-        if not bot_token or not chat_id:
-            return Sent(False, 'Bot token or chat_id missing')
-        # parse_mode HTML: the data become entities, or Telegram refuses a message with <, > or & in it
+        # The text is HTML (parse_mode), and the data is escaped: Telegram refuses a message with <, > or & left in it
         if message.about_errors:
             text = self._errors_text(message)
         else:
             text = "\n".join([f"<b>{escape(message.title)}</b>", ""] + [escape(line) for line in message.lines])
         if message.link:
-            # The address itself: Telegram makes no link of one without a dot, such as http://server:5000
+            # The address in full: Telegram does not make a link of one without a dot, such as http://server:5000
             text += f"\n\nOpen in ErrorEngine: {escape(message.link)}"
-        return self._send_text(bot_token, chat_id, text)
+        return self._send_text(config.get('bot_token'), config.get('chat_id'), text)
 
     @staticmethod
     def _errors_text(message) -> str:
@@ -57,15 +51,15 @@ class Telegram(ChannelType):
         lines = [
             "<b>ErrorEngine: reminder</b>" if reminder else "<b>ErrorEngine</b>",
             "",
-            f"<b>Query:</b> {escape(str(message.query.name))}",
+            f"<b>Query:</b> {escape(message.query.name)}",
             f"<b>{'Errors still active' if reminder else 'New errors'}:</b> {len(errors)}",
             f"<b>Time:</b> {format_local_now('%d/%m/%Y %H:%M')}",
+            "",
+            "<b>Details:</b>",
+            *(f"• {escape(preview(error))}" for error in errors[:5]),
         ]
-        if errors:
-            lines += ["", "<b>Details:</b>"]
-            lines += [f"• {escape(preview(error))}" for error in errors[:5]]
-            if len(errors) > 5:
-                lines.append(f"<i>...and {len(errors) - 5} more</i>")
+        if len(errors) > 5:
+            lines.append(f"<i>...and {len(errors) - 5} more</i>")
         return "\n".join(lines)
 
     def _send_text(self, bot_token: str, chat_id: str, text: str) -> Sent:

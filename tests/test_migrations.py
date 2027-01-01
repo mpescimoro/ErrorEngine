@@ -1,92 +1,76 @@
 """
-Numbered migrations of ErrorEngine's database: each runs once, in order, at the start, with the record that it
-ran in the same transaction. A new database records those of the versions before as done; one of an older
-version stops ErrorEngine before anything changes.
+The internal database at every start. A new one has what the models declare, one of an earlier version gets what it
+lacks, and one that is too old stops ErrorEngine before anything changes. Also, its reads use the indexes.
 """
-import logging
-import sqlite3
-from unittest.mock import patch
-
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
-from errorengine import migrations
-from errorengine.models import db, ErrorRecord, SchemaMigration
+from errorengine.migrations import prepare_database
+from errorengine.models import db
 from tests.helpers import make_query
 
 
-def applied():
-    return [number for (number,) in db.session.query(SchemaMigration.number).order_by(SchemaMigration.number)]
+def columns(table):
+    return {column['name'] for column in inspect(db.engine).get_columns(table)}
 
 
-def add_error(query, error_hash, resolved=False, data=None):
-    error = ErrorRecord(query_id=query.id, error_hash=error_hash)
-    error.set_error_data(data or {'ID': 1})
-    if resolved:
-        from errorengine.utils import get_utc_now
-        error.resolved_at = get_utc_now()
-    db.session.add(error)
+def indexes():
+    return {index['name'] for table in ('error_records', 'query_logs', 'email_logs')
+            for index in inspect(db.engine).get_indexes(table)}
+
+
+def execute(*statements):
+    """Through a connection of its own, because the one of the session keeps what it has read."""
     db.session.commit()
-    return error
+    with db.engine.begin() as connection:
+        return [connection.execute(text(statement)) for statement in statements]
 
 
-def test_a_new_database_has_them_all(app):
-    """The migrations of before are recorded as done, and their numbers are not used again."""
-    assert applied() == [number for number, _ in migrations.BASELINE] == [1, 2]
-    assert not {number for number, _, _ in migrations.MIGRATIONS} & set(applied())
-    assert migrations.run_migrations() == []
+def test_an_existing_database_gets_the_columns_and_the_indexes_it_lacks(app, caplog):
+    """The rows stay, with 0, false or nothing in the new columns. At the next start there is nothing to add."""
+    make_query()
+    every_index = indexes()
+    execute("INSERT INTO error_records (query_id, error_hash, error_data) VALUES (1, 'h1', '{}')",
+            'ALTER TABLE error_records DROP COLUMN notified_to', 'ALTER TABLE error_records DROP COLUMN notify_pending',
+            'ALTER TABLE monitored_queries DROP COLUMN consecutive_failures',
+            'DROP INDEX ix_error_records_resolved_at', 'DROP INDEX ix_query_logs_executed_at')
+    caplog.set_level('INFO')
+    prepare_database()
+    assert [record.getMessage().removeprefix('Database updated: added ') for record in caplog.records] == [
+        'column monitored_queries.consecutive_failures', 'column error_records.notified_to',
+        'column error_records.notify_pending', 'index ix_error_records_resolved_at', 'index ix_query_logs_executed_at']
+    with db.engine.connect() as connection:
+        assert tuple(connection.execute(text('SELECT error_hash, notified_to, notify_pending, consecutive_failures '
+                                             'FROM error_records JOIN monitored_queries'))
+                     .one()) == ('h1', None, 0, 0)
+    assert indexes() == every_index
+    caplog.clear()
+    prepare_database()
+    assert caplog.records == []
 
 
-def file_database(tmp_path, monkeypatch):
-    """The app at every create_app on the same SQLite file, as at each start of ErrorEngine."""
-    from errorengine import config
-    monkeypatch.setattr(config.TestingConfig, 'SQLALCHEMY_DATABASE_URI',
-                        f"sqlite:///{(tmp_path / 'errorengine.db').as_posix()}")
+@pytest.mark.parametrize('missing', ['DROP TABLE schema_migrations', 'DELETE FROM schema_migrations WHERE number = 2'])
+def test_a_database_of_an_older_version_stops_errorengine(app, caplog, missing):
+    """It lacks what the versions up to 2.6.1 changed in the data, so it must go through 2.6.1 first."""
+    prepare_database()
+    execute(missing, 'ALTER TABLE error_records DROP COLUMN notified_to')
+    with pytest.raises(SystemExit):
+        prepare_database()
+    assert 'The database is of an older version. Update to 2.6.1 first' in caplog.text
+    assert 'notified_to' not in columns('error_records')
 
 
-def stop(app):
-    with app.app_context():
-        db.session.remove()
-        db.engine.dispose()
-
-
-def test_a_database_of_an_older_version_stops_errorengine(tmp_path, monkeypatch, caplog):
-    """Tables without migrations 1 and 2: it has to go through 2.6.1 first, and nothing is changed."""
-    from errorengine.app import create_app
-    file_database(tmp_path, monkeypatch)
-    stop(create_app('testing'))
-    app = create_app('testing')
-    with app.app_context():
-        assert applied() == [1, 2]
-        with db.engine.begin() as connection:
-            connection.execute(text('DROP TABLE schema_migrations'))
-            connection.execute(text('ALTER TABLE error_records DROP COLUMN notified_to'))
-    stop(app)
-    with caplog.at_level(logging.CRITICAL, logger='errorengine.migrations'), pytest.raises(SystemExit):
-        create_app('testing')
-    assert 'The database is of an older version: update to 2.6.1 first' in caplog.text
-    with sqlite3.connect(tmp_path / 'errorengine.db') as connection:
-        tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        error_columns = {row[1] for row in connection.execute('PRAGMA table_info(error_records)')}
-    connection.close()
-    assert 'schema_migrations' not in tables and 'notified_to' not in error_columns
-
-
-def test_in_order_and_all_or_nothing(app):
-    query = make_query()
-    ran = []
-
-    def works(session):
-        ran.append(3)
-
-    def fails(session):
-        session.execute(text("UPDATE error_records SET error_hash = 'changed'"))
-        raise ValueError('the database refused it')
-
-    add_error(query, 'h')
-    with patch.object(migrations, 'MIGRATIONS', [(4, 'fails', fails), (3, 'works', works)]):
-        with pytest.raises(ValueError, match='refused'):
-            migrations.run_migrations()
-    db.session.expire_all()
-    assert ran == [3] and applied() == [1, 2, 3]       # 3 ran first, though listed after 4, and stays
-    assert ErrorRecord.query.one().error_hash == 'h'   # 4 left nothing behind
+@pytest.mark.parametrize('sql, index', [
+    # Every check, every minute of the scheduler
+    ('SELECT * FROM error_records WHERE query_id = 1 AND resolved_at IS NULL', 'ix_error_records_query_active'),
+    ('SELECT 1 FROM error_records WHERE resolved_at IS NULL AND notify_pending = 1', 'ix_error_records_resolved_at'),
+    # The cleanup, the pages, the statistics
+    ("SELECT 1 FROM query_logs WHERE executed_at < '2026-01-01'", 'ix_query_logs_executed_at'),
+    ('SELECT * FROM query_logs WHERE query_id = 1 ORDER BY executed_at DESC LIMIT 20', 'ix_query_logs_query_time'),
+    ("SELECT 1 FROM error_records WHERE first_seen_at >= '2026-01-01'", 'ix_error_records_first_seen_at'),
+    ("SELECT 1 FROM email_logs WHERE sent_at >= '2026-01-01'", 'ix_email_logs_sent_at'),
+])
+def test_the_reads_use_the_indexes(app, sql, index):
+    """With some months of errors a read without them takes seconds."""
+    with db.engine.connect() as connection:
+        assert index in str(connection.execute(text(f'EXPLAIN QUERY PLAN {sql}')).all())

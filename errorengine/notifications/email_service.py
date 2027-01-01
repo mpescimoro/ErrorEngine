@@ -1,8 +1,7 @@
 """
-Email delivery: any SMTP server (with or without login) or Microsoft 365 through
-Microsoft Graph. With neither configured, email is off and the notifications go
-only to the channels.
-Supports conditional routing and reminders.
+The emails: notifications, alerts about ErrorEngine itself, the sample and the test. They go out through any SMTP
+server, with or without login, or through Microsoft 365 with Microsoft Graph. When neither is set up email is off, and
+the notifications go only to the channels.
 """
 import base64
 import csv
@@ -15,12 +14,13 @@ import threading
 import time
 import unicodedata
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email import charset, encoders
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formatdate, make_msgid, parseaddr
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from html import escape
 from urllib.parse import quote
 
@@ -40,25 +40,25 @@ TEMPLATE_NAME_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 EMAIL_OFF_MESSAGE = 'Email is off: set MAIL_SERVER, or the Microsoft 365 settings, in .env'
 SECURITY_LABELS = {'starttls': 'STARTTLS', 'ssl': 'SSL/TLS', 'none': 'no encryption'}
 
+# Anything in braces in a subject
+SUBJECT_FIELD = re.compile(r'\{([^{}]*)\}')
 SUBJECT_PLACEHOLDERS = ('query_name', 'error_count')
-_SUBJECT_FIELD_RE = re.compile(r'\{([^{}]*)\}')
 
-# The SMTP connection shared by the emails of a check (see EmailService.batch), per thread
+# The SMTP connection shared by the emails of one check (see EmailService.batch), one for each thread
 _batch = threading.local()
 
-# The largest CSV attached: Microsoft 365 takes emails up to 4 MB, and an attachment grows by a third on the way
+# The largest CSV attached: Microsoft 365 takes emails of up to 4 MB, and an attachment grows by a third when it is sent
 CSV_MAX_BYTES = 2 * 1024 * 1024
-# The longest text of a value in an email: with a few whole files in the rows, mail servers would refuse it. The CSV
-# and the pages have the whole value
+# The longest text of a value in an email: mail servers would refuse one with a few whole files in its rows. The CSV and
+# the pages have the whole value
 VALUE_MAX_CHARS = 2000
-# The text of the emails, in short lines whatever it holds: a line of more than 998 characters is refused
+# The encoding of the text of the emails, which keeps every line short: mail servers refuse a line of more than 998
+# characters
 EMAIL_TEXT = charset.Charset('utf-8')
 EMAIL_TEXT.body_encoding = charset.QP
-# A text that starts so is a formula for spreadsheet programs, which would run it when the file is opened
+# Spreadsheet programs take a text that starts like this for a formula, and run it when the file is opened
 FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
-# The same inside a text, after what separates the values for a program set for another separator than the file's
-FORMULA_INSIDE = {separator: re.compile(rf'(?<=[{others}\t\r\n])(?=[=+@-])') for separator, others in (',;', ';,')}
-# A decimal number as the saved data has it, 1.500 or -0.25
+# A decimal number as it is in the saved data: 1.500 or -0.25
 DECIMAL = re.compile(r'-?\d+\.\d+')
 
 
@@ -72,23 +72,22 @@ def _is_number(text: str) -> bool:
 
 def csv_cell(value, separator: str = ',') -> str:
     """
-    A value for the CSV: empty for none, a quote in front of a text that would be run as a formula. With ; the
-    decimal numbers get the comma: Excel set for a comma decimal separator reads 1.500 as 1500, 1.5 as a text.
+    A value for the CSV: empty for none, and with a quote in front when a spreadsheet would run it as a formula. With ;
+    as the separator the decimal numbers get a comma: where Excel expects a decimal comma, it reads 1.500 as 1500 and
+    1.5 as a text.
     """
     if value is None:
         return ''
     text = str(value)
     if separator == ';' and DECIMAL.fullmatch(text):
         return text.replace('.', ',')
-    if isinstance(value, str) and not _is_number(text):
-        text = FORMULA_INSIDE[separator].sub("'", text)
-        if text.startswith(FORMULA_START):
-            return "'" + text
+    if isinstance(value, str) and text.startswith(FORMULA_START) and not _is_number(text):
+        return "'" + text
     return text
 
 
 def errors_csv(errors: list, columns: list, separator: str) -> bytes:
-    """The errors as a CSV file, in UTF-8 with the mark that tells Excel so (the accents stay right)."""
+    """The errors as a CSV file, in UTF-8 with the mark that tells Excel so: without it the accents would be wrong."""
     out = io.StringIO()
     writer = csv.writer(out, delimiter=separator)
     writer.writerow([csv_cell(column, separator) for column in columns])
@@ -97,13 +96,15 @@ def errors_csv(errors: list, columns: list, separator: str) -> bytes:
 
 
 def attachment_name(query_name: str) -> str:
-    """The name of the CSV, from that of the query, in the characters that every mail program keeps (à as a)."""
+    """
+    The name of the CSV, from that of the query, with only the characters that every mail program keeps (à becomes a).
+    """
     plain = unicodedata.normalize('NFKD', query_name).encode('ascii', 'ignore').decode('ascii')
     return (re.sub(r'[^A-Za-z0-9_]+', '-', plain).strip('-') or 'errors') + '.csv'
 
 
 def notification_text(query, errors: list, listed: list, columns: list, email_type: str, attachment) -> str:
-    """The plain-text part, for mail programs that show only text: the rows of the HTML, one line each."""
+    """The plain-text part, for mail programs that show only text: the rows of the HTML, one on each line."""
     reminder = email_type == 'reminder'
     lines = [f"{'[REMINDER] ' if reminder else ''}Errors detected - {query.name}", '',
              f"Query: {query.name}",
@@ -120,47 +121,30 @@ def notification_text(query, errors: list, listed: list, columns: list, email_ty
     not_listed = len(errors) - len(listed)
     if not_listed and attachment:
         lines += ['', f"+ {not_listed} more not listed here: all {len(errors)} are in the attached file "
-                      f"{attachment[0]}, and on the dashboard."]
+                      f"{attachment[0]}, and in the pages of ErrorEngine."]
     elif not_listed:
         lines += ['', f"+ {not_listed} more not listed here, too many for an attachment: "
-                      "the dashboard shows them all."]
+                      "the pages of ErrorEngine show them all."]
     return '\n'.join(lines) + '\n'
 
 
 def format_subject(subject: str, **values) -> str:
-    """
-    Replaces {query_name} and {error_count}, also with a format such as {error_count:03d}.
-    Anything else between braces is sent as written: a typo must not block the email.
-    """
-    def replace(match):
-        name, _, spec = match.group(1).partition(':')
-        if name not in values:
-            return match.group(0)
-        try:
-            return format(values[name], spec)
-        except (TypeError, ValueError):
-            return str(values[name])
-    return _SUBJECT_FIELD_RE.sub(replace, subject or '')
-
-
-def unknown_subject_placeholders(subject) -> list:
-    """The {...} of a subject that are not placeholders, so they would be sent as written."""
-    return [m.group(0) for m in _SUBJECT_FIELD_RE.finditer(subject or '')
-            if m.group(1).partition(':')[0] not in SUBJECT_PLACEHOLDERS]
+    """Replaces {query_name} and {error_count}. Anything else between braces is sent as written."""
+    return SUBJECT_FIELD.sub(lambda found: str(values.get(found.group(1), found.group())), subject)
 
 
 def subject_warning(subject):
-    """What to tell whoever writes a subject with {...} that are not placeholders; None if there are none."""
-    unknown = unknown_subject_placeholders(subject)
+    """The warning for a subject with {...} that are not placeholders; None when there are none."""
+    unknown = [name for name in SUBJECT_FIELD.findall(subject or '') if name not in SUBJECT_PLACEHOLDERS]
     if not unknown:
         return None
-    return (f"The email subject contains {', '.join(unknown)}: only {{query_name}} and {{error_count}} "
-            "are replaced, the rest is sent as written.")
+    return (f"The email subject contains {', '.join(f'{{{name}}}' for name in unknown)}: only {{query_name}} and "
+            "{error_count} are replaced, the rest is sent as written.")
 
 
 def refusals(refused: dict) -> dict:
-    """{address: '550 5.1.1 User unknown'} from what smtplib's sendmail returns for the refused ones."""
-    # A reply can span several lines: one line here, as it goes into the log
+    """{address: '550 5.1.1 User unknown'}, from what sendmail of smtplib returns for the refused addresses."""
+    # A reply can have several lines: here they become one, as the text goes into the log
     return {address: ' '.join(f"{code} {reply.decode(errors='replace')}".split())
             for address, (code, reply) in (refused or {}).items()}
 
@@ -173,8 +157,8 @@ def refusal_text(refused: dict):
 
 
 def notification_subject(query, error_count: int, email_type: str = 'new_errors') -> str:
-    """The query's subject (the default one when empty), with [REMINDER] in front of reminders."""
-    # An empty field means the default subject, the one the form shows as a hint
+    """The subject of the query (the default one when empty), with [REMINDER] in front for a reminder."""
+    # An empty field means the default subject, which the form shows as a hint
     subject = query.email_subject or DEFAULT_SUBJECT
     if email_type == 'reminder' and 'REMINDER' not in subject.upper():
         subject = '[REMINDER] ' + subject
@@ -191,10 +175,6 @@ class EmailUnavailable(Exception):
     """The email service does not answer or refuses the sign-in: no email can go out now."""
 
 
-class EmailOff(Exception):
-    """Neither an SMTP server nor Microsoft 365 is configured."""
-
-
 class RecipientsRefused(Exception):
     """The SMTP server refused every address of the email; refused: {address: reason}."""
 
@@ -203,8 +183,21 @@ class RecipientsRefused(Exception):
         self.refused = refused
 
 
-# Email templates can also be written in the query form: they run in a
-# sandbox, with no access to Python objects, configuration or server files
+@dataclass
+class SentEmail:
+    """How a notification email went."""
+    success: bool
+    message: str = None
+    # The addresses that the server refused, with its reasons, even if others got the email
+    refused: dict = field(default_factory=dict)
+    # The email service does not answer: the other emails of the round are not worth trying
+    unavailable: bool = False
+    # 4xx: the server asks to send this email later
+    try_later: bool = False
+
+
+# Templates can also be written in the query form, so they run in a sandbox, without access to Python objects, settings
+# or files of the server
 _email_env = ImmutableSandboxedEnvironment(autoescape=True)
 _email_env.filters['localtime'] = format_local
 
@@ -214,72 +207,30 @@ def render_email_template(template: str, **context) -> str:
     return _email_env.from_string(template).render(**context)
 
 
-def load_email_template(template_name=None, strict=False):
-    """
-    Content of <template_name>.html in EMAIL_TEMPLATES (default.html when None). A name that
-    cannot be used gives the default template, or raises ValueError with strict.
-    """
-    if template_name is None:
-        template_name = 'default'
-
-    if not TEMPLATE_NAME_RE.match(template_name):
-        # No paths: only files in EMAIL_TEMPLATES
-        if strict:
-            raise ValueError(f"{{{template_name}}} is not a template name: letters, digits, - and _ only")
-        logger.warning(f"Invalid email template name: {template_name!r}, using the default")
-        template_name = 'default'
-
-    template_path = EMAIL_TEMPLATES / f'{template_name}.html'
-
+def load_email_template(name: str) -> str:
+    """The content of name.html in EMAIL_TEMPLATES; ValueError when there is none."""
+    if not TEMPLATE_NAME_RE.match(name):
+        raise ValueError(f"{{{name}}} is not a template name: letters, digits, - and _ only")
     try:
-        return template_path.read_text(encoding='utf-8')
+        return (EMAIL_TEMPLATES / f'{name}.html').read_text(encoding='utf-8')
     except FileNotFoundError:
-        if strict:
-            raise ValueError(f"errorengine/pages/templates/email/{template_name}.html not found") from None
-        logger.warning(f"Email template not found: {template_path}")
-        if template_name != 'default':
-            logger.info("Falling back to the default template")
-            return load_email_template('default')
-        # Inline fallback if the default is missing too
-    return """
-<table cellpadding="5" cellspacing="0" border="1" style="border-collapse:collapse;font-family:Arial;font-size:12px;">
-<tr style="background:#0f766e;color:#fff;">
-    <th colspan="{{ columns|length }}" align="left">{{ query_name }}</th>
-</tr>
-<tr>
-    <td colspan="{{ columns|length }}">
-        {{ check_time|localtime('%d/%m/%Y %H:%M:%S') }} · Errors: {{ error_count }}
-    </td>
-</tr>
-<tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr>
-{% for e in errors %}
-<tr>{% for c in columns %}<td>{{ e[c] or '' }}</td>{% endfor %}</tr>
-{% endfor %}
-</table>
-"""
+        raise ValueError(f"errorengine/pages/templates/email/{name}.html not found") from None
 
 
-def resolve_template(template_field, strict=False):
+def resolve_template(field) -> str:
     """
-    Template of a query's email_template field: empty → default.html,
-    {name} → name.html in EMAIL_TEMPLATES, anything else is the HTML itself.
+    The template that the email_template field of a query means: empty, the default one; {name}, a file; otherwise the
+    HTML in the field itself.
     """
-    if not template_field or not template_field.strip():
-        return load_email_template('default')
-
-    template_field = template_field.strip()
-
-    if template_field.startswith('{') and template_field.endswith('}'):
-        template_name = template_field[1:-1].strip()
-        # {{ ... }}, {% ... %} and {# ... #} are Jinja: HTML that starts and ends with code, not a name
-        if not template_name.startswith(('{', '%', '#')):
-            return load_email_template(template_name or 'default', strict)
-
-    return template_field
+    field = (field or '').strip()
+    # {{ ... }}, {% ... %} and {# ... #} are Jinja: HTML that starts and ends with code, not a name
+    if field.startswith('{') and field.endswith('}') and not field.startswith(('{{', '{%', '{#')):
+        return load_email_template(field[1:-1].strip())
+    return field or load_email_template('default')
 
 
 def _json(response) -> dict:
-    """Body of an HTTP answer as a dict ({} when it is not JSON)."""
+    """The body of an HTTP answer as a dict ({} when it is not JSON)."""
     try:
         data = response.json()
     except ValueError:
@@ -289,32 +240,30 @@ def _json(response) -> dict:
 
 class GraphMailer:
     """
-    Microsoft 365 through Microsoft Graph, with an app registered in Entra ID that has
-    the Mail.Send application permission (client credentials: no user signs in).
-    Needs neither SMTP AUTH nor a password of the mailbox.
+    Microsoft 365 through Microsoft Graph, with an app registered in Entra ID that has the application permission
+    Mail.Send (client credentials: no user signs in). It needs neither SMTP AUTH nor the password of a mailbox.
     """
 
     TOKEN_URL = 'https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token'
     SEND_URL = 'https://graph.microsoft.com/v1.0/users/{sender}/sendMail'
 
     def __init__(self):
-        # Queries run in parallel: one token at a time, reused until shortly before it expires
+        # Queries run in parallel: they share one token, until shortly before it expires
         self._lock = threading.Lock()
         self._token = None
-        self._token_for = None
         self._expires_at = 0.0
 
-    def _access_token(self, tenant, client_id, secret, timeout, renew=False):
-        key = (tenant, client_id, secret)
+    def _access_token(self, config):
         with self._lock:
-            if not renew and self._token and self._token_for == key and time.monotonic() < self._expires_at:
+            if self._token and time.monotonic() < self._expires_at:
                 return self._token
             try:
                 response = requests.post(
-                    self.TOKEN_URL.format(tenant=quote(tenant, safe='')),
-                    data={'grant_type': 'client_credentials', 'client_id': client_id,
-                          'client_secret': secret, 'scope': 'https://graph.microsoft.com/.default'},
-                    timeout=timeout)
+                    self.TOKEN_URL.format(tenant=quote(config['M365_TENANT_ID'], safe='')),
+                    data={'grant_type': 'client_credentials', 'client_id': config['M365_CLIENT_ID'],
+                          'client_secret': config['M365_CLIENT_SECRET'],
+                          'scope': 'https://graph.microsoft.com/.default'},
+                    timeout=config['MAIL_TIMEOUT_SECONDS'])
             except requests.RequestException as e:
                 raise EmailUnavailable(f"Microsoft 365 sign-in: {redact_secrets(str(e))}") from e
             data = _json(response)
@@ -322,7 +271,7 @@ class GraphMailer:
                 # e.g. "AADSTS7000215: Invalid client secret provided..." (first line only)
                 detail = str(data.get('error_description') or data.get('error') or f'HTTP {response.status_code}')
                 raise EmailUnavailable(f"Microsoft 365 sign-in failed: {detail.splitlines()[0]}")
-            self._token, self._token_for = data['access_token'], key
+            self._token = data['access_token']
             self._expires_at = time.monotonic() + max(int(data.get('expires_in') or 3600) - 300, 60)
             return self._token
 
@@ -331,14 +280,11 @@ class GraphMailer:
         return {'method': 'Microsoft 365 (Graph)', 'server': 'graph.microsoft.com', 'security': 'HTTPS',
                 'login': 'app ' + config['M365_CLIENT_ID'], 'sender': sender}
 
-    def send(self, config, sender: str, recipients: list, subject: str, html: str, text: str = None,
-             attachment=None) -> dict:
+    def send(self, config, sender: str, recipients: list, subject: str, html: str, text: str, attachment) -> dict:
         """
-        Sends one email in HTML, with attachment (name, bytes) if any; raises EmailUnavailable when none can go
-        out now. Refuses no address here: Microsoft 365 says it later, in an email to the sender.
+        Sends one email in HTML, with an attachment (name, bytes) if any; raises EmailUnavailable when no email can go
+        out now. No address is refused here: Microsoft 365 says so later, in an email to the sender.
         """
-        timeout = config['MAIL_TIMEOUT_SECONDS']
-        credentials = (config['M365_TENANT_ID'], config['M365_CLIENT_ID'], config['M365_CLIENT_SECRET'], timeout)
         payload = {'message': {
             'subject': subject,
             'body': {'contentType': 'HTML', 'content': html},
@@ -348,27 +294,23 @@ class GraphMailer:
             payload['message']['attachments'] = [{
                 '@odata.type': '#microsoft.graph.fileAttachment', 'name': attachment[0], 'contentType': 'text/csv',
                 'contentBytes': base64.b64encode(attachment[1]).decode('ascii')}]
-        url = self.SEND_URL.format(sender=quote(sender, safe='@'))
-        for attempt in (1, 2):
-            token = self._access_token(*credentials, renew=attempt == 2)
-            try:
-                response = requests.post(url, json=payload, timeout=timeout,
-                                         headers={'Authorization': f'Bearer {token}'})
-            except requests.RequestException as e:
-                raise EmailUnavailable(f"Microsoft 365: {redact_secrets(str(e))}") from e
-            if response.status_code == 202:
-                return {}
-            if response.status_code != 401:
-                break
-            # 401: token expired or revoked, one more try with a new one
+        token = self._access_token(config)
+        try:
+            response = requests.post(self.SEND_URL.format(sender=quote(parseaddr(sender)[1], safe='@')), json=payload,
+                                     timeout=config['MAIL_TIMEOUT_SECONDS'],
+                                     headers={'Authorization': f'Bearer {token}'})
+        except requests.RequestException as e:
+            raise EmailUnavailable(f"Microsoft 365: {redact_secrets(str(e))}") from e
+        if response.status_code == 202:
+            return {}
+        if response.status_code == 401:
+            self._token = None   # revoked: the next attempt asks for a new one
 
-        error = _json(response).get('error') or {}
-        detail = f"HTTP {response.status_code}"
-        if isinstance(error, dict):
-            detail += ''.join(part for part in (f" {error.get('code')}" if error.get('code') else '',
-                                                f": {error.get('message')}" if error.get('message') else ''))
+        error = _json(response).get('error')
+        said = ': '.join(filter(None, (error.get('code'), error.get('message')))) if isinstance(error, dict) else ''
+        detail = f"HTTP {response.status_code} {said}".strip()
         if response.status_code in (400, 413):
-            # This email only, e.g. an invalid recipient address or a message too large
+            # A problem of this email only, e.g. a recipient address that is not valid, or a message too large
             raise RuntimeError(f"Microsoft 365 refused the email: {detail}")
         # Permission missing (403), unknown sender mailbox (404), throttling (429), outage (5xx)
         raise EmailUnavailable(f"Microsoft 365: {detail}")
@@ -376,27 +318,25 @@ class GraphMailer:
 
 class SmtpMailer:
     """
-    An SMTP server. Inside a batch the emails of a check share one connection, opened at the first one; elsewhere
-    each email has its own.
+    An SMTP server. In a batch the emails of a check share one connection, which the first one opens; elsewhere each
+    email has its own.
     """
 
     @staticmethod
     def status(config, sender: str) -> dict:
-        security = (config.get('MAIL_SECURITY') or 'starttls').lower()
         return {'method': 'SMTP', 'server': f"{config['MAIL_SERVER']}:{config['MAIL_PORT']}",
-                'security': SECURITY_LABELS.get(security, security),
-                'login': config.get('MAIL_USERNAME') or 'none (relay)', 'sender': sender}
+                'security': SECURITY_LABELS[config['MAIL_SECURITY']],
+                'login': config['MAIL_USERNAME'] or 'none (relay)', 'sender': sender}
 
-    def send(self, config, sender: str, recipients: list, subject: str, html: str, text: str = None,
-             attachment=None) -> dict:
+    def send(self, config, sender: str, recipients: list, subject: str, html: str, text: str, attachment) -> dict:
         """
-        Sends one email, with the text beside the HTML and the attachment (name, bytes) if any. Raises
-        EmailUnavailable (nothing can go out now) or RecipientsRefused (every address refused); returns the
-        addresses the server refused while it took the others: {address: reason}.
+        Sends one email, with the text beside the HTML and an attachment (name, bytes) if any. Raises EmailUnavailable
+        (no email can go out now) or RecipientsRefused (every address was refused). Returns the addresses that were
+        refused while the others got it: {address: reason}.
         """
         message = self._message(sender, recipients, subject, html, text, attachment)
         if not getattr(_batch, 'active', False):
-            # A single email: its own connection, always closed, even on errors
+            # An email on its own: its connection is always closed, even after an error
             server = self.connect(config)
             try:
                 return self._sendmail(server, sender, recipients, message)
@@ -414,10 +354,9 @@ class SmtpMailer:
             raise
 
     @staticmethod
-    def _message(sender: str, recipients: list, subject: str, html: str, text: str = None, attachment=None):
+    def _message(sender: str, recipients: list, subject: str, html: str, text: str, attachment):
         body = MIMEMultipart('alternative')
-        if text:
-            body.attach(MIMEText(text, 'plain', EMAIL_TEXT))
+        body.attach(MIMEText(text, 'plain', EMAIL_TEXT))
         body.attach(MIMEText(html, 'html', EMAIL_TEXT))
         message = body
         if attachment:
@@ -429,9 +368,9 @@ class SmtpMailer:
             csv_part.add_header('Content-Disposition', 'attachment', filename=attachment[0])
             message.attach(csv_part)
         message['Subject'] = subject
-        message['From'] = sender
+        message['From'] = formataddr(parseaddr(sender))   # a name with accents is encoded, its address is not
         message['To'] = ', '.join(recipients)
-        # Not every server adds them, and spam filters count emails without them against the sender
+        # Not every server adds these two, and spam filters hold it against the sender when they are missing
         message['Date'] = formatdate(localtime=True)
         message['Message-ID'] = make_msgid(domain=parseaddr(sender)[1].rpartition('@')[2] or None)
         return message
@@ -439,29 +378,25 @@ class SmtpMailer:
     @staticmethod
     def _tls_context(config):
         """
-        TLS that checks the server certificate and name (smtplib does not do it by
-        itself). MAIL_CA_FILE: the CA, or the certificate, of an internal SMTP server.
+        TLS that checks the certificate and the name of the server, which smtplib does not do by itself. MAIL_CA_FILE:
+        the CA, or the certificate, of an internal SMTP server.
         """
-        ca_file = config.get('MAIL_CA_FILE') or None
-        context = ssl.create_default_context(cafile=ca_file)
-        if ca_file:
-            # Python 3.13's strict RFC 5280 checks refuse many internal CAs ("Missing Authority
-            # Key Identifier"): this CA is trusted as it is, chain and name are still checked
+        context = ssl.create_default_context(cafile=config['MAIL_CA_FILE'] or None)
+        if config['MAIL_CA_FILE']:
+            # The strict RFC 5280 checks of Python 3.13 refuse many internal CAs ("Missing Authority Key Identifier"):
+            # this CA is trusted as it is. The chain and the name are still checked
             context.verify_flags &= ~ssl.VERIFY_X509_STRICT
         return context
 
     def connect(self, config):
         """
-        Connects to the SMTP server (with a timeout: a server that does not answer does
-        not block the checks) and signs in when MAIL_USERNAME is set.
+        Connects to the SMTP server and signs in when MAIL_USERNAME is set. The time limit keeps a server that does not
+        answer from blocking the checks.
         """
         timeout = config['MAIL_TIMEOUT_SECONDS']
-        security = (config.get('MAIL_SECURITY') or 'starttls').lower()
-        username = config.get('MAIL_USERNAME') or ''
+        security, username = config['MAIL_SECURITY'], config['MAIL_USERNAME']
         server = None
         try:
-            if security not in SECURITY_LABELS:
-                raise ValueError(f"MAIL_SECURITY must be starttls, ssl or none, not '{security}'")
             if security == 'none' and username:
                 raise ValueError("MAIL_SECURITY=none would send the password unencrypted: use starttls "
                                  "or ssl, or leave MAIL_USERNAME empty for a relay without login")
@@ -474,22 +409,23 @@ class SmtpMailer:
                     try:
                         server.starttls(context=self._tls_context(config))
                     except smtplib.SMTPNotSupportedError:
-                        raise ValueError("The server does not support STARTTLS: MAIL_SECURITY=ssl if it "
+                        raise ValueError("The server does not support STARTTLS: set MAIL_SECURITY=ssl if it "
                                          "uses SSL (usually port 465), or MAIL_SECURITY=none for a relay "
-                                         "without encryption, only without login") from None
+                                         "without encryption and without login") from None
             if username:
-                server.login(username, config.get('MAIL_PASSWORD') or '')
+                server.login(username, config['MAIL_PASSWORD'])
             return server
         except Exception as e:
             if server is not None:
                 server.close()
-            # Whoever sends the email reports the error, with the rest of its outcome
-            logger.debug(f"SMTP connection error: {e}")
             raise EmailUnavailable(str(e)) from e
 
     @staticmethod
     def _sendmail(server, sender: str, recipients: list, message) -> dict:
-        """sendmail, with the refused addresses in words: returned when some got it, raised when none did."""
+        """
+        sendmail, with readable reasons for the refused addresses: returned when someone got the email, raised when
+        nobody did.
+        """
         try:
             return refusals(server.sendmail(sender, recipients, message.as_string()))
         except smtplib.SMTPRecipientsRefused as e:
@@ -505,76 +441,60 @@ class SmtpMailer:
 
 graph_mailer = GraphMailer()
 smtp_mailer = SmtpMailer()
-# The mailer of each method that _method_for chooses
-MAILERS = {'microsoft365': graph_mailer, 'smtp': smtp_mailer}
+# The settings of Microsoft 365: when all three are set, the emails go through it
+M365_SETTINGS = ('M365_TENANT_ID', 'M365_CLIENT_ID', 'M365_CLIENT_SECRET')
 
 
 class EmailService:
     """Sends notification emails."""
 
     def init_app(self, app):
-        """Says in the log, at startup, when the settings leave email off or incomplete."""
-        cfg = app.config
-        m365 = [name for name in ('M365_TENANT_ID', 'M365_CLIENT_ID', 'M365_CLIENT_SECRET') if cfg.get(name)]
-        if m365 and len(m365) < 3:
+        """Logs at startup when the settings leave email off or incomplete."""
+        set_up = [bool(app.config[name]) for name in M365_SETTINGS]
+        if any(set_up) and not all(set_up):
             logger.warning("Microsoft 365: M365_TENANT_ID, M365_CLIENT_ID and M365_CLIENT_SECRET are all "
                            "needed; until then emails go through MAIL_SERVER, if it is set")
-        if self._method_for(cfg) is None and not cfg.get('TESTING'):
+        if self._mailer(app.config) is None:
             logger.warning("Email is off (MAIL_SERVER is empty): notifications go only to the channels")
 
     @staticmethod
-    def _method_for(config):
-        if config.get('M365_TENANT_ID') and config.get('M365_CLIENT_ID') and config.get('M365_CLIENT_SECRET'):
-            return 'microsoft365'
-        if config.get('MAIL_SERVER'):
-            return 'smtp'
-        return None
-
-    def method(self):
-        """'microsoft365', 'smtp' or None when email is off."""
-        return self._method_for(current_app.config)
+    def _mailer(config):
+        """What sends the emails; None when neither Microsoft 365 nor an SMTP server is set up."""
+        if all(config[name] for name in M365_SETTINGS):
+            return graph_mailer
+        return smtp_mailer if config['MAIL_SERVER'] else None
 
     def is_enabled(self) -> bool:
-        return self.method() is not None
+        return self._mailer(current_app.config) is not None
 
     @staticmethod
     def sender() -> str:
-        """Address the emails are sent from."""
-        cfg = current_app.config
-        return cfg.get('MAIL_DEFAULT_SENDER') or cfg.get('MAIL_USERNAME') or ''
-
-    def mailer(self):
-        """The mailer of the configured method; None when email is off."""
-        return MAILERS.get(self.method())
+        """The address the emails are sent from."""
+        return current_app.config['MAIL_DEFAULT_SENDER'] or current_app.config['MAIL_USERNAME']
 
     def status(self):
-        """How emails go out, for the Settings page (never passwords or secrets); None when off."""
-        mailer = self.mailer()
+        """How emails go out, for the Settings page, without passwords or secrets; None when email is off."""
+        mailer = self._mailer(current_app.config)
         return mailer.status(current_app.config, self.sender()) if mailer else None
 
-    def _deliver(self, recipients: list, subject: str, html: str, text: str = None, attachment=None) -> dict:
+    def _deliver(self, recipients: list, subject: str, html: str, text: str, attachment=None) -> dict:
         """
-        Sends one email with the configured method, with attachment (name, bytes) if any. Raises EmailOff,
-        EmailUnavailable (nothing can go out now), RecipientsRefused (every address refused) or another error
-        for this email only. Returns the addresses refused while the others got it: {address: reason}.
+        Sends one email with the method that is set up, with an attachment (name, bytes) if any. Raises EmailUnavailable
+        (no email can go out now), RecipientsRefused (every address was refused), or another error that concerns only
+        this email. Returns the addresses that were refused while the others got it: {address: reason}.
         """
-        mailer = self.mailer()
-        if mailer is None:
-            raise EmailOff(EMAIL_OFF_MESSAGE)
         sender = self.sender()
         if not sender:
             raise EmailUnavailable('MAIL_DEFAULT_SENDER is missing: the address the emails are sent from')
-        return mailer.send(current_app.config, sender, recipients, subject, html, text, attachment)
+        return self._mailer(current_app.config).send(current_app.config, sender, recipients, subject, html, text,
+                                                     attachment)
 
     @contextmanager
     def batch(self):
         """
-        One SMTP connection for the emails sent inside the block (a check sends one per
-        recipient, or per error): opened at the first email, closed at the end.
+        One SMTP connection for all the emails sent inside the block, as a check can send one for each recipient or
+        error. The first email opens it, and the end of the block closes it.
         """
-        if getattr(_batch, 'active', False):
-            yield
-            return
         _batch.active, _batch.server = True, None
         try:
             yield
@@ -586,11 +506,12 @@ class EmailService:
     def render_notification(self, query, errors: list, columns: list, email_type: str = 'new_errors',
                             strict: bool = False) -> tuple:
         """
-        HTML, plain text and attachment of a notification email. A custom template that cannot be used
-        gives way to the default one, so the notification still goes out; strict raises instead.
-        Past EMAIL_MAX_ROWS errors the email lists the first ones, says how many more there are and attaches them
-        all as CSV, (name, bytes), as when it cuts a long value; None when it has them all whole, or the file would
-        be too large.
+        The HTML, the plain text and the attachment of a notification email. When a custom template cannot be used the
+        default one takes its place, so that the notification still goes out; with strict it raises instead.
+
+        An email lists up to EMAIL_MAX_ROWS errors and says how many more there are. Then all of them are attached as
+        CSV, (name, bytes), and so they are when a long value is cut. The attachment is None when the email has
+        everything, or when the file would be too large.
         """
         limit = current_app.config['EMAIL_MAX_ROWS']
         listed = cut_values(errors[:limit] if limit else errors)
@@ -612,7 +533,7 @@ class EmailService:
             link=page_link(query, errors=True)
         )
         try:
-            html_content = render_email_template(resolve_template(query.email_template, strict), **context)
+            html_content = render_email_template(resolve_template(query.email_template), **context)
         except Exception as template_error:
             if strict:
                 raise
@@ -622,56 +543,32 @@ class EmailService:
         return html_content, notification_text(query, errors, listed, columns, email_type, attachment), attachment
 
     def send_error_notification(self, query, errors: list, columns: list, recipients: list,
-                                email_type: str = 'new_errors', quiet: bool = False) -> dict:
+                                email_type: str = 'new_errors') -> SentEmail:
         """
-        Notification email for these errors to these recipients. email_type: 'new_errors' or 'reminder'.
-        quiet: the caller writes the outcome in the log, one line for all the emails of a delivery attempt.
-        Returns {'success', 'message', 'recipients', 'refused'} (plus 'email_off' / 'email_unavailable' / 'try_later'):
-        'refused' {address: reason} are the addresses the server refused, 'recipients' when sent those who got it.
+        Sends the notification email for these errors to these recipients, and records it in the email log. email_type:
+        'new_errors' or 'reminder'.
         """
-        if not recipients:
-            return {'success': False, 'message': 'No recipients configured', 'recipients': []}
-        if not errors:
-            return {'success': True, 'message': 'No errors to notify', 'recipients': []}
-        if not self.is_enabled():
-            # Not a failure to record: there is no way to send emails
-            return {'success': False, 'message': EMAIL_OFF_MESSAGE, 'recipients': recipients, 'email_off': True}
-
         subject = notification_subject(query, len(errors), email_type)
         failure = None
         try:
             html_content, plain_text, attachment = self.render_notification(query, errors, columns, email_type)
-            refused = self._deliver(recipients, subject, html_content, plain_text, attachment=attachment)
+            refused = self._deliver(recipients, subject, html_content, plain_text, attachment)
         except Exception as e:
             failure = e
             refused = e.refused if isinstance(e, RecipientsRefused) else {}
-        message = redact_secrets(str(failure)) if failure else None
+        message = redact_secrets(str(failure)) if failure else refusal_text(refused)
         db.session.add(EmailLog(query_id=query.id, recipients=', '.join(recipients), subject=subject,
                                 error_count=len(errors), email_type=email_type, status='failed' if failure else 'sent',
-                                error_message=message if failure else refusal_text(refused)))
+                                error_message=message))
         db.session.commit()
-
-        if failure:
-            if not quiet:
-                logger.error(f"Error sending email for {query.name}: {message}")
-            return {'success': False, 'message': message, 'recipients': recipients, 'refused': refused,
-                    # Email service unreachable: no point trying the other emails of this round
-                    'email_unavailable': isinstance(failure, EmailUnavailable),
-                    # 4xx: the server does not take this email now, and says so
-                    'try_later': isinstance(failure, smtplib.SMTPResponseException) and failure.smtp_code < 500}
-        reached = [r for r in recipients if r not in refused]
-        if not quiet:
-            logger.log(logging.WARNING if refused else logging.INFO,
-                       f"Email {email_type} sent for {query.name} to {len(reached)} recipients"
-                       + (f"; {refusal_text(refused)}" if refused else ""))
-        return {'success': True, 'message': f'Email sent to {len(reached)} recipients', 'recipients': reached,
-                'refused': refused}
+        return SentEmail(failure is None, message, refused, unavailable=isinstance(failure, EmailUnavailable),
+                         try_later=isinstance(failure, smtplib.SMTPResponseException) and failure.smtp_code < 500)
 
     def send_sample(self, query, errors: list, columns: list, recipients: list) -> dict:
         """
-        The notification email of a query as its form is now, with sample rows: "[Sample]" in
-        front of the subject, and not in the email log. A template that cannot be used is
-        reported instead of replaced. Returns {'success', 'message'}, plus 'warning'.
+        Sends the notification email of a query, as its form is now, with sample rows. It has [Sample] in front of the
+        subject and is not in the email log. A template that cannot be used is reported, not replaced. Returns
+        {'success', 'message'}, and 'warning' when there is something to correct.
         """
         if not self.is_enabled():
             return {'success': False, 'message': EMAIL_OFF_MESSAGE}
@@ -683,7 +580,7 @@ class EmailService:
             return {'success': False, 'message': message}
         try:
             refused = self._deliver(recipients, '[Sample] ' + notification_subject(query, len(errors)),
-                                    html_content, plain_text, attachment=attachment)
+                                    html_content, plain_text, attachment)
         except Exception as e:
             return {'success': False, 'message': redact_secrets(str(e))}
         reached = [r for r in recipients if r not in refused]
@@ -694,82 +591,54 @@ class EmailService:
         return result
 
     def send_system_notification(self, recipients: list, subject: str, title: str,
-                                 lines: list, query, email_type: str) -> dict:
+                                 lines: list, query, email_type: str) -> bool:
         """
-        ErrorEngine service email about a query (failing, or recovered) or about ErrorEngine itself (query.id
-        None), with fixed text: it does not use the queries' custom templates.
+        Sends an email about ErrorEngine itself, on a query (failing, or working again) or on no query in particular
+        (query.id is None). Its text is fixed: it does not use the templates of the queries. Returns whether it went
+        out.
         """
-        if not recipients:
-            return {'success': False, 'message': 'No recipients configured', 'recipients': []}
-        if not self.is_enabled():
-            return {'success': False, 'message': EMAIL_OFF_MESSAGE, 'recipients': recipients, 'email_off': True}
-
-        link = page_link(query)
-        html_lines = ''.join(
-            f'<p style="margin:0 0 10px 0;">{escape(line)}</p>' for line in lines)
-        if link:
-            html_lines += f'<p><a href="{escape(link)}" style="color:#0f766e;">Open in ErrorEngine</a></p>'
-        html_content = (
-            '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#333;">'
-            f'<div style="padding:14px 18px;background:#0f766e;color:#fff;font-size:16px;font-weight:bold;">'
-            f'{escape(title)}</div><div style="padding:16px 18px;">{html_lines}</div></div>'
-        )
-        text = '\n\n'.join([title, *lines, *([f'Open in ErrorEngine: {link}'] if link else [])])
+        error, sent = None, True
         try:
-            refused = self._deliver(recipients, subject, html_content, text)
-            error = refusal_text(refused)
-            if error:
-                logger.warning(f"Service email '{subject}': {error}")
-            status = 'sent'
-            result = {'success': True, 'message': 'Sent', 'recipients': [r for r in recipients if r not in refused]}
+            error = refusal_text(self._deliver(recipients, subject, *service_text(title, lines, page_link(query))))
         except Exception as e:
-            error = redact_secrets(str(e))
-            logger.error(f"Error sending service email '{subject}': {error}")
-            status = 'failed'
-            result = {'success': False, 'message': error, 'recipients': recipients}
-
-        db.session.add(EmailLog(
-            query_id=query.id,
-            recipients=', '.join(recipients),
-            subject=subject[:200],
-            error_count=0,
-            email_type=email_type,
-            status=status,
-            error_message=error
-        ))
+            error, sent = redact_secrets(str(e)), False
+        if error:
+            logger.error(f"Service email '{subject}': {error}")
+        db.session.add(EmailLog(query_id=query.id, recipients=', '.join(recipients), subject=subject[:200],
+                                error_count=0, email_type=email_type, status='sent' if sent else 'failed',
+                                error_message=error))
         try:
             db.session.commit()
         except Exception as e:
-            # As on a full disk, which may be what the email says: it has gone out all the same
+            # For example because the disk is full, which may be what the email is about: it went out all the same
             db.session.rollback()
             logger.error(f"Service email '{subject}' not saved in the email log: {first_line(e)}")
-        return result
+        return sent
 
     def test_email(self, recipient: str) -> dict:
         """Sends a test email; returns {'success', 'message'}."""
         status = self.status()
         if status is None:
             return {'success': False, 'message': EMAIL_OFF_MESSAGE}
-        html = """
-            <html>
-            <body style="font-family: Arial, sans-serif; padding: 20px;">
-                <h2 style="color: #0f766e;">Email test successful</h2>
-                <p>The email configuration of ErrorEngine works.</p>
-                <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
-                <p style="color: #666; font-size: 12px;">
-                    <strong>Sent through:</strong> {method}, {server} ({security})<br>
-                    <strong>Test date:</strong> {date}
-                </p>
-            </body>
-            </html>
-            """.format(method=escape(status['method']), server=escape(status['server']),
-                       security=escape(status['security']), date=format_local_now())
-        text = f"Email test successful: sent through {status['method']}, {status['server']}."
+        lines = ['The email configuration of ErrorEngine works.',
+                 f"Sent through {status['method']}, {status['server']} ({status['security']}), on "
+                 f"{format_local_now()}."]
         try:
-            self._deliver([recipient], '[ErrorEngine] Test email', html, text)
+            self._deliver([recipient], '[ErrorEngine] Test email', *service_text('Email test successful', lines))
             return {'success': True, 'message': f'Test email sent to {recipient}'}
         except Exception as e:
             return {'success': False, 'message': redact_secrets(str(e))}
+
+
+def service_text(title: str, lines: list, link: str = '') -> tuple:
+    """The HTML and the plain text of an email about ErrorEngine itself."""
+    html = ''.join(f'<p style="margin:0 0 10px 0;">{escape(line)}</p>' for line in lines)
+    if link:
+        html += f'<p><a href="{escape(link)}" style="color:#0f766e;">Open in ErrorEngine</a></p>'
+    html = ('<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#333;">'
+            '<div style="padding:14px 18px;background:#0f766e;color:#fff;font-size:16px;font-weight:bold;">'
+            f'{escape(title)}</div><div style="padding:16px 18px;">{html}</div></div>')
+    return html, '\n\n'.join([title, *lines, *([f'Open in ErrorEngine: {link}'] if link else [])])
 
 
 email_service = EmailService()

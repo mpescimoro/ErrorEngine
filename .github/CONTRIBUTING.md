@@ -37,7 +37,7 @@ The code is in `errorengine/`, and its `__init__.py` names the folders that the 
 - `first_start.py`: the settings that a new installation writes in `.env`, and the commands for a new password and a new key
 - `backup.py`: copies the internal database and puts it back
 - `version.py`: the version
-- `models.py`: the tables of the internal database. `migrations.py` has the numbered changes to them
+- `models.py`: the tables of the internal database. `migrations.py` adds to an existing one the tables, the columns and the indexes that it lacks
 - `auth.py`: the sign-in, the API token and the check of the CSRF token
 - `encryption.py`: encrypts the saved passwords and tokens. `form_secrets.py` keeps them out of the forms
 - `monitor_service.py`: runs a query, turns its rows into errors and notifies them
@@ -46,7 +46,7 @@ The code is in `errorengine/`, and its `__init__.py` names the folders that the 
 - `utils.py`: the time zone, the secrets to hide in messages, and small helpers
 - `sources/`: where the rows come from. `data_sources.py` reads a database connection or an HTTP address. `db_drivers/` has a driver for each database, `reading.py`, which knows how each one reads the text of a query, and `jvm.py`, the Java of IBM i
 - `notifications/`: where the errors go. `notification_service.py` and `channels/` send them to the channels, `email_service.py` by email. `routing_service.py` applies the routing rules, whose regular expressions run in the process of `regex_process.py`. `notification_pause.py` is the pause
-- `pages/`: the pages and the API. `routes/web.py` has the pages and `routes/api.py` the API. `validators.py` checks what the API accepts. `templates/` has the HTML, with the emails in `templates/email/`, and `static/` the scripts, the styles and the images
+- `pages/`: the pages and the API. `routes/web.py` has the pages and `routes/api.py` the API. `validators.py` checks the email addresses and the routing rules. `templates/` has the HTML, with the emails in `templates/email/`, and `static/` the scripts, the styles and the images
 
 The rest is `docs/`, `tests/`, where `edges.py` names the modules that the tests replace, and `lib/`, for `jt400.jar`. ErrorEngine creates `.env`, `instance/` with the internal database, and `logs/`: git ignores them.
 
@@ -59,7 +59,7 @@ The rest is `docs/`, `tests/`, where `edges.py` names the modules that the tests
    - `package`, what pip installs, with the name it has in `requirements-drivers.txt`. If the driver needs more than that, declare `needs()` and `guide`, the page that says what to do;
    - `semicolon_free`, the fields that the driver joins into the text of the connection;
    - `reading`, how the database reads the text of a query: where strings, names and comments begin and end, and the words that its read statements start with. Every driver declares it, and a test fails without it.
-2. Write `connect()`. Override `read_only()` if the database can refuse changes, for example with a read-only transaction. Override `session_reading()` if a setting of the server changes how it reads the text, like `sql_mode` on MySQL. Override `send()` or `execute_query()` if the library runs or reads in its own way.
+2. Write `connect()`. Override `read_only()` if the database can refuse changes, for example with a read-only transaction. Override `send()` or `execute_query()` if the library runs or reads in its own way.
 3. Add one line to `REGISTRY` in `errorengine/sources/db_drivers/__init__.py`, and the package to `requirements-drivers.txt`, with its size and what it needs. In `docs/configuration.md` add a row to the table of the drivers, and a point to the list of what each database does below the check. A test compares both with the declarations.
 4. Add how it reads a query to the tests of the check in `tests/test_security.py`. If the database runs in a container, add the server to `tests/test_real_databases.py` and to CI.
 
@@ -73,8 +73,8 @@ The rest is `docs/`, `tests/`, where `edges.py` names the modules that the tests
 2. Write `read_form()`, which reads the settings and says what is wrong with them, and `send()`, which writes a `Message` in its own way and returns a `Sent`. A `CardChannel` writes `card()` instead of `send()`.
    - `send()` gets everything: new errors, reminders, alerts and the test. If `message.link` is not empty, add it.
    - `Sent.permanent` means that the server refused for good, for example because the address does not exist. ErrorEngine does not try again.
-   - An address that the user chooses goes through `forbidden_destination()` first, and no request follows redirects: use `allow_redirects=False` and `redirect_refusal()`.
-   - A request that fails becomes a `Sent` with `failed()`, which keeps the secrets of the channel out of the message.
+   - Send JSON to an address that the user chooses with `send_json()`. It refuses the addresses that ErrorEngine does not call, follows no redirect, and keeps the address and the headers out of the messages.
+   - For any other request, `failed()` makes a `Sent` of one that gets no answer, and keeps the secrets you give it out of the message.
 3. Add one line to `REGISTRY` in `errorengine/notifications/channels/__init__.py`. The pages, the encryption and the notifications read the declarations.
 4. Add everything it sends to `TestWhatEachTypeSends` in `tests/test_notifications.py`.
 
@@ -96,7 +96,7 @@ The templates and the static files are in `errorengine/pages/`.
 
 1. The script of a page is a file in `static/js/pages` with the name of its template, which loads it in `{% block extra_js %}`. What several pages use is in `static/js/app.js`. The HTML has no JavaScript, neither in `<script>` nor in attributes like `onclick`: a test fails on it.
 2. A button names its action in `data-action`, and a field in `data-change`. The values that the action needs are other `data-` attributes of the same element. `app.js` finds the action in `actions`, and a page can add its own. When a script needs values from Jinja, put them in `data-` attributes, or in a `<script type="application/json">`, which does not run.
-3. The HTML has no `style` attribute, also when a script writes it: use a class in `static/css/app.css`. If a script computes a size, it can set `element.style`.
+3. The HTML has no `style` attribute, even when a script writes it: use a class in `static/css/app.css`. If a script computes a size, it can set `element.style`.
 4. Every text must be readable on its background, and every button must work with the keyboard. `tests/test_contrast.py` measures the colors.
 5. A window is a `<dialog class="modal">`, opened with `data-action="modal-open"`: the browser keeps the keyboard inside it, and closes it with Esc.
 6. On a phone the rows of a table with the class `table-cards` become cards. Give each cell a `data-label`, and `data-empty` when it has nothing to show there.

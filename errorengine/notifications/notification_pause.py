@@ -1,6 +1,6 @@
 """
-The pause of the notifications, for planned work: the checks go on, and nothing is sent, neither the notifications
-of the errors found, nor the reminders, nor the alerts about the sources. At the end, what is still open goes out.
+The pause of the notifications, for planned work. The checks go on, but nothing is sent: no notifications of the errors
+found, no reminders, no alerts about the sources. When the pause ends, what is still open goes out.
 """
 from datetime import timedelta
 
@@ -24,21 +24,17 @@ def paused_until():
 
 
 def pause_notifications(minutes: int):
-    """Pauses the notifications for minutes from now, also when they are paused already; returns the end."""
-    now = get_utc_now()
+    """Pauses the notifications for this many minutes from now, even when they are already paused."""
     pause = db.session.get(NotificationPause, 1) or NotificationPause(id=1)
-    if not (pause.until and pause.until > now):
-        pause.started_at = now
-    pause.until = now + timedelta(minutes=minutes)
+    pause.until = get_utc_now() + timedelta(minutes=minutes)
     db.session.add(pause)
-    # What it holds already waits for the new end, also when it comes sooner than the old one
+    # What is already held waits for the new end, even when it comes sooner than the old one
     held().update({ErrorRecord.held_until: pause.until, ErrorRecord.notify_retry_at: pause.until})
     db.session.commit()
-    return pause.until
 
 
 def resume_notifications():
-    """Ends the pause now: what it held goes out at the next round of the scheduler, not when it was to end."""
+    """Ends the pause now: what it held goes out at the next round of the scheduler."""
     now = get_utc_now()
     pause = db.session.get(NotificationPause, 1)
     if pause and pause.until > now:

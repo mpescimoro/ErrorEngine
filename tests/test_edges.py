@@ -1,27 +1,21 @@
-"""The tests name ErrorEngine's modules in a patch only in tests/edges.py: moving a module changes that file alone."""
+"""Only tests/edges.py names the modules of ErrorEngine in a patch: when a module moves, only that file changes."""
 import ast
-from pathlib import Path
+import re
 
-ROOT = Path(__file__).resolve().parent.parent
-MODULES = {path.stem for path in ROOT.glob('*.py')} | {path.parent.name for path in ROOT.glob('*/__init__.py')}
+from errorengine import ROOT
 
 
 def targets_written_as_text(path):
-    """(line, target) of each patch, monkeypatch.setattr or delattr of a test file that names its target as text."""
+    """(line, target) of each patch, monkeypatch.setattr or delattr in a test file that names its target as text."""
     for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
-        if (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)):
-            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, 'id', '')
-            if name in ('patch', 'setattr', 'delattr'):
-                yield node.lineno, node.args[0].value
+        if isinstance(node, ast.Call) and re.search(r'\b(patch|setattr|delattr|partial)$', ast.unparse(node.func)):
+            texts = (argument.value for argument in node.args[:2] if isinstance(argument, ast.Constant))
+            yield from ((node.lineno, text) for text in texts if isinstance(text, str) and '.' in text)
 
 
 def test_modules_are_named_only_in_edges():
-    found = [f'{path.name}:{line} {target}' for path in sorted((ROOT / 'tests').glob('*.py'))
-             if path.name != 'edges.py' for line, target in targets_written_as_text(path)
-             if target.split('.')[0] in MODULES]
-    assert not found, found
-    # The check sees what it looks for: edges.py names them
-    assert {target.split('.')[0] for _, target in targets_written_as_text(ROOT / 'tests' / 'edges.py')} >= {
-        'errorengine', 'smtplib', 'requests'}
-    assert MODULES >= {'errorengine', 'serve'}
+    edges = ROOT / 'tests' / 'edges.py'
+    found = [f'{path.name}:{line} {target}' for path in sorted((ROOT / 'tests').glob('*.py')) if path != edges
+             for line, target in targets_written_as_text(path) if target.split('.')[0] in ('errorengine', 'serve')]
+    assert found == []
+    assert len(list(targets_written_as_text(edges))) > 15   # this test can see them

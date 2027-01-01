@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_parts.html" import stat_card %}
 {% from "_query.html" import query_source, query_status %}
 {% set live_reload = true %}  {# reload the page when errors change #}
 
@@ -27,18 +28,17 @@
 <dialog class="modal" id="pauseModal" aria-labelledby="pauseTitle">
     <div class="modal-dialog">
         <div class="modal-header">
-            <h3 class="modal-title" id="pauseTitle">
+            <h2 class="modal-title" id="pauseTitle">
                 <i class="bi bi-pause-circle"></i>
                 Pause notifications
-            </h3>
+            </h2>
             <button type="button" class="btn btn-ghost btn-icon" data-action="modal-close" aria-label="Close">
                 <i class="bi bi-x-lg"></i>
             </button>
         </div>
         <div class="modal-body">
-            <p>For planned work: the checks go on, and nothing is sent, neither the notifications of the errors
-               found, nor the reminders, nor the alerts about the sources. At the end, the errors still open are
-               sent.</p>
+            <p>For planned work. The checks go on, but nothing is sent: no notifications of the errors found, no
+               reminders, no alerts about the sources. When the pause ends, the errors still open are sent.</p>
             <label for="pauseMinutes" class="form-label">{{ 'From now, for' if pause_until else 'For' }}</label>
             <select id="pauseMinutes" class="form-control form-select">
                 <option value="30">30 minutes</option>
@@ -66,212 +66,169 @@
 
 <!-- On a phone the queries come first, those with problems on top, then the numbers -->
 <div class="dashboard">
-<div class="grid grid-cols-4 gap-lg mb-xl">
-    <!-- Total Queries -->
-    <div class="card stat-card">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Queries</div>
-                    <div class="stat-value">{{ stats.total_queries }}</div>
-                    <div class="mt-xs">
-                        <span class="text-muted">{{ stats.active_queries }} active</span>
-                    </div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-database"></i>
-                </div>
+    <div class="grid grid-cols-4 gap-lg mb-xl">
+        {% call stat_card('Queries', 'database') %}
+        <div class="stat-value">{{ stats.total_queries }}</div>
+        <div class="mt-xs">
+            <span class="text-muted">{{ stats.active_queries }} active</span>
+        </div>
+        {% endcall %}
+
+        {% call stat_card('Active errors', 'exclamation-triangle', 'danger') %}
+        <div class="stat-value">{{ stats.total_active_errors }}</div>
+        <div class="mt-xs">
+            {% if stats.undelivered_errors %}
+            <a href="{{ url_for('main.errors_list', delivery='failed') }}" class="text-danger">
+                {{ stats.undelivered_errors }} not delivered
+            </a>
+            {% else %}
+            <span class="text-muted">Unresolved</span>
+            {% endif %}
+        </div>
+        {% endcall %}
+
+        {% call stat_card('Emails sent today', 'envelope-check', 'success') %}
+        <div class="stat-value">{{ stats.emails_sent_today }}</div>
+        <div class="mt-xs">
+            {% if stats.emails_failed_today %}
+            <span class="text-danger">{{ stats.emails_failed_today }} failed</span>
+            {% else %}
+            <span class="text-muted">Since midnight</span>
+            {% endif %}
+        </div>
+        {% endcall %}
+
+        {# In real time, from app.js #}
+        {% call stat_card('Next check', 'clock-history', 'info') %}
+        <div class="stat-value text-2xl" id="nextCheckTime">—</div>
+        <div class="mt-xs">
+            <span class="text-muted truncate max-w-150 block" id="nextCheckQuery">
+                Loading...
+            </span>
+        </div>
+        {% endcall %}
+    </div>
+
+    <!-- Queries Table -->
+    <div class="card dashboard-queries">
+        <div class="card-header">
+            <div class="flex items-center gap-sm">
+                <i class="bi bi-list-ul"></i>
+                <span>Configured queries</span>
+                <span class="badge badge-secondary">{{ queries|length }}</span>
             </div>
+            <a href="{{ url_for('main.queries_list') }}" class="btn btn-ghost btn-sm">
+                View all
+                <i class="bi bi-arrow-right"></i>
+            </a>
         </div>
-    </div>
 
-    <!-- Active Errors -->
-    <div class="card stat-card stat-danger">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Active errors</div>
-                    <div class="stat-value">{{ stats.total_active_errors }}</div>
-                    <div class="mt-xs">
-                        {% if stats.undelivered_errors %}
-                        <a href="{{ url_for('main.errors_list', delivery='failed') }}" class="text-danger">
-                            {{ stats.undelivered_errors }} not delivered
-                        </a>
-                        {% else %}
-                        <span class="text-muted">Unresolved</span>
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-exclamation-triangle"></i>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Emails Today -->
-    <div class="card stat-card stat-success">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Emails sent today</div>
-                    <div class="stat-value">{{ stats.emails_sent_today }}</div>
-                    <div class="mt-xs">
-                        {% if stats.emails_failed_today %}
-                        <span class="text-danger">{{ stats.emails_failed_today }} failed</span>
-                        {% else %}
-                        <span class="text-muted">Since midnight</span>
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-envelope-check"></i>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Next Check - Real time -->
-    <div class="card stat-card stat-info">
-        <div class="card-body">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="stat-label">Next check</div>
-                    <div class="stat-value text-2xl" id="nextCheckTime">—</div>
-                    <div class="mt-xs">
-                        <span class="text-muted truncate max-w-150 block" id="nextCheckQuery">
-                            Loading...
-                        </span>
-                    </div>
-                </div>
-                <div class="stat-icon">
-                    <i class="bi bi-clock-history"></i>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Queries Table -->
-<div class="card dashboard-queries">
-    <div class="card-header">
-        <div class="flex items-center gap-sm">
-            <i class="bi bi-list-ul"></i>
-            <span>Configured queries</span>
-            <span class="badge badge-secondary">{{ queries|length }}</span>
-        </div>
-        <a href="{{ url_for('main.queries_list') }}" class="btn btn-ghost btn-sm">
-            View all
-            <i class="bi bi-arrow-right"></i>
-        </a>
-    </div>
-
-    {% if queries %}
-    <div class="table-container">
-        <table class="table table-cards">
-            <thead>
-                <tr>
-                    <th>Name</th>
-                    <th>Source</th>
-                    <th>Status</th>
-                    <th>Errors</th>
-                    <th>Last check</th>
-                    <th>Routing</th>
-                    <th class="col-actions text-right">Actions</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for query in queries %}
-                <tr>
-                    <td>
-                        <a href="{{ url_for('main.query_detail', query_id=query.id) }}" class="query-name">
-                            {{ query.name }}
-                        </a>
-                        {% if query.description %}
-                        <div class="query-description">{{ query.description[:60] }}{{ '...' if query.description|length > 60 }}</div>
-                        {% endif %}
-                    </td>
-                    <td data-label="Source" class="not-on-phones">
-                        {{ query_source(query) }}
-                    </td>
-                    <td data-label="Status">
-                        {{ query_status(query) }}
-                    </td>
-                    {% set error_count = error_counts.get(query.id, 0) %}
-                    <td data-label="Errors">
-                        {% if error_count > 0 %}
-                        <span class="badge badge-danger">{{ error_count }}</span>
-                        {% else %}
-                        <span class="text-muted">0</span>
-                        {% endif %}
-                    </td>
-                    <td data-label="Last check">
-                        {% if query.is_failing() and query.failing_since %}
-                        <span class="text-danger" title="{{ query.last_failure_message or '' }}">
-                            Failing since {{ query.failing_since|localtime('%d/%m/%y %H:%M') }}
-                        </span>
-                        {% elif query.last_check_at %}
-                        <span title="{{ query.last_check_at|localtime('%d/%m/%Y %H:%M:%S') }}">
-                            {{ query.last_check_at|localtime('%d/%m/%y %H:%M') }}
-                        </span>
-                        {% else %}
-                        <span class="text-muted">Never</span>
-                        {% endif %}
-                    </td>
-                    <td data-label="Routing" class="not-on-phones">
-                        {% if query.routing_enabled %}
-                        <span class="badge badge-info" title="{{ counted(query.routing_rules|length, 'rule') }} configured">
-                            <i class="bi bi-signpost-split"></i>
-                            {{ query.routing_rules|length }}
-                        </span>
-                        {% else %}
-                        <span class="text-muted">—</span>
-                        {% endif %}
-                    </td>
-                    <td class="col-actions">
-                        <div class="actions justify-end">
-                            <button type="button"
-                                    class="btn btn-ghost btn-sm btn-icon"
-                                    data-action="query-run" data-query-id="{{ query.id }}"
-                                    title="Run now"
-                                    aria-label="Run query {{ query.name }}">
-                                <i class="bi bi-play-fill"></i>
-                            </button>
-                            <button type="button"
-                                    class="btn btn-ghost btn-sm btn-icon btn-toggle {{ 'is-on' if query.is_active }}"
-                                    data-action="query-toggle" data-query-id="{{ query.id }}"
-                                    title="{{ 'Active: click to deactivate' if query.is_active else 'Inactive: click to activate' }}"
-                                    aria-label="{{ 'Deactivate' if query.is_active else 'Activate' }} query {{ query.name }}">
-                                <i class="bi bi-{{ 'toggle-on' if query.is_active else 'toggle-off' }}"></i>
-                            </button>
-                            <a href="{{ url_for('main.query_edit', query_id=query.id) }}"
-                               class="btn btn-ghost btn-sm btn-icon"
-                               title="Edit"
-                               aria-label="Edit query {{ query.name }}">
-                                <i class="bi bi-pencil"></i>
+        {% if queries %}
+        <div class="table-container">
+            <table class="table table-cards">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Source</th>
+                        <th>Status</th>
+                        <th>Errors</th>
+                        <th>Last check</th>
+                        <th>Routing</th>
+                        <th class="col-actions text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for query in queries %}
+                    <tr>
+                        <td>
+                            <a href="{{ url_for('main.query_detail', query_id=query.id) }}" class="query-name">
+                                {{ query.name }}
                             </a>
-                        </div>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% else %}
-    <div class="empty-state">
-        <div class="empty-state-icon">
-            <i class="bi bi-inbox"></i>
+                            {% if query.description %}
+                            <div class="query-description">{{ query.description[:60] }}{{ '...' if query.description|length > 60 }}</div>
+                            {% endif %}
+                        </td>
+                        <td data-label="Source" class="not-on-phones">
+                            {{ query_source(query) }}
+                        </td>
+                        <td data-label="Status">
+                            {{ query_status(query) }}
+                        </td>
+                        {% set error_count = error_counts.get(query.id, 0) %}
+                        <td data-label="Errors">
+                            {% if error_count > 0 %}
+                            <span class="badge badge-danger">{{ error_count }}</span>
+                            {% else %}
+                            <span class="text-muted">0</span>
+                            {% endif %}
+                        </td>
+                        <td data-label="Last check">
+                            {% if query.is_failing() and query.failing_since %}
+                            <span class="text-danger" title="{{ query.last_failure_message or '' }}">
+                                Failing since {{ query.failing_since|localtime('%d/%m/%y %H:%M') }}
+                            </span>
+                            {% elif query.last_check_at %}
+                            <span title="{{ query.last_check_at|localtime('%d/%m/%Y %H:%M:%S') }}">
+                                {{ query.last_check_at|localtime('%d/%m/%y %H:%M') }}
+                            </span>
+                            {% else %}
+                            <span class="text-muted">Never</span>
+                            {% endif %}
+                        </td>
+                        <td data-label="Routing" class="not-on-phones">
+                            {% if query.routing_enabled %}
+                            <span class="badge badge-info" title="{{ counted(query.routing_rules|length, 'rule') }} configured">
+                                <i class="bi bi-signpost-split"></i>
+                                {{ query.routing_rules|length }}
+                            </span>
+                            {% else %}
+                            <span class="text-muted">—</span>
+                            {% endif %}
+                        </td>
+                        <td class="col-actions">
+                            <div class="actions justify-end">
+                                <button type="button"
+                                        class="btn btn-ghost btn-sm btn-icon"
+                                        data-action="query-run" data-query-id="{{ query.id }}"
+                                        title="Run now"
+                                        aria-label="Run query {{ query.name }}">
+                                    <i class="bi bi-play-fill"></i>
+                                </button>
+                                <button type="button"
+                                        class="btn btn-ghost btn-sm btn-icon btn-toggle {{ 'is-on' if query.is_active }}"
+                                        data-action="query-toggle" data-query-id="{{ query.id }}"
+                                        title="{{ 'Active: click to deactivate' if query.is_active else 'Inactive: click to activate' }}"
+                                        aria-label="{{ 'Deactivate' if query.is_active else 'Activate' }} query {{ query.name }}">
+                                    <i class="bi bi-{{ 'toggle-on' if query.is_active else 'toggle-off' }}"></i>
+                                </button>
+                                <a href="{{ url_for('main.query_edit', query_id=query.id) }}"
+                                   class="btn btn-ghost btn-sm btn-icon"
+                                   title="Edit"
+                                   aria-label="Edit query {{ query.name }}">
+                                    <i class="bi bi-pencil"></i>
+                                </a>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </div>
-        <h3 class="empty-state-title">No queries configured</h3>
-        <p class="empty-state-description">
-            Create your first query to start monitoring errors.
-        </p>
-        <a href="{{ url_for('main.query_create') }}" class="btn btn-primary">
-            <i class="bi bi-plus-lg"></i>
-            Create query
-        </a>
+        {% else %}
+        <div class="empty-state">
+            <div class="empty-state-icon">
+                <i class="bi bi-inbox"></i>
+            </div>
+            <h2 class="empty-state-title">No queries configured</h2>
+            <p class="empty-state-description">
+                Create your first query to start monitoring errors.
+            </p>
+            <a href="{{ url_for('main.query_create') }}" class="btn btn-primary">
+                <i class="bi bi-plus-lg"></i>
+                Create query
+            </a>
+        </div>
+        {% endif %}
     </div>
-    {% endif %}
-</div>
 </div>
 {% endblock %}

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_channel.html" import channel_icon %}
+{% from "_parts.html" import secret_hint %}
 
 {% block title %}{{ 'Edit' if editing else 'New' }} channel - ErrorEngine{% endblock %}
 
@@ -23,7 +24,7 @@
                 <div class="form-group">
                     <label for="name" class="form-label">Channel name <span class="required">*</span></label>
                     <input type="text" class="form-control" id="name" name="name"
-                           value="{{ (channel.name or '') if channel else '' }}"
+                           value="{{ channel.name or '' }}"
                            placeholder="e.g. Production alerts" required>
                 </div>
 
@@ -33,7 +34,7 @@
                             data-change="channel-type" required>
                         <option value="">-- Select --</option>
                         {% for key, kind in channel_types.items() %}
-                        <option value="{{ key }}" {{ 'selected' if channel and channel.channel_type == key }}>
+                        <option value="{{ key }}" {{ 'selected' if channel.channel_type == key }}>
                             {{ kind.label }}
                         </option>
                         {% endfor %}
@@ -79,7 +80,7 @@
             {% set input = kind.name ~ '_' ~ field.name %}
             <div class="form-group{{ ' mb-0' if loop.last }}">
                 <label for="{{ input }}" class="form-label">{{ field.label }}{% if field.required %} <span class="required">*</span>{% endif %}
-                    {% if hints.get(input) == 'typed' %}<span class="text-muted">(type it again)</span>{% elif hints.get(input) == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}</label>
+                    {{ secret_hint(hints.get(input)) }}</label>
                 {% if field.input == 'select' %}
                 <select class="form-control form-select" id="{{ input }}" name="{{ input }}">
                     {% for option in field.options %}

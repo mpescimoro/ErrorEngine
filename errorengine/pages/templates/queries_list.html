@@ -19,9 +19,9 @@
 
 {% if all_tags %}
 <div class="card mb-lg">
-    <div class="card-body p-sm">
+    <div class="card-body">
         <div class="flex items-center gap-sm flex-wrap">
-            <span class="text-muted mr-sm"><i class="bi bi-tags"></i> Filter:</span>
+            <span class="text-muted"><i class="bi bi-tags"></i> Filter:</span>
             <a href="{{ url_for('main.queries_list') }}"
                class="badge {{ 'badge-primary' if not current_tag else 'badge-secondary' }}">
                 All
@@ -133,7 +133,7 @@
         <div class="empty-state-icon">
             <i class="bi bi-database-add"></i>
         </div>
-        <h3 class="empty-state-title">No queries configured</h3>
+        <h2 class="empty-state-title">No queries configured</h2>
         <p class="empty-state-description">
             Create your first query to start monitoring errors.
         </p>

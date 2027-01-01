@@ -28,7 +28,7 @@ You write a query that returns the problems. ErrorEngine runs it on a schedule a
 
 ## Who it is for
 
-ErrorEngine fits when your problems are already rows in a database or in an API, such as blocked orders, failed jobs or messages that nobody processed. Somebody has to be able to write a `SELECT`. In return, every row becomes a problem with its own story: notified once, assigned, and closed when it goes away.
+ErrorEngine fits when your problems are already rows in a database or in an API, such as blocked orders, failed jobs or messages that nobody processed. Someone has to write the `SELECT` that finds them. In return, every row becomes a problem with a story of its own: notified once, assigned, and closed when it goes away.
 
 ---
 
@@ -50,19 +50,19 @@ ErrorEngine is a single process and keeps everything in its folder:
 
 ## Quick start
 
-**Windows**: install [Python](https://www.python.org/downloads/), download ErrorEngine from this page with *Code* → *Download ZIP*, unpack it and double-click `start.bat`.
+**Windows**: install [Python](https://www.python.org/downloads/), download [ErrorEngine](https://github.com/mpescimoro/ErrorEngine/archive/refs/heads/stable.zip), unpack it and double-click `start.bat`.
 
 **Linux and macOS**, with Python 3.11 to 3.15:
 
 ```bash
-git clone https://github.com/mpescimoro/ErrorEngine.git
+git clone --branch stable https://github.com/mpescimoro/ErrorEngine.git
 bash ErrorEngine/start.sh
 ```
 
 **Docker**:
 
 ```bash
-git clone https://github.com/mpescimoro/ErrorEngine.git
+git clone --branch stable https://github.com/mpescimoro/ErrorEngine.git
 cd ErrorEngine
 docker compose run --rm errorengine --set-password
 docker compose up -d
@@ -105,9 +105,11 @@ Recommended next steps:
 
 ---
 
-## Changelog & Roadmap
+## What's next
 
-[CHANGELOG.md](CHANGELOG.md) has the history of the versions, and [ROADMAP.md](docs/ROADMAP.md) the planned work. To report a vulnerability, see [SECURITY.md](.github/SECURITY.md).
+The plan for the next versions is in [What's next](docs/whats-next.md), and what changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
+If something does not work or is missing, [open an issue](https://github.com/mpescimoro/ErrorEngine/issues). For a vulnerability, follow [SECURITY.md](.github/SECURITY.md) instead. To work on the code, see [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ---
 

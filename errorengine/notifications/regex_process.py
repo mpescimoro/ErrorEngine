@@ -1,7 +1,7 @@
 """
-The regular expressions of the routing rules, in a process of their own. Some take years on a few dozen characters, and
-Python can neither stop one nor let the other threads work meanwhile: who writes in a source could stop ErrorEngine. The
-process ends by itself past the time it is given, or when ErrorEngine does.
+Runs the regular expressions of the routing rules in a process of their own. Some of them would take years on a few
+dozen characters, and Python can neither stop one nor let the other threads work in the meantime: whoever writes in a
+source could stop ErrorEngine. The process ends by itself when an expression takes too long, and when ErrorEngine ends.
 """
 import atexit
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-# One line in, one line out. The watchdog of faulthandler is a thread of C: it ends the process while re works
+# One line in, one line out. The watchdog of faulthandler is a thread in C: it can end the process while re is busy
 WORKER = """
 import faulthandler, json, re, sys
 for line in sys.stdin:
@@ -33,7 +33,7 @@ def _start():
 
 @atexit.register
 def stop():
-    """The process ended, if there is one, and its pipes closed: the next expression starts another."""
+    """Ends the process, if there is one, and closes its pipes. The next expression starts another."""
     global _process
     if _process is not None:
         _process.kill()
@@ -42,10 +42,9 @@ def stop():
 
 
 def found(pattern: str, text: str, ignore_case: bool, seconds: float) -> bool:
-    """Whether the expression is found in the text; re.error when it is not a valid one, TimeoutError past seconds."""
+    """Whether the expression, which must be valid, is found in the text; TimeoutError after this many seconds."""
     global _process
     flags = int(re.IGNORECASE if ignore_case else 0)
-    re.compile(pattern, flags)
     with _lock:
         if _process is None or _process.poll() is not None:
             stop()

@@ -1,12 +1,54 @@
 # Changelog
 
+## 3.0.0
+
+The public launch. Most of what it needed came with the versions from 2.6.1 to 2.6.11. This one makes the last corrections, and removes the code that nobody used or that was written twice.
+
+**Check before upgrading.**
+- The guides now install the branch `stable`, which is always the latest release, instead of `main`, where the work goes on. If you got ErrorEngine with git, run `git fetch` and then `git switch stable`. From then on `git pull` brings only the releases.
+- An email subject with a format for the number, such as `{error_count:03d}`, is now sent as written. Use `{error_count}`.
+- On PostgreSQL some unusual values have another form: `infinity`, `24:00`, composite values, and arrays of types such as `uuid`. If one of them is in the key fields of a query, its open errors come back once as new.
+- `GET /api/stats/overview` no longer has `top_queries`.
+
+**Changed**
+- On a phone, the table of **Statistics** has a card for each query, like the lists of the other pages
+- A query that changes data, or that starts with a misspelled word, is refused with a message that says what to do
+- A wrong `MAIL_SECURITY`, or a `DATABASE_URL` that is not a SQLite file, stops ErrorEngine at startup with a line that names it, like the other settings
+- `--change-key` writes a new key even when `.env` has none, for example because it was lost
+- When a webhook refuses a message with a word or two, as Teams and Slack do, the list of the channels shows them
+- In the forms, the last field of a card no longer leaves an empty space under it
+- The guides, the messages and the comments in the code are easier to read
+- The roadmap is now [What's next](docs/whats-next.md), with a list for each subject
+- [CONTRIBUTING.md](.github/CONTRIBUTING.md) says how a version is released, and what is checked before
+- For contributors: the program does the same in fewer lines, and the tests are about half of what they were
+
+**Fixed**
+- While the emails of a check went out, the other checks and the changes made in the pages waited for the database of ErrorEngine. With a slow mail server they could fail with `database is locked`
+- **Statistics**: the lines of the chart were lower than the numbers they stand for
+- A window closed, with what was typed in it, when a selection of text started inside it and ended outside
+- While ErrorEngine was stopped, a button said `Unexpected token '<'` behind a reverse proxy, and other words that depended on the browser. Now it says that ErrorEngine does not answer
+- The saved password of an Oracle connection over TLS could go through another server, with a proxy written after the service name. Now that change asks for the password again, like a change of the host
+- On PostgreSQL, a date before the year 1 or after the year 9999 made the check fail. Now it shows as the server writes it
+- **Next check**, on the dashboard, could name a query that was not going to run: one outside its time window that had missed its last check, or one whose connection is disabled
+- With Microsoft 365, `MAIL_DEFAULT_SENDER` did not work with a name in it, such as `ErrorEngine <alerts@example.com>`. With SMTP, an accent in the name made the address unreadable
+- A host, a database or a user name pasted with a space around it was saved with the space, and the connection failed
+- A header without quotes around its value, such as `{"X-Version": 2}`, was saved, and then every request failed. Now the form says so
+- `/api/health` could tell anybody the reason of a failure of its own. Now the reason is in the log
+- A wrong `LOG_LEVEL` was ignored, and nothing said so. Now the log does
+- The emails with many errors said that all of them are on the dashboard, where only their number is
+- In Teams, in Slack and in some other messages, a single error was written as `1 new errors`
+- The API and **Test the rules** put the columns of an error in alphabetical order. Now they keep the order of the query
+- The menu did not show **Queries** as the open page on the pages of a query
+- On a phone, **Settings** wrote the address of each connection in a column of one or two letters, and cut its first card
+- A card or a button flickered when the pointer was on its lower edge
+
 ## 2.6.11
 
 **Check before upgrading.** Nothing to do. An empty `ERRORENGINE_URL=` in your `.env` can stay.
 
 **Changed**
 - `ERRORENGINE_URL` is optional, so a new installation no longer writes it in `.env`. To have links in the notifications, add it by hand ([Links to ErrorEngine](docs/notifications.md#links-to-errorengine)). **Settings** shows it only when it is set
-- The README and [SECURITY.md](.github/SECURITY.md) no longer rule out more than one user, which is in the [roadmap](docs/ROADMAP.md)
+- The README and [SECURITY.md](.github/SECURITY.md) no longer rule out more than one user, which is in the [roadmap](docs/whats-next.md)
 
 ## 2.6.10
 
@@ -45,11 +87,11 @@
 **Added**
 - An alert when ErrorEngine is not checking a query that is due, whatever the reason, as with a full disk: an email to `ERRORENGINE_ADMIN_EMAILS`, a message to the channels of the query, a red bar on every page, and 503 from `/api/health`. A second message says when the checks come again
 - An alert when an address or a channel stops getting the notifications, sent once to those that still do: until now only the pages said **Not delivered**
-- HTTP sources: user name and password (Basic) among the kinds of authentication. They are no longer accepted inside the URL, where they were saved and shown in clear
+- HTTP sources: user name and password (Basic) among the kinds of authentication. They are no longer accepted inside the URL, where they were saved and shown unencrypted
 - **Test query**, **Run now** and **Logs** say when rows with the same key fields count as one error
 
 **Changed**
-- Only who refuses a notification uses up the attempts of `NOTIFY_ATTEMPTS`: an address that does not exist no longer takes away the notification of a channel that is down at that moment, and a mail server that asks to try later is waited for
+- Only a refusal uses up the attempts of `NOTIFY_ATTEMPTS`: an address that does not exist no longer takes away the notification of a channel that is down at that moment, and a mail server that asks to try later is waited for
 - The whole answer of an HTTP source must arrive within `DB_QUERY_TIMEOUT_SECONDS`, and be at most 50 MB (`HTTP_MAX_MB`)
 - Telegram, Teams and Slack show every column of an error, up to 300 characters, instead of the first two
 - An email cuts the values longer than 2,000 characters, and attaches the CSV file that has them whole
@@ -60,7 +102,7 @@
 - A query could stop finding errors without a word. It happened after a text cut in the middle of an emoji, as some APIs give, and after the database of ErrorEngine had been busy for half a minute, as during a backup or an antivirus scan
 - A server that sent its answer a little at a time, or a database that disappeared while it ran a query, held a check for good: four of them stopped all the others. A compressed answer of a few KB could fill the memory
 - A text of more than 998 characters without a line break made the mail server refuse the whole email, with all its errors
-- An API key pasted with a space in front, or a header that is not valid, appeared in clear in emails, webhooks, logs and pages. With `LOG_LEVEL=DEBUG` the log had the addresses of the channels
+- An API key pasted with a space in front, or a header that is not valid, appeared as it is in emails, webhooks, logs and pages. With `LOG_LEVEL=DEBUG` the log had the addresses of the channels
 - With a reminder interval equal to the one of the checks, every other reminder was missing
 - A webhook that takes the message and answers after more than 30 seconds got it again every hour, for as long as the error was open
 - A query changed or deleted during its check left errors that belonged to no query, or notified the same ones twice
@@ -74,7 +116,7 @@
 
 ## 2.6.8
 
-**Check before upgrading.** The database drivers have a file of their own, `requirements-drivers.txt`, and all of them are installed. If you had put a `#` before some of them in `requirements.txt`, copy the new file as `requirements-override.txt` and delete there the lines you do not need ([Database drivers](docs/configuration.md#database-drivers)). Who installs the packages by hand names both files: `pip install -r requirements.txt -r requirements-drivers.txt`. For IBM i nothing to do: a `JAVA_HOME` already set goes on working.
+**Check before upgrading.** The database drivers have a file of their own, `requirements-drivers.txt`, and all of them are installed. If you had put a `#` before some of them in `requirements.txt`, copy the new file as `requirements-override.txt` and delete there the lines you do not need ([Database drivers](docs/configuration.md#database-drivers)). If you install the packages by hand, name both files: `pip install -r requirements.txt -r requirements-drivers.txt`. For IBM i nothing to do: a `JAVA_HOME` already set goes on working.
 
 **Added**
 - Docker: `docker compose run --rm errorengine --set-password`, then `docker compose up -d` ([Installation](docs/installation.md#docker)). The database, the log and the key stay in a volume; the settings go in `compose.override.yaml`, which an update does not touch
@@ -110,8 +152,8 @@
 - Every date of the API is in UTC, in the form of the webhooks, `2026-11-13T17:00:00Z`: some were in the form of the HTTP headers, others did not say their time zone, and the next check of `GET /api/scheduler/next` was in local time
 - `start.bat` and `start.sh` prepare Python and run `serve.py`, which does the rest. They work from any folder, and stop with the reason when Python is older than 3.11 or a dependency is not installed, where they went on
 - The log no longer has a `Task queue depth` warning at almost every page opened
-- For who contributes: `flask --app errorengine.app run --debug --no-reload` starts Flask's development server, and reads `.env`: `python -m errorengine.app` did not, and stopped for the encryption key it did not find
-- For who contributes: the code that nothing used any more is removed, `GET /api/stats` included, which no page and no document named; what was written in more than one place is written once, as the badges of a query and the fields of an error in the lists, the cleanup of each kind of record and the notices of the scripts. The CI also refuses tabs and blanks left at the end of a line
+- For contributors: `flask --app errorengine.app run --debug --no-reload` starts Flask's development server, and reads `.env`: `python -m errorengine.app` did not, and stopped for the encryption key it did not find
+- For contributors: the code that nothing used any more is removed, `GET /api/stats` included, which no page and no document named; what was written in more than one place is written once, as the badges of a query and the fields of an error in the lists, the cleanup of each kind of record and the notices of the scripts. The CI also refuses tabs and blanks left at the end of a line
 
 **Fixed**
 - The query form said that changing the key fields closes the open errors and notifies them again: since 2.6.1 they stay open, and nothing is notified again
@@ -150,7 +192,7 @@
 
 **Changed**
 - The pages allow only the files of ErrorEngine, with a Content-Security-Policy (`default-src 'self'`, without `'unsafe-inline'`): a script or a style written in a page does not run, so HTML that found its way into a page could not run code in it. To get there, the script of each page is a file of its own in `static/js/pages`, loaded by that page only, and buttons and fields say what they do in `data-` attributes, which `static/js/app.js` runs; the styles are classes of `static/css/app.css`, and the colors of the types of channel come from their declarations, through `/channel-types.css`. The pages look and work as before
-- For who contributes: `tests/test_browser.py` opens every page in Chromium through Playwright, signed in and under the policy of the app, and fails on an error in the console, a breach of the policy, or a button or field that no longer does its work; the CI runs it in a job of its own, and checks the syntax of every file in `static/js`. Other tests fail on JavaScript or a `style` attribute in the HTML of the pages, and on a response without the policy
+- For contributors: `tests/test_browser.py` opens every page in Chromium through Playwright, signed in and under the policy of the app, and fails on an error in the console, a breach of the policy, or a button or field that no longer does its work; the CI runs it in a job of its own, and checks the syntax of every file in `static/js`. Other tests fail on JavaScript or a `style` attribute in the HTML of the pages, and on a response without the policy
 
 ## 2.6.3
 
@@ -159,9 +201,9 @@
 **Changed**
 - On MySQL and MariaDB a connection without **Allow statements that change data** runs each query in a read-only transaction (`START TRANSACTION READ ONLY`): a function that writes, called from a SELECT, now fails with the reason MySQL gives, where it was rolled back, or saved on a table without transactions (MyISAM)
 - `VALUES` and `TABLE`, where the database reads them, are read statements; `DECLARE` and the `SET` of the session count only on SQL Server, where queries start with them
-- For who contributes: each database driver declares its name, default port, the fields of its form, the package pip installs and how its database reads the text of a query (`db_drivers/reading.py`), and is registered with one line in `db_drivers/__init__.py`; the connection form reads the declarations, and a test compares the table of drivers in `docs/configuration.md` with them. CI also runs `tests/test_real_databases.py` on PostgreSQL 16, also through PgBouncer in transaction mode, MySQL 8.0 and 8.4 and MariaDB 10.11
-- For who contributes: each type of channel is one file in `channels/`, which declares what the pages show of it and the fields of its form, reads its form and sends: new errors, reminders, the messages of the service and the test go through the same send, and what each type sends stays the same. `CONTRIBUTING.md` says how to add a driver and a type of channel, and why the values a driver gives must not change
-- For who contributes: in the tests, the source, the mail server, the web services, the clock and the services of a check are stood in for through `tests/edges.py`, the only file that names where ErrorEngine reaches them. SMTP is a class, as Microsoft 365 is; a type of source offers the read of the rows of a query, and the test of a source is that read
+- For contributors: each database driver declares its name, default port, the fields of its form, the package pip installs and how its database reads the text of a query (`db_drivers/reading.py`), and is registered with one line in `db_drivers/__init__.py`; the connection form reads the declarations, and a test compares the table of drivers in `docs/configuration.md` with them. CI also runs `tests/test_real_databases.py` on PostgreSQL 16, also through PgBouncer in transaction mode, MySQL 8.0 and 8.4 and MariaDB 10.11
+- For contributors: each type of channel is one file in `channels/`, which declares what the pages show of it and the fields of its form, reads its form and sends: new errors, reminders, the messages of the service and the test go through the same send, and what each type sends stays the same. `CONTRIBUTING.md` says how to add a driver and a type of channel, and why the values a driver gives must not change
+- For contributors: in the tests, the source, the mail server, the web services, the clock and the services of a check are stood in for through `tests/edges.py`, the only file that names where ErrorEngine reaches them. SMTP is a class, as Microsoft 365 is; a type of source offers the read of the rows of a query, and the test of a source is that read
 - Python 3.14 is supported, but for IBM i: JPype 1.5.1, which it needs, has no build for it. The tests run on Python 3.11 to 3.14
 
 **Fixed**
@@ -252,7 +294,7 @@
 
 **Added**
 - `/api/health` says `busy` when a query has waited more than a minute for a free thread: still 200, as ErrorEngine works, late. With login or token it also gives the queries running and waiting, and the log says once which queries hold the threads
-- A warning at startup when ErrorEngine listens beyond this computer without `ERRORENGINE_HTTPS`: the password would cross the network in clear
+- A warning at startup when ErrorEngine listens beyond this computer without `ERRORENGINE_HTTPS`: the password would cross the network unencrypted
 
 **Changed**
 - A number in `.env` out of its range stops ErrorEngine at startup, and the log gives the range: a wait of `0` seconds made every call fail, a session of `0` hours ended at once

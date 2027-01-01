@@ -1,0 +1,37 @@
+{# Pieces that several pages show #}
+
+{# A figure at the top of a page: its name, an icon and what the caller writes; look: danger, success, warning or info #}
+{% macro stat_card(label, icon, look='') %}
+<div class="card stat-card{{ ' stat-' ~ look if look }}">
+    <div class="card-body">
+        <div class="flex justify-between items-start">
+            <div>
+                <div class="stat-label">{{ label }}</div>
+                {{ caller() }}
+            </div>
+            <div class="stat-icon">
+                <i class="bi bi-{{ icon }}"></i>
+            </div>
+        </div>
+    </div>
+</div>
+{% endmacro %}
+
+{# A state with its dot: active, warning, danger or inactive #}
+{% macro status(state, label, why='') %}
+<span class="status-indicator status-{{ state }}"{% if why %} title="{{ why }}"{% endif %}>
+    <span class="status-dot"></span>
+    {{ label }}
+</span>
+{% endmacro %}
+
+{# A link to a page of docs/, as it is in the latest release #}
+{% macro guide_link(page, text) -%}
+<a href="https://github.com/mpescimoro/ErrorEngine/blob/stable/docs/{{ page }}" target="_blank">{{ text }}</a>
+{%- endmacro %}
+
+{# Next to the name of a secret in a form: whether it is saved or, in a form shown again, has to be typed again #}
+{% macro secret_hint(hint) -%}
+{% if hint == 'typed' %}<span class="text-muted">(type it again)</span>
+{% elif hint == 'saved' %}<span class="text-muted">(saved: leave empty to keep it)</span>{% endif %}
+{%- endmacro %}

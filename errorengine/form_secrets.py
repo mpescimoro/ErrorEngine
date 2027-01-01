@@ -1,17 +1,20 @@
 """
-The secrets of the forms, of the pages and of the types of channel: a saved one does not go back to the
-browser, where (saved) or an empty field keeps it, and a typed one goes only to the server it was typed for.
+The secrets in the forms of queries, connections and channels. A saved one is not sent back to the browser: (saved), or
+an empty field, keeps it, and only for the server it was typed for.
 """
 import json
 
 from urllib3.util import parse_url
 
-from errorengine.encryption import PREFIX, decrypt
+from errorengine.encryption import decrypt
 
 
-def database_server(host, port) -> tuple:
-    """Host and port of a database connection, to compare them: its saved password goes only there."""
-    return (host or '').strip().lower(), port
+def database_server(host, port, database) -> tuple:
+    """
+    Where a database connection goes, to compare it with the saved one: its password goes only there. In Oracle,
+    settings of the connection can follow a ? in the service name, among them a proxy to go through.
+    """
+    return (host or '').strip().lower(), port, (database or '').partition('?')[2]
 
 
 def json_object(text: str):
@@ -23,27 +26,17 @@ def json_object(text: str):
     return value if isinstance(value, dict) else None
 
 
-# In the forms in place of a saved header value, which does not go back to the browser: sent back, it keeps it
+# What a form shows in place of a saved header value. Sent back, it keeps that value
 SAVED = '(saved)'
-# A secret typed as ErrorEngine saves it, encrypted (from a backup or the database), would be decrypted and sent
-# to the server of the form: a saved secret is kept with an empty field or (saved), never its encrypted text
-ENCRYPTED_TYPED = 'this is the encrypted form that ErrorEngine saves: type the secret itself'
-
-
-def encrypted_text(value) -> bool:
-    """Whether a value typed in a form is a secret as ErrorEngine saves it (see ENCRYPTED_TYPED)."""
-    return isinstance(value, str) and value.startswith(PREFIX)
 
 
 def masked_headers(headers) -> str:
-    """The saved headers as the form shows them: the names, every value (saved)."""
-    if not isinstance(headers, dict) or not headers:
-        return ''
-    return json.dumps({name: SAVED for name in headers}, ensure_ascii=False)
+    """The saved headers as the form shows them: their names, with (saved) for every value."""
+    return json.dumps({name: SAVED for name in headers}, ensure_ascii=False) if headers else ''
 
 
 def password_in(url) -> bool:
-    """Whether an address holds a user name or a password, as https://user:password@host."""
+    """Whether an address contains a user name or a password, such as https://user:password@host."""
     try:
         return bool(parse_url((url or '').strip()).auth)
     except ValueError:
@@ -51,9 +44,9 @@ def password_in(url) -> bool:
 
 
 def server_of(url) -> tuple:
-    """
-    Scheme, host and port of an address as requests reads it to connect: a saved secret goes only to the server
-    it was typed for. urlsplit reads some addresses otherwise: http://B\\@A/ is A for it, B for requests.
+    r"""
+    Scheme, host and port of an address, as requests reads it to connect. urlsplit reads some addresses differently:
+    http://B\@A/ is A for urlsplit, and B for requests.
     """
     try:
         parts = parse_url((url or '').strip())
@@ -63,30 +56,28 @@ def server_of(url) -> tuple:
     return scheme, (parts.host or '').lower(), parts.port or {'http': 80, 'https': 443}.get(scheme)
 
 
-def headers_from_form(text: str, kept, problems: list, example: str, elsewhere=()):
+def headers_from_form(text: str, saved: dict, moved: bool, problems: list) -> dict:
     """
-    The headers typed, a JSON object, in which (saved) keeps the value saved under that name, encrypted as it
-    is: kept has the saved ones, elsewhere the names of those left behind as the address went to another
-    server. Text that is not a JSON object: a problem, and the saved headers.
+    The headers typed in a form, a JSON object. (saved) keeps the value saved under that name, still encrypted, unless
+    the address has moved to another server.
     """
-    kept = kept if isinstance(kept, dict) else {}
-    headers = json_object(text)
+    headers = json_object(text.strip())
     if headers is None:
-        problems.append(f'Headers must be a JSON object, e.g. {example}')
-        return kept
+        problems.append('Headers must be a JSON object, e.g. {"Authorization": "Bearer xxx"}')
+        return saved
     for name, value in headers.items():
-        if isinstance(value, str):
-            value = headers[name] = value.strip()   # pasted with a space around, no server takes it
-        if encrypted_text(value):
-            problems.append(f'Header {name}: {ENCRYPTED_TYPED}')
+        if not isinstance(value, str):   # {"X-Version": 2}: every request would fail
+            problems.append(f'Header {name}: put its value between quotes')
+            continue
+        value = headers[name] = value.strip()   # pasted with a space around it, no server accepts it
         if value != SAVED:
             continue
-        if name in kept:
-            headers[name] = kept[name]
-        elif name in elsewhere:
+        if name not in saved:
+            problems.append(f'Header {name}: no value saved under this name, type it')
+        elif moved:
             problems.append(f'Header {name}: the address is on another server, type its value again')
         else:
-            problems.append(f'Header {name}: no value saved under this name, type it')
+            headers[name] = saved[name]
     return headers
 
 
